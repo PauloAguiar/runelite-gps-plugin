@@ -78,6 +78,24 @@ public class PohPortalScanTest
 		assertEquals(NO_NEXUS, detail(config, "Portal Nexus: Trollheim"));
 	}
 
+	/**
+	 * The route service's planning copy is made at startup, before the saved scan is restored at
+	 * login, and a rescan comes later still: the copy follows the live config at its next refresh
+	 * (gps-capture-20261129-114301: ten portals scanned, the Fishing Guild portal still offered).
+	 */
+	@Test
+	public void thePlanningCopyFollowsALaterScan()
+	{
+		PathfinderConfig live = live(Map.of());
+		PathfinderConfig config = live.copyForPlanning();
+		config.refresh();
+		live.setPohPortalScan(Set.of(LUMBRIDGE_TEAK), false);
+		config.refresh();
+		assertEquals(MethodAvailability.AVAILABLE, availability(config, "Lumbridge Portal"));
+		assertEquals(MethodAvailability.LOCKED, availability(config, "Fishing Guild Portal"));
+		assertEquals(NOT_BUILT, detail(config, "Fishing Guild Portal"));
+	}
+
 	@Test
 	public void theScannerKnowsEveryPortalRowsObject()
 	{
@@ -133,6 +151,16 @@ public class PohPortalScanTest
 	/** The planning catalog of a house whose scan found the given portals (null: never scanned), with the given varbits set. */
 	private static PathfinderConfig catalog(Set<Integer> builtPortals, boolean nexus, Map<Integer, Integer> varbits)
 	{
+		PathfinderConfig base = live(varbits);
+		base.setPohPortalScan(builtPortals, nexus);
+		PathfinderConfig config = base.copyForPlanning();
+		config.refresh();
+		return config;
+	}
+
+	/** The live config of a player with the given varbits set, portals and the nexus switched on. */
+	private static PathfinderConfig live(Map<Integer, Integer> varbits)
+	{
 		final Thread clientThread = Thread.currentThread();
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
 			(proxy, method, args) ->
@@ -155,10 +183,6 @@ public class PohPortalScanTest
 		Mockito.when(cfg.calculationCutoff()).thenReturn(120);
 		Mockito.when(cfg.usePoh()).thenReturn(true);
 		Mockito.when(cfg.useTeleportationPortalsPoh()).thenReturn(true);
-		PathfinderConfig base = new TestPathfinderConfig(client, cfg, net.runelite.api.QuestState.FINISHED, false, true);
-		base.setPohPortalScan(builtPortals, nexus);
-		PathfinderConfig config = base.copyForPlanning();
-		config.refresh();
-		return config;
+		return new TestPathfinderConfig(client, cfg, net.runelite.api.QuestState.FINISHED, false, true);
 	}
 }

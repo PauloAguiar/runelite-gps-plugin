@@ -626,6 +626,12 @@ import static gps.transport.TransportType.*;
     public boolean bankAccessible(int packedPosition) { return accessibleBankIndex.get(packedPosition) != null; }
 
     public void refresh() {
+        // The house scan lands on the live config, restored at login or rescanned, after the
+        // route service's planning copy was made at startup: each refresh takes the current one.
+        if (planningSource != null) {
+            pohBuiltPortals = planningSource.pohBuiltPortals;
+            pohNexus = planningSource.pohNexus;
+        }
         calculationCutoffMillis = (long) config.calculationCutoff() * Constants.GAME_TICK_LENGTH;
         avoidWilderness = ConfigOverrides.override("avoidWilderness", config.avoidWilderness());
         usePoh = ConfigOverrides.override("usePoh", config.usePoh());
