@@ -20,7 +20,9 @@ import static org.junit.Assert.assertNull;
  * "Teleport portals & nexus" was a blanket switch: on, every portal chamber portal was offered
  * whatever stood in the house (a player with an empty chamber was routed through a Trollheim
  * portal, 2026-10-11). The house scan now reads the built portals by object id: once scanned,
- * a portal row stays only when its portal was seen, and an unscanned house changes nothing.
+ * a portal row stays only when its portal was seen. Before the first scan no chamber portal is
+ * offered (a chamber holds three of some forty), unless "Auto-detect furniture" is off, which
+ * never scans and so keeps every portal.
  * <p>
  * The portal nexus keeps its unlocked teleports in 45 slot varbits (POH_NEXUS_TELE_1..45,
  * each holding a teleport's key from the nexus enum: Trollheim is 32), with the left-click
@@ -33,6 +35,7 @@ public class PohPortalScanTest
 	private static final int TROLLHEIM = 32;
 	private static final String NOT_BUILT = "Not built in your house (House section)";
 	private static final String NO_NEXUS = "No portal nexus in your house (House section)";
+	private static final String NOT_SCANNED = "Enter your house once to detect its portals";
 
 	@Test
 	public void onlyTheScannedPortalsRemain()
@@ -45,9 +48,18 @@ public class PohPortalScanTest
 	}
 
 	@Test
-	public void anUnscannedHouseChangesNothing()
+	public void anUnscannedHouseOffersNoChamberPortals()
 	{
 		PathfinderConfig config = catalog(null, false, Map.of());
+		assertEquals(MethodAvailability.LOCKED, availability(config, "Trollheim Portal"));
+		assertEquals(NOT_SCANNED, detail(config, "Trollheim Portal"));
+	}
+
+	@Test
+	public void withoutAutoDetectAnUnscannedHouseKeepsEveryPortal()
+	{
+		PathfinderConfig config = live(Map.of(), false).copyForPlanning();
+		config.refresh();
 		assertEquals(MethodAvailability.AVAILABLE, availability(config, "Trollheim Portal"));
 	}
 
@@ -86,7 +98,7 @@ public class PohPortalScanTest
 	@Test
 	public void thePlanningCopyFollowsALaterScan()
 	{
-		PathfinderConfig live = live(Map.of());
+		PathfinderConfig live = live(Map.of(), true);
 		PathfinderConfig config = live.copyForPlanning();
 		config.refresh();
 		live.setPohPortalScan(Set.of(LUMBRIDGE_TEAK), false);
@@ -151,7 +163,7 @@ public class PohPortalScanTest
 	/** The planning catalog of a house whose scan found the given portals (null: never scanned), with the given varbits set. */
 	private static PathfinderConfig catalog(Set<Integer> builtPortals, boolean nexus, Map<Integer, Integer> varbits)
 	{
-		PathfinderConfig base = live(varbits);
+		PathfinderConfig base = live(varbits, true);
 		base.setPohPortalScan(builtPortals, nexus);
 		PathfinderConfig config = base.copyForPlanning();
 		config.refresh();
@@ -159,7 +171,7 @@ public class PohPortalScanTest
 	}
 
 	/** The live config of a player with the given varbits set, portals and the nexus switched on. */
-	private static PathfinderConfig live(Map<Integer, Integer> varbits)
+	private static PathfinderConfig live(Map<Integer, Integer> varbits, boolean autoDetect)
 	{
 		final Thread clientThread = Thread.currentThread();
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
@@ -183,6 +195,7 @@ public class PohPortalScanTest
 		Mockito.when(cfg.calculationCutoff()).thenReturn(120);
 		Mockito.when(cfg.usePoh()).thenReturn(true);
 		Mockito.when(cfg.useTeleportationPortalsPoh()).thenReturn(true);
+		Mockito.when(cfg.pohSmartDetect()).thenReturn(autoDetect);
 		return new TestPathfinderConfig(client, cfg, net.runelite.api.QuestState.FINISHED, false, true);
 	}
 }

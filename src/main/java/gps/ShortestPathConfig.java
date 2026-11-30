@@ -51,7 +51,7 @@ public interface ShortestPathConfig extends Config {
     default boolean spiritTreeSmartMode() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Auto-detect furniture", position = 155, section = sectionSettings,
-        description = "Inside your house, tick the furniture GPS recognises (jewellery box, fairy ring, spirit tree, obelisk) and note which portal chamber portals and nexus stand there; it never unticks, and mounts stay yours to set")
+        description = "Inside your house, tick the furniture GPS recognises (jewellery box, fairy ring, spirit tree, obelisk) and note which portal chamber portals and nexus stand there; it never unticks, and mounts stay yours to set; off assumes every portal")
     default boolean pohSmartDetect() { return true; }
 
     @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners", position = 157, section = sectionSettings,

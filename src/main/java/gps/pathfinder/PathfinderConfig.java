@@ -1341,7 +1341,8 @@ import static gps.transport.TransportType.*;
                 : travelOptionName(type) + " are off (Travel options)";
         }
         if (TELEPORTATION_PORTAL_POH.equals(type) && !pohPortalBuilt(transport))
-            return isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
+            return pohBuiltPortals == null ? "Enter your house once to detect its portals"
+                : isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
         boolean inHouse = PlayerOwnedHouse.isInside(unpackWorldX(transport.getOrigin()), unpackWorldY(transport.getOrigin()))
             || PlayerOwnedHouse.isInside(unpackWorldX(transport.getDestination()),
             unpackWorldY(transport.getDestination()));
@@ -1492,11 +1493,13 @@ import static gps.transport.TransportType.*;
      */
     /**
      * The house scan's verdict on a house portal row: a chamber portal is built when its object was
-     * seen, a nexus row needs the nexus seen (its teleports are the row's own varbits); every row
-     * while the house was never scanned.
+     * seen, a nexus row needs the nexus seen (its teleports are the row's own varbits). Before the
+     * first scan a chamber holds three of some forty portals, so none is assumed; the nexus rows
+     * keep their varbits, and with auto-detect off (no scan ever runs) every row stays.
      */
     private boolean pohPortalBuilt(Transport transport) {
-        if (pohBuiltPortals == null) return true;
+        if (pohBuiltPortals == null)
+            return isNexusRow(transport) || !ConfigOverrides.override("pohSmartDetect", config.pohSmartDetect());
         if (isNexusRow(transport)) return pohNexus;
         Integer id = objectIdOf(transport);
         return id != null && pohBuiltPortals.contains(id);
