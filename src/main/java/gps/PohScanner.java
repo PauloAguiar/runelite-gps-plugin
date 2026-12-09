@@ -15,8 +15,7 @@ import net.runelite.api.gameval.*;
  * spirit tree and obelisk, which map 1:1 to a config declaration, and the portal chamber's
  * portals, read by the ids the portal rows name (one per destination and material), so only the
  * built ones are routed through. A portal nexus is recognised as present (the teleports it holds
- * are its rows' own slot varbits). The functional glory/Xeric's/digsite mounts have no stable id
- * and stay manual ("Mounted items").
+ * are its rows' own slot varbits). Mounted items are managed through the panel's manual choices.
  */
 public final class PohScanner {
     /** What a house scan found: the present 1:1 features, and the jewellery-box tier. */
@@ -36,6 +35,15 @@ public final class PohScanner {
         boolean sameAs(Detected other) {
             return other != null && fairyRing == other.fairyRing && spiritTree == other.spiritTree && obelisk == other.obelisk
                 && jewelleryBox == other.jewelleryBox && portals.equals(other.portals) && nexus == other.nexus;
+        }
+
+        /** A passive visit supplies positive evidence only. A requested rescan replaces the whole snapshot. */
+        Detected including(Detected observed) {
+            Set<Integer> seenPortals = new HashSet<>(portals);
+            seenPortals.addAll(observed.portals);
+            JewelleryBoxTier tier = jewelleryBox.ordinal() >= observed.jewelleryBox.ordinal() ? jewelleryBox : observed.jewelleryBox;
+            return new Detected(fairyRing || observed.fairyRing, spiritTree || observed.spiritTree,
+                obelisk || observed.obelisk, tier, seenPortals, nexus || observed.nexus);
         }
     }
 
@@ -80,14 +88,15 @@ public final class PohScanner {
             flags.contains("obelisk"), tier, portals, flags.contains("nexus"));
     }
 
-    /** Every furniture object id the scanner recognises — the spawn-event fast path filters on this. */
-    private static final Set<Integer> RECOGNISED_IDS = Set.of(
-        ObjectID.POH_FAIRY_RING, ObjectID.POH_FAIRY_HOUSE, ObjectID.POH_FAIRY_HOUSE_OPEN,
-        ObjectID.POH_SPIRIT_TREE, ObjectID.POH_WILDERNESS_OBELISK,
+    private static final Set<Integer> SPIRIT_TREES = Set.of(
+        ObjectID.POH_SPIRIT_TREE, ObjectID.XMAS20_POH_SPIRIT_TREE, ObjectID.LEAGUE_5_POH_SPIRIT_TREE);
+    private static final Set<Integer> COMBINED_TREES = Set.of(
+        ObjectID.POH_SPIRIT_RING, ObjectID.XMAS20_POH_SPIRIT_RING, ObjectID.LEAGUE_5_POH_SPIRIT_RING);
+    private static final Set<Integer> NEXUS_IDS = Set.of(
+        ObjectID.POH_NEXUS_PORTAL_1, ObjectID.POH_NEXUS_PORTAL_2, ObjectID.POH_NEXUS_PORTAL_3, ObjectID.POH_NEXUS_PORTAL_LEAGUE_5);
+    private static final Set<Integer> OTHER_FURNITURE = Set.of(
+        ObjectID.POH_FAIRY_RING, ObjectID.POH_WILDERNESS_OBELISK,
         ObjectID.POH_JEWELLERY_BOX_1, ObjectID.POH_JEWELLERY_BOX_2, ObjectID.POH_JEWELLERY_BOX_3);
-
-    /** The portal nexus, teak to marble (game cache, 2026-10-13). */
-    private static final Set<Integer> NEXUS_IDS = Set.of(33408, 33409, 33410);
 
     /**
      * Whether this object id is POH furniture the scanner recognises, {@code portalIds} being the
@@ -95,17 +104,17 @@ public final class PohScanner {
      * also proof the loaded scene is a house.
      */
     public static boolean isRecognised(int objectId, Set<Integer> portalIds) {
-        return RECOGNISED_IDS.contains(objectId) || NEXUS_IDS.contains(objectId) || portalIds.contains(objectId);
+        return OTHER_FURNITURE.contains(objectId) || SPIRIT_TREES.contains(objectId) || COMBINED_TREES.contains(objectId)
+            || NEXUS_IDS.contains(objectId) || portalIds.contains(objectId);
     }
 
     public static Detected detect(Set<Integer> objectIds, Set<Integer> portalIds) {
         Set<Integer> portals = new HashSet<>(objectIds);
         portals.retainAll(portalIds);
-        boolean nexus = false;
-        for (int id : NEXUS_IDS) nexus |= objectIds.contains(id);
-        boolean fairyRing = objectIds.contains(ObjectID.POH_FAIRY_RING) || objectIds.contains(ObjectID.POH_FAIRY_HOUSE)
-            || objectIds.contains(ObjectID.POH_FAIRY_HOUSE_OPEN);
-        boolean spiritTree = objectIds.contains(ObjectID.POH_SPIRIT_TREE);
+        boolean nexus = !Collections.disjoint(objectIds, NEXUS_IDS);
+        boolean combinedTree = !Collections.disjoint(objectIds, COMBINED_TREES);
+        boolean fairyRing = combinedTree || objectIds.contains(ObjectID.POH_FAIRY_RING);
+        boolean spiritTree = combinedTree || !Collections.disjoint(objectIds, SPIRIT_TREES);
         boolean obelisk = objectIds.contains(ObjectID.POH_WILDERNESS_OBELISK);
         // Tiers are cumulative (each includes the ones below); pick the highest built.
         JewelleryBoxTier box = JewelleryBoxTier.NONE;

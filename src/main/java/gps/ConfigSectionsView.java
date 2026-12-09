@@ -131,7 +131,7 @@ import static gps.PanelWidgets.wrappedLabel;
         rescan.setToolTipText("While inside your house, replace fairy ring, spirit tree, obelisk and jewellery box settings after three matching scans. Mounted items stay manual.");
         rescan.addActionListener(e -> plugin.rescanPoh());
         body.add(iconRow("house_portal", 18, rescan));
-        body.add(note("Use inside your house. Rescan replaces the four detectable furniture settings; mounted items stay manual.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("Use in your own, fully loaded house with building mode off. Open your nexus menu to refresh its destinations.", ColorScheme.MEDIUM_GRAY_COLOR));
         if (plugin.getGpsConfig().pohSmartDetect()) {
             List<String> detected = plugin.getDetectedPohFurniture();
             if (!plugin.isPohScanned()) body.add(warningBanner("Enter your house once to auto-detect its furniture."));

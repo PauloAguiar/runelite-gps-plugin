@@ -5,10 +5,15 @@ import gps.pathfinder.TestPathfinderConfig;
 import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarbitID;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -36,6 +41,51 @@ public class PohPortalScanTest
 	private static final String NOT_BUILT = "Not built in your house (House section)";
 	private static final String NO_NEXUS = "No portal nexus in your house (House section)";
 	private static final String NOT_SCANNED = "Enter your house once to detect its portals";
+
+	@Test
+	public void inventoryRoutesSeparateTheLassarTabletChamberAndPersonalNexusSlots()
+	{
+		Map<Integer, Integer> varbits = new HashMap<>();
+		// The menu of a visited house can contain a teleport this character has never installed.
+		varbits.put(VarbitID.POH_NEXUS_TELE_1_TEMP, 34);
+		// A stale shortcut cannot make a removed destination available.
+		varbits.put(VarbitID.POH_NEXUS_LEFT_CLICK, 34);
+		ItemContainer inventory = Mockito.mock(ItemContainer.class);
+		Mockito.when(inventory.getItems()).thenReturn(new Item[]{new Item(12780, 1)});
+		PathfinderConfig live = live(varbits, true, inventory);
+		PathfinderConfig routes = live.copyForPlanning();
+		routes.setPlanningMode(false);
+		routes.setBypassItemPossession(false);
+		live.setPohPortalScan(Set.of(), true);
+		routes.refresh();
+
+		assertLassarMethod(routes, "Lassar tablet", TransportType.TELEPORTATION_ITEM, MethodAvailability.AVAILABLE);
+		assertLassarMethod(routes, "Lassar Portal", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.LOCKED);
+		assertLassarMethod(routes, "Portal Nexus: Lassar", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.LOCKED);
+
+		varbits.put(VarbitID.POH_NEXUS_TELE_45, 34);
+		routes.refresh();
+		assertLassarMethod(routes, "Portal Nexus: Lassar", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.AVAILABLE);
+		assertLassarMethod(routes, "Lassar Portal", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.LOCKED);
+
+		varbits.remove(VarbitID.POH_NEXUS_TELE_45);
+		live.setPohPortalScan(Set.of(60802), true); // mahogany Lassar chamber portal
+		Mockito.when(inventory.getItems()).thenReturn(new Item[0]);
+		routes.refresh();
+		assertLassarMethod(routes, "Lassar tablet", TransportType.TELEPORTATION_ITEM, MethodAvailability.MISSING_ITEM);
+		assertLassarMethod(routes, "Lassar Portal", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.AVAILABLE);
+		assertLassarMethod(routes, "Portal Nexus: Lassar", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.LOCKED);
+	}
+
+	private static void assertLassarMethod(PathfinderConfig routes, String label, TransportType type, MethodAvailability status)
+	{
+		TeleportMethod method = new TeleportMethod(type, label, WorldPointUtil.packWorldPoint(3004, 3470, 0));
+		assertEquals(label + " in the catalog", status, routes.getMethodAvailability().get(method));
+		Transport[] usable = type == TransportType.TELEPORTATION_ITEM ? routes.getUsableTeleports(false)
+			: routes.getTransportsPacked(false).getOrDefault(WorldPointUtil.packWorldPoint(1923, 5709, 0), new Transport[0]);
+		assertEquals(label + " in the route graph", status == MethodAvailability.AVAILABLE,
+			Arrays.stream(usable).anyMatch(transport -> method.equals(transport.method())));
+	}
 
 	@Test
 	public void onlyTheScannedPortalsRemain()
@@ -173,6 +223,11 @@ public class PohPortalScanTest
 	/** The live config of a player with the given varbits set, portals and the nexus switched on. */
 	private static PathfinderConfig live(Map<Integer, Integer> varbits, boolean autoDetect)
 	{
+		return live(varbits, autoDetect, null);
+	}
+
+	private static PathfinderConfig live(Map<Integer, Integer> varbits, boolean autoDetect, ItemContainer inventory)
+	{
 		final Thread clientThread = Thread.currentThread();
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
 			(proxy, method, args) ->
@@ -187,6 +242,8 @@ public class PohPortalScanTest
 						return 99;
 					case "getVarbitValue":
 						return varbits.getOrDefault((int) args[0], 0);
+					case "getItemContainer":
+						return Integer.valueOf(InventoryID.INV).equals(args[0]) ? inventory : null;
 					default:
 						return HybridPageFillTest.defaultValue(method.getReturnType());
 				}
@@ -196,6 +253,7 @@ public class PohPortalScanTest
 		Mockito.when(cfg.usePoh()).thenReturn(true);
 		Mockito.when(cfg.useTeleportationPortalsPoh()).thenReturn(true);
 		Mockito.when(cfg.pohSmartDetect()).thenReturn(autoDetect);
+		Mockito.when(cfg.useTeleportationItems()).thenReturn(TeleportationItem.INVENTORY);
 		return new TestPathfinderConfig(client, cfg, net.runelite.api.QuestState.FINISHED, false, true);
 	}
 }

@@ -5,7 +5,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ObjectID;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -140,6 +142,60 @@ public class PohDetectionServiceTest
 	{
 		return new PohDetectionService(() -> scene, () -> building, () -> smartDetect, declarations,
 			configManager, GROUP, changes::incrementAndGet, () -> portalNames);
+	}
+
+	@Test
+	public void openingTheNexusAndEditingPersonalSlotsRefreshRoutesOnceWithoutReplacingFurniture()
+	{
+		PohDetectionService service = service();
+		smartDetect = false;
+		scene.house = true;
+		declarations.obelisk = true;
+		service.widgetLoaded(InterfaceID.BANKMAIN);
+		service.varpChanged(VarPlayerID.POH_NEXUS_TELEPORT1_TEMP);
+		service.onTick();
+		assertEquals(0, changes.get());
+		service.widgetLoaded(InterfaceID.TELENEXUS_TELEPORT);
+		service.onTick();
+		assertEquals(1, changes.get());
+		service.widgetLoaded(InterfaceID.TELENEXUS);
+		service.varpChanged(VarPlayerID.POH_NEXUS_TELEPORT);
+		service.varpChanged(VarPlayerID.POH_NEXUS_TELEPORT9);
+		service.onTick();
+		service.onTick();
+		assertEquals(2, changes.get());
+		service.varpChanged(VarPlayerID.POH_NEXUS_TELEPORT1);
+		service.onTick();
+		assertEquals(3, changes.get());
+		service.widgetLoaded(InterfaceID.TELENEXUS_TELEPORT);
+		service.reset();
+		service.onTick();
+		assertEquals(3, changes.get());
+		assertEquals(0, scene.walks);
+		assertTrue(declarations.obelisk);
+		assertFalse(service.isScanned());
+	}
+
+	@Test
+	public void anIncompleteReturnVisitCannotErasePreviouslySeenPortalsOrNexus()
+	{
+		PohDetectionService service = service();
+		scene.house = true;
+		scene.ids.addAll(Set.of(60790, 33408));
+		service.onTick();
+		scene.house = false;
+		service.onSceneLoading();
+		service.onTick();
+		scene.house = true;
+		scene.ids.clear();
+		scene.ids.add(13616);
+		service.onTick();
+		assertEquals(Set.of(60790, 13616), service.builtPortals());
+		assertTrue(service.hasNexus());
+		assertTrue(service.requestRescan());
+		for (int i = 0; i < PohDetectionService.RESCAN_STABLE_TICKS; i++) service.onTick();
+		assertEquals(Set.of(13616), service.builtPortals());
+		assertFalse(service.hasNexus());
 	}
 
 	@Test

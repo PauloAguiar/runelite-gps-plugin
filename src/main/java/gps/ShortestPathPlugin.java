@@ -572,6 +572,7 @@ public class ShortestPathPlugin extends Plugin {
     @Subscribe public void onWidgetLoaded(WidgetLoaded event) {
         fairyRingLog.widgetLoaded(event.getGroupId(), hasPathTargets());
         spiritTrees.widgetLoaded(event.getGroupId());
+        pohDetection.widgetLoaded(event.getGroupId());
     }
 
     @Subscribe public void onWidgetClosed(WidgetClosed event) {
@@ -602,6 +603,7 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     @Subscribe public void onVarbitChanged(VarbitChanged event) {
+        if (pohDetection != null) pohDetection.varpChanged(event.getVarpId());
         if (boatBannerService != null && boatBannerService.tracks(event.getVarbitId())) boatBannerService.markDirty();
         if (event.getVarbitId() == VarbitID.SPELLBOOK && pathfinderConfig != null) {
             // The book showing decides which spell rows apply (a spell, or its Spellbook Swap twin):

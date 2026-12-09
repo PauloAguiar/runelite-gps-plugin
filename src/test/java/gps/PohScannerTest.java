@@ -36,7 +36,7 @@ public class PohScannerTest
 		// Every id detect() reacts to must be flagged, so the spawn-event fast path never misses
 		// furniture the tile scan would have found.
 		for (int id : new int[]{
-			ObjectID.POH_FAIRY_RING, ObjectID.POH_FAIRY_HOUSE, ObjectID.POH_FAIRY_HOUSE_OPEN,
+			ObjectID.POH_FAIRY_RING, ObjectID.POH_SPIRIT_RING, ObjectID.POH_NEXUS_PORTAL_LEAGUE_5,
 			ObjectID.POH_SPIRIT_TREE, ObjectID.POH_WILDERNESS_OBELISK,
 			ObjectID.POH_JEWELLERY_BOX_1, ObjectID.POH_JEWELLERY_BOX_2, ObjectID.POH_JEWELLERY_BOX_3})
 		{
@@ -106,8 +106,31 @@ public class PohScannerTest
 	}
 
 	@Test
-	public void openFairyHouseAlsoCounts()
+	public void gamesRoomTreasureHuntCannotSupplyAFairyRing()
 	{
-		assertTrue(PohScanner.detect(Set.of(ObjectID.POH_FAIRY_HOUSE_OPEN), Set.of()).fairyRing);
+		for (int id : new int[]{ObjectID.POH_FAIRY_HOUSE, ObjectID.POH_FAIRY_HOUSE_OPEN})
+		{
+			assertFalse(PohScanner.detect(Set.of(id), Set.of()).fairyRing);
+			assertFalse(PohScanner.isRecognised(id, Set.of()));
+		}
+	}
+
+	@Test
+	public void combinedTreesSupplyBothMethodsAndDecorationsKeepTheirFunction()
+	{
+		for (int id : new int[]{ObjectID.POH_SPIRIT_RING, ObjectID.XMAS20_POH_SPIRIT_RING, ObjectID.LEAGUE_5_POH_SPIRIT_RING})
+		{
+			PohScanner.Detected detected = PohScanner.detect(Set.of(id), Set.of());
+			assertTrue(detected.spiritTree);
+			assertTrue(detected.fairyRing);
+			assertTrue(PohScanner.isRecognised(id, Set.of()));
+		}
+		for (int id : new int[]{ObjectID.XMAS20_POH_SPIRIT_TREE, ObjectID.LEAGUE_5_POH_SPIRIT_TREE})
+		{
+			PohScanner.Detected detected = PohScanner.detect(Set.of(id), Set.of());
+			assertTrue(detected.spiritTree);
+			assertFalse(detected.fairyRing);
+		}
+		assertTrue(PohScanner.detect(Set.of(ObjectID.POH_NEXUS_PORTAL_LEAGUE_5), Set.of()).nexus);
 	}
 }

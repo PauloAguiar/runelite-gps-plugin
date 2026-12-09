@@ -7,7 +7,7 @@ holding a teleport's key from the nexus enum (game cache enum 1377, client scrip
 portal destination this writes two rows with the same landing:
   menu row        "Teleport Portal Nexus 33408", any slot holding the key, 3 ticks (open the
                   Teleport Menu, press the key)
-  left-click row  the left-click varbit holding the key, 1 tick
+  left-click row  the same installed slot plus its selected left-click key, 1 tick
 Varrock, Camelot and Watchtower slots also offer their Grand Exchange, Seers' Village and
 Yanille alternates, so those rows are gated on the primary's slot (and the alternate's own key
 for the left-click). The chamber's own toggle varbits (4560, 4585, 4548) are dropped; the
@@ -94,12 +94,12 @@ def main():
         seen.add(key)
         slot_key, click_key = keys
         menu_gate = '||'.join('%d=%d' % (slot, slot_key) for slot in SLOTS)
-        for gate, ticks in ((menu_gate, MENU_TICKS), ('%d=%d' % (LEFT_CLICK, click_key), LEFT_CLICK_TICKS)):
+        for shortcut, ticks in (([], MENU_TICKS), (['%d=%d' % (LEFT_CLICK, click_key)], LEFT_CLICK_TICKS)):
             out = [''] * len(columns)
             out[col['Origin']] = ORIGIN
             out[col['Destination']] = fields[col['Destination']]
             out[col['menuOption menuTarget objectID']] = ACTION
-            out[col['Varbits']] = ';'.join(gates + [gate])
+            out[col['Varbits']] = ';'.join(gates + [menu_gate] + shortcut)
             out[col['Duration']] = ticks
             out[col['Display info']] = nexus_name(display)
             out[col['Quests']] = fields[col['Quests']]
