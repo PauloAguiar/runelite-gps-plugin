@@ -87,6 +87,8 @@ public class ShortestPathPlugin extends Plugin {
     private BoatBannerService boatBannerService;
     // Smart house furniture detection (see PohDetectionService); constructed at startup, before the panel.
     private PohDetectionService pohDetection;
+    private PohFurnitureSettings houseFurniture;
+    private volatile List<String> nexusDestinations;
 
     // The persisted choices (exclusions, mode, history, favourites; see ChoiceStore). Suppliers:
     // the injected services arrive after field initialisation.
@@ -155,9 +157,10 @@ public class ShortestPathPlugin extends Plugin {
             if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
         });
         // (Named API constant: POH_BUILDING_MODE is 1 while building.)
+        houseFurniture = new PohFurnitureSettings(config, configManager);
         pohDetection = new PohDetectionService(() -> PlayerOwnedHouse.scene(client.getTopLevelWorldView()),
             () -> client.getVarbitValue(VarbitID.POH_BUILDING_MODE) == 1,
-            () -> config.pohSmartDetect(), PlayerOwnedHouse.declarations(config, this::setPanelConfig),
+            () -> config.pohSmartDetect(), houseFurniture,
             configManager, CONFIG_GROUP, () -> {
             applyPohPortalScan(true);
             if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
@@ -168,7 +171,7 @@ public class ShortestPathPlugin extends Plugin {
         seaObstacles = new SeaObstacleLearner(client, this::getLastKnownPlayerLocation);
         mapMenu = new MapMenu(client, worldMap, minimapClip, this);
 
-        pathfinderConfig = new PathfinderConfig(client, config);
+        pathfinderConfig = new PathfinderConfig(client, config, houseFurniture);
         bankSnapshots = new BankSnapshotService(configManager, CONFIG_GROUP, config::rememberBank, pathfinderConfig);
         spiritTrees = new SpiritTreeSync(client, clientThread, configManager, CONFIG_GROUP, pathfinderConfig, () -> {
             // The panel's Spirit trees section shows the detected planted trees / sync state.
@@ -360,6 +363,11 @@ public class ShortestPathPlugin extends Plugin {
             return;
         }
         if (!CONFIG_GROUP.equals(event.getGroup())) return;
+        if (event.getProfile() != null && PohFurnitureSettings.contains(event.getKey()) && pohDetection != null) {
+            // One refresh on the next tick also serves a rescan that writes several settings.
+            clientThread.invoke(pohDetection::settingsChanged);
+            return;
+        }
 
         cacheConfigValues();
 
@@ -429,6 +437,7 @@ public class ShortestPathPlugin extends Plugin {
             bankSnapshots.forget();
             spiritTrees.reset();
             pohDetection.reset();
+            applyPohPortalScan(false);
             boatBannerService.reset();
         }
 
@@ -953,7 +962,14 @@ public class ShortestPathPlugin extends Plugin {
         pohDetection.furnitureSpawned(event.getGameObject().getId());
     }
 
-    /** Whether the player's house has been scanned this session (its furniture is known). */
+    @Subscribe public void onDecorativeObjectSpawned(DecorativeObjectSpawned event) {
+        pohDetection.furnitureSpawned(event.getDecorativeObject().getId());
+    }
+
+    @Subscribe public void onWallObjectSpawned(WallObjectSpawned event) {
+        pohDetection.furnitureSpawned(event.getWallObject().getId());
+    }
+
     /**
      * Hands the house scan's portals to the live config (every planning copy inherits them); a
      * scan that just changed also re-reads the config and reroutes, a restored one waits for the
@@ -961,6 +977,7 @@ public class ShortestPathPlugin extends Plugin {
      */
     private void applyPohPortalScan(boolean changed) {
         if (pathfinderConfig == null || pohDetection == null) return;
+        nexusDestinations = pohDetection.hasNexus() && client.getGameState() == GameState.LOGGED_IN ? PohNexus.destinations(client) : null;
         pathfinderConfig.setPohPortalScan(pohDetection.isScanned() ? pohDetection.builtPortals() : null, pohDetection.hasNexus());
         if (changed) {
             pathfinderConfig.refresh();
@@ -979,6 +996,12 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     public boolean isPohRescanPending() { return pohDetection != null && pohDetection.isRescanPending(); }
+
+    List<String> nexusDestinations() { return nexusDestinations; }
+
+    boolean hasConfirmedHouse() { return pohDetection != null && pohDetection.isConfirmed(); }
+
+    String houseRescanMessage() { return pohDetection == null ? null : pohDetection.rescanMessage(); }
 
     /** The furniture the last house scan recognised, as display names (empty until scanned). */
     public List<String> getDetectedPohFurniture() {
@@ -1029,7 +1052,12 @@ public class ShortestPathPlugin extends Plugin {
      * keys), and the resulting ConfigChanged event re-caches values and regenerates the routes
      * (route-affecting keys per ConfigOverrides.affectsRouting).
      */
-    public void setPanelConfig(String key, Object value) { configManager.setConfiguration(CONFIG_GROUP, key, value); }
+    public void setPanelConfig(String key, Object value) {
+        if (PohFurnitureSettings.contains(key) && configManager.getRSProfileKey() != null) {
+            houseFurniture.set(key, value);
+        }
+        else configManager.setConfiguration(CONFIG_GROUP, key, value);
+    }
 
     /** A config item the side panel binds by key: its name is the control's label, its description the tooltip. */
     ConfigItem configItem(String key) {
@@ -1039,7 +1067,10 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     /** A config item's stored value by key; RuneLite writes every default at plugin start, so one exists. */
-    <T> T configValue(String key, Class<T> type) { return configManager.getConfiguration(CONFIG_GROUP, key, type); }
+    <T> T configValue(String key, Class<T> type) {
+        T fallback = configManager.getConfiguration(CONFIG_GROUP, key, type);
+        return houseFurniture != null && PohFurnitureSettings.contains(key) ? houseFurniture.value(key, type, fallback) : fallback;
+    }
 
     /**
      * The engine's own accessible-bank standing tiles (upstream-curated; the same set that flips

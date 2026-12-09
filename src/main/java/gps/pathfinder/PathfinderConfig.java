@@ -56,6 +56,7 @@ import static gps.transport.TransportType.*;
     private final List<Integer> filteredTargets = new ArrayList<>(4);
     private final Client client;
     private final ShortestPathConfig config;
+    private final PohFurnitureSettings houseFurniture;
     // Centralized transport type enable/disable config
     private final TransportTypeConfig transportTypeConfig;
     private final int[] boostedSkillLevelsAndMore = new int[Skill.values().length + 3];
@@ -135,7 +136,7 @@ import static gps.transport.TransportType.*;
     private boolean spiritTreeSmartMode;
     // POH-specific settings (not tied to a single TransportType)
     private boolean usePohFairyRing, usePohSpiritTree, usePohMountedItems,
-        // Per-mount assumptions under 'Mounted items': the mounts can't be scene-detected.
+        // Individual mounts built in this character's house.
         pohMountGlory,
         pohMountXerics,
         pohMountDigsite,
@@ -318,6 +319,11 @@ import static gps.transport.TransportType.*;
     private Set<TeleportMethod> excludedMethods = Collections.emptySet();
 
     public PathfinderConfig(Client client, ShortestPathConfig config) {
+        this(client, config, new PohFurnitureSettings(config, null));
+    }
+
+    public PathfinderConfig(Client client, ShortestPathConfig config, PohFurnitureSettings houseFurniture) {
+        this.houseFurniture = houseFurniture;
         this.client = client;
         this.config = config;
         this.transportTypeConfig = new TransportTypeConfig(config);
@@ -338,6 +344,7 @@ import static gps.transport.TransportType.*;
     protected PathfinderConfig(Client client, ShortestPathConfig config, SplitFlagMap mapData, Map<Integer, Set<Transport>> allTransports,
         Map<String, Set<Integer>> allDestinations, Map<String, Set<Integer>> filteredDestinations,
         Map<Integer, DestinationRequirements> bankRequirements) {
+        this.houseFurniture = new PohFurnitureSettings(config, null);
         this.client = client;
         this.config = config;
         this.transportTypeConfig = new TransportTypeConfig(config);
@@ -363,6 +370,7 @@ import static gps.transport.TransportType.*;
     protected PathfinderConfig(PathfinderConfig source) {
         this.client = source.client;
         this.config = source.config;
+        this.houseFurniture = source.houseFurniture;
         this.transportTypeConfig = new TransportTypeConfig(source.transportTypeConfig);
         this.mapData = source.mapData;
         this.map = ThreadLocal.withInitial(() -> new CollisionMap(this.mapData));
@@ -644,15 +652,15 @@ import static gps.transport.TransportType.*;
         // Refresh transport type enabled states
         transportTypeConfig.refresh();
         // POH-specific settings
-        usePohFairyRing = ConfigOverrides.override("usePohFairyRing", config.usePohFairyRing());
-        usePohSpiritTree = ConfigOverrides.override("usePohSpiritTree", config.usePohSpiritTree());
+        usePohFairyRing = ConfigOverrides.override("usePohFairyRing", houseFurniture.fairyRing());
+        usePohSpiritTree = ConfigOverrides.override("usePohSpiritTree", houseFurniture.spiritTree());
         usePohMountedItems = ConfigOverrides.override("usePohMountedItems", config.usePohMountedItems());
-        pohMountGlory = ConfigOverrides.override("pohMountGlory", config.pohMountGlory());
-        pohMountXerics = ConfigOverrides.override("pohMountXerics", config.pohMountXerics());
-        pohMountDigsite = ConfigOverrides.override("pohMountDigsite", config.pohMountDigsite());
-        pohMountMythical = ConfigOverrides.override("pohMountMythical", config.pohMountMythical());
-        usePohObelisk = ConfigOverrides.override("usePohObelisk", config.usePohObelisk());
-        pohJewelleryBoxTier = ConfigOverrides.override("pohJewelleryBoxTier", config.pohJewelleryBoxTier());
+        pohMountGlory = ConfigOverrides.override("pohMountGlory", houseFurniture.mounted(PohMount.GLORY));
+        pohMountXerics = ConfigOverrides.override("pohMountXerics", houseFurniture.mounted(PohMount.XERICS));
+        pohMountDigsite = ConfigOverrides.override("pohMountDigsite", houseFurniture.mounted(PohMount.DIGSITE));
+        pohMountMythical = ConfigOverrides.override("pohMountMythical", houseFurniture.mounted(PohMount.MYTHICAL));
+        usePohObelisk = ConfigOverrides.override("usePohObelisk", houseFurniture.obelisk());
+        pohJewelleryBoxTier = ConfigOverrides.override("pohJewelleryBoxTier", houseFurniture.jewelleryBoxTier());
 
         // Other settings (useTeleportationItems is now managed by transportTypeConfig)
         currencyThreshold = ConfigOverrides.override("currencyThreshold", config.currencyThreshold());

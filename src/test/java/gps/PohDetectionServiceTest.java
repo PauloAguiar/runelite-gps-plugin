@@ -26,8 +26,8 @@ import static org.mockito.Mockito.when;
  * Plan step L11: house-furniture detection, out of the plugin class. Inside-the-house evidence
  * comes from the template regions or from spawned furniture; a scan repeats per tick until it
  * finds something, capped at six attempts for a bare house; leaving the house or leaving
- * building mode re-arms it; declarations are only ever raised; the result persists once per
- * change and restores when nothing was scanned this session.
+ * building mode re-arms it. An explicit stable scan reconciles the settings and protects the
+ * confirmed snapshot from later visits.
  */
 @RunWith(MockitoJUnitRunner.class)
 public class PohDetectionServiceTest
@@ -42,6 +42,7 @@ public class PohDetectionServiceTest
 	{
 		boolean house;
 		boolean instance;
+		boolean entranceLoaded = true;
 		final Set<Integer> ids = new HashSet<>();
 		int walks;
 
@@ -69,7 +70,9 @@ public class PohDetectionServiceTest
 		public Set<Integer> objectIds()
 		{
 			walks++;
-			return ids;
+			Set<Integer> loaded = new HashSet<>(ids);
+			if (entranceLoaded) loaded.add(ObjectID.POH_EXIT_PORTAL);
+			return loaded;
 		}
 	}
 
@@ -81,6 +84,7 @@ public class PohDetectionServiceTest
 		boolean obelisk;
 		JewelleryBoxTier tier = JewelleryBoxTier.NONE;
 		final List<String> raised = new ArrayList<>();
+		final java.util.Map<String, Boolean> mounts = new java.util.HashMap<>();
 
 		@Override
 		public boolean fairyRing()
@@ -108,26 +112,36 @@ public class PohDetectionServiceTest
 
 		/** Records the raise and applies it, as the real config does for the next scan. */
 		@Override
-		public void raise(String key, Object value)
+		public void set(String key, Object value)
 		{
-			raised.add(key + "=" + value);
+			if (key.startsWith("pohMount"))
+			{
+				mounts.put(key, (Boolean) value);
+				return;
+			}
+			Object previous;
 			switch (key)
 			{
 				case "usePohFairyRing":
+					previous = fairyRing;
 					fairyRing = (boolean) value;
 					break;
 				case "usePohSpiritTree":
+					previous = spiritTree;
 					spiritTree = (boolean) value;
 					break;
 				case "usePohObelisk":
+					previous = obelisk;
 					obelisk = (boolean) value;
 					break;
 				case "pohJewelleryBoxTier":
+					previous = tier;
 					tier = (JewelleryBoxTier) value;
 					break;
 				default:
 					throw new IllegalArgumentException(key);
 			}
+			if (!value.equals(previous)) raised.add(key + "=" + value);
 		}
 	}
 
@@ -142,6 +156,123 @@ public class PohDetectionServiceTest
 	{
 		return new PohDetectionService(() -> scene, () -> building, () -> smartDetect, declarations,
 			configManager, GROUP, changes::incrementAndGet, () -> portalNames);
+	}
+
+	@Test
+	public void aRestoredConfirmedHouseRequiresAnExplicitNewScan()
+	{
+		when(configManager.getRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE))
+			.thenReturn("BASIC,mount:GLORY,confirmed", "NONE");
+		PohDetectionService service = service();
+		service.restore();
+		scene.house = true;
+		scene.ids.addAll(Set.of(33420, ObjectID.POH_WILDERNESS_OBELISK));
+		service.furnitureSpawned(33420);
+		service.onTick();
+		assertTrue(service.isConfirmed());
+		assertEquals(List.of("Basic jewellery box", "Mounted amulet of glory"), service.detectedNames());
+		assertFalse(declarations.obelisk);
+		service.reset();
+		service.restore();
+		assertFalse(service.isConfirmed());
+		assertTrue(service.detectedNames().isEmpty());
+	}
+
+	@Test
+	public void replacementWaitsForTheEntranceAndStableMountsAndReconcilesAllFour()
+	{
+		scene.house = true;
+		scene.entranceLoaded = false;
+		declarations.mounts.put("pohMountDigsite", true);
+		PohDetectionService service = service();
+		assertTrue(service.requestRescan());
+		for (int i = 0; i < 3; i++) service.onTick();
+		assertTrue(service.isRescanPending());
+		assertEquals(Boolean.TRUE, declarations.mounts.get("pohMountDigsite"));
+		scene.entranceLoaded = true;
+		scene.ids.add(33419);
+		service.onTick();
+		service.onTick();
+		scene.ids.add(31983);
+		service.onTick();
+		assertTrue(service.isRescanPending());
+		service.onTick();
+		service.onTick();
+		assertEquals(java.util.Map.of("pohMountGlory", false, "pohMountXerics", true,
+			"pohMountDigsite", false, "pohMountMythical", true), declarations.mounts);
+		assertEquals(List.of("Mounted Xeric's talisman", "Mounted mythical cape"), service.detectedNames());
+		scene.ids.clear();
+		assertTrue(service.requestRescan());
+		for (int i = 0; i < 3; i++) service.onTick();
+		assertFalse(declarations.mounts.containsValue(true));
+	}
+
+	@Test
+	public void anUnloadedOrInterruptedRescanKeepsThePreviousHouse()
+	{
+		scene.house = true;
+		scene.entranceLoaded = false;
+		declarations.obelisk = true;
+		PohDetectionService service = service();
+		service.requestRescan();
+		for (int i = 0; i < 20; i++) service.onTick();
+		assertFalse(service.isRescanPending());
+		assertTrue(declarations.obelisk);
+		scene.entranceLoaded = true;
+		service.requestRescan();
+		service.onTick();
+		building = true;
+		service.onTick();
+		assertFalse(service.isRescanPending());
+		building = false;
+		service.onTick();
+		assertTrue(declarations.obelisk);
+	}
+
+	@Test
+	public void theScanRecognisesBothCapeLocationsAndEveryAmuletMenuVariant()
+	{
+		int[][] forms = {{13523}, {33411, 33412, 33413, 33414, 33415, 33419},
+			{33416, 33417, 33418, 33420}, {31983, 31986}};
+		String[] labels = {"Mounted amulet of glory", "Mounted Xeric's talisman",
+			"Mounted digsite pendant", "Mounted mythical cape"};
+		scene.house = true;
+		for (int family = 0; family < forms.length; family++)
+		{
+			for (int id : forms[family])
+			{
+				scene.ids.clear();
+				scene.ids.add(id);
+				PohDetectionService service = service();
+				service.onTick();
+				assertEquals("object " + id, List.of(labels[family]), service.detectedNames());
+				assertTrue(String.valueOf(id), PohScanner.isRecognised(id, Set.of()));
+				assertTrue(service.detected().sameAs(PohScanner.decode(PohScanner.encode(service.detected()))));
+			}
+		}
+		for (int id : new int[]{33352, 33353, 13524, 26713})
+		{
+			assertFalse("space or cosmetic trophy " + id, PohScanner.isRecognised(id, Set.of()));
+		}
+	}
+
+	@Test
+	public void aConfirmedHouseAndLaterManualChoicesSurviveAGuestVisit()
+	{
+		PohDetectionService service = service();
+		scene.house = true;
+		scene.ids.add(33408);
+		assertTrue(service.requestRescan());
+		for (int i = 0; i < 3; i++) service.onTick();
+		scene.house = false;
+		service.onSceneLoading();
+		service.onTick();
+		scene.house = true;
+		scene.ids.addAll(Set.of(13523, ObjectID.POH_WILDERNESS_OBELISK));
+		service.furnitureSpawned(ObjectID.POH_WILDERNESS_OBELISK);
+		service.onTick();
+		assertFalse(declarations.obelisk);
+		assertEquals(List.of("Portal nexus"), service.detectedNames());
 	}
 
 	@Test
@@ -208,7 +339,9 @@ public class PohDetectionServiceTest
 		PohDetectionService service = service();
 		assertTrue(service.requestRescan());
 		service.onTick();
-		service.onSceneLoading(); // a partial scene cannot count toward confirmation
+		service.onSceneLoading(); // A rebuild can be a move to another house. Ask again there.
+		assertFalse(service.isRescanPending());
+		assertTrue(service.requestRescan());
 		service.onTick();
 		service.onTick();
 		assertTrue(service.isRescanPending());

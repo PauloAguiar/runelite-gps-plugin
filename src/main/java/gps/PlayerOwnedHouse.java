@@ -3,9 +3,7 @@ package gps;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
-import net.runelite.api.*;
 import net.runelite.api.*;
 
 import static gps.WorldPointUtil.unpackWorldX;
@@ -15,8 +13,7 @@ import static gps.transport.TransportType.*;
 /**
  * What GPS knows about the player-owned house (plan step L18, out of the plugin class): the
  * model area route tiles live in, the template regions a live house scene is assembled from,
- * the exit-transport label for a route that ends inside, and the two adapters the furniture
- * detection reads the client through.
+ * the exit-transport label for a route that ends inside, and the live scene scanned for furniture.
  */
 public final class PlayerOwnedHouse {
     // The POH model area (the transport data's y 5696 band) route tiles use. MIN_X is 1856 to
@@ -119,47 +116,30 @@ public final class PlayerOwnedHouse {
         };
     }
 
-    /** Every game object id in the loaded scene: the tile walk behind the house scan. */
+    /** The tile walk includes mounted wall decorations and floor-standing cape hangers. */
     private static Set<Integer> sceneObjectIds(WorldView worldView) {
         Set<Integer> ids = new HashSet<>();
-        Tile[][][] tiles = worldView.getScene().getTiles();
+        Scene scene = worldView == null ? null : worldView.getScene();
+        Tile[][][] tiles = scene == null ? null : scene.getTiles();
+        if (tiles == null) return ids;
         for (var plane : tiles) {
             if (plane == null) continue;
             for (var column : plane) {
                 if (column == null) continue;
                 for (var tile : column) {
-                    if (tile == null || tile.getGameObjects() == null) continue;
-                    for (var object : tile.getGameObjects()) {
+                    if (tile == null) continue;
+                    DecorativeObject decoration = tile.getDecorativeObject();
+                    if (decoration != null) ids.add(decoration.getId());
+                    WallObject wall = tile.getWallObject();
+                    if (wall != null) ids.add(wall.getId());
+                    GameObject[] objects = tile.getGameObjects();
+                    if (objects == null) continue;
+                    for (var object : objects) {
                         if (object != null) ids.add(object.getId());
                     }
                 }
             }
         }
         return ids;
-    }
-
-    /** The house declarations a scan may raise: read from the config, written through {@code raise}. */
-    static PohDetectionService.Declarations declarations(ShortestPathConfig config, BiConsumer<String, Object> raise) {
-        return new PohDetectionService.Declarations() {
-            @Override public boolean fairyRing() {
-                return config.usePohFairyRing();
-            }
-
-            @Override public boolean spiritTree() {
-                return config.usePohSpiritTree();
-            }
-
-            @Override public boolean obelisk() {
-                return config.usePohObelisk();
-            }
-
-            @Override public JewelleryBoxTier jewelleryBoxTier() {
-                return config.pohJewelleryBoxTier();
-            }
-
-            @Override public void raise(String key, Object value) {
-                raise.accept(key, value);
-            }
-        };
     }
 }

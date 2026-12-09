@@ -64,6 +64,13 @@ import net.runelite.client.*;
         // Smart-detection state, for diagnosing "GPS didn't notice my house/trees" reports.
         snapshot.put("pohSceneLoaded", PlayerOwnedHouse.isHouseScene(client.getTopLevelWorldView()));
         snapshot.put("pohScanned", plugin.isPohScanned());
+        snapshot.put("pohNexusDestinations", plugin.nexusDestinations());
+        snapshot.put("pohRescanConfirmed", plugin.pohDetection().isConfirmed());
+        snapshot.put("pohObeliskEnabled", plugin.configValue("usePohObelisk", Boolean.class));
+        Map<String, Boolean> mounts = new LinkedHashMap<>();
+        for (PohMount mount : PohMount.values()) mounts.put(mount.label, plugin.configValue(mount.key, Boolean.class));
+        snapshot.put("pohMountsBuilt", mounts);
+        snapshot.put("pohMountedTeleportsEnabled", plugin.getGpsConfig().usePohMountedItems());
         snapshot.put("pohDetectedFurniture", PohScanner.encode(plugin.pohDetection().detected()));
         snapshot.put("spiritTreesSynced", plugin.isSpiritTreeSynced());
         snapshot.put("spiritTreesParsedLive", plugin.spiritTreesParsedLive());

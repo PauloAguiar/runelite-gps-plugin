@@ -1,0 +1,38 @@
+package gps;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.runelite.api.Client;
+import net.runelite.api.EnumComposition;
+import net.runelite.api.StructComposition;
+import static net.runelite.api.gameval.VarbitID.*;
+
+/** The personal slot order and destination names used by the game's nexus menu. */
+final class PohNexus {
+    private static final int DESTINATION_STRUCTS = 1377;
+    private static final int DESTINATION_NAME = 660;
+    private static final int[] SLOTS = {
+        POH_NEXUS_TELE_1, POH_NEXUS_TELE_2, POH_NEXUS_TELE_3, POH_NEXUS_TELE_4, POH_NEXUS_TELE_5,
+        POH_NEXUS_TELE_6, POH_NEXUS_TELE_7, POH_NEXUS_TELE_8, POH_NEXUS_TELE_9, POH_NEXUS_TELE_10,
+        POH_NEXUS_TELE_11, POH_NEXUS_TELE_12, POH_NEXUS_TELE_13, POH_NEXUS_TELE_14, POH_NEXUS_TELE_15,
+        POH_NEXUS_TELE_16, POH_NEXUS_TELE_17, POH_NEXUS_TELE_18, POH_NEXUS_TELE_19, POH_NEXUS_TELE_20,
+        POH_NEXUS_TELE_21, POH_NEXUS_TELE_22, POH_NEXUS_TELE_23, POH_NEXUS_TELE_24, POH_NEXUS_TELE_25,
+        POH_NEXUS_TELE_26, POH_NEXUS_TELE_27, POH_NEXUS_TELE_28, POH_NEXUS_TELE_29, POH_NEXUS_TELE_30,
+        POH_NEXUS_TELE_31, POH_NEXUS_TELE_32, POH_NEXUS_TELE_33, POH_NEXUS_TELE_34, POH_NEXUS_TELE_35,
+        POH_NEXUS_TELE_36, POH_NEXUS_TELE_37, POH_NEXUS_TELE_38, POH_NEXUS_TELE_39, POH_NEXUS_TELE_40,
+        POH_NEXUS_TELE_41, POH_NEXUS_TELE_42, POH_NEXUS_TELE_43, POH_NEXUS_TELE_44, POH_NEXUS_TELE_45};
+
+    static List<String> destinations(Client client) {
+        EnumComposition entries = client.getEnum(DESTINATION_STRUCTS);
+        List<String> names = new ArrayList<>();
+        for (int slot : SLOTS) {
+            int key = client.getVarbitValue(slot);
+            if (key == 0) continue;
+            int id = entries == null ? -1 : entries.getIntValue(key);
+            StructComposition entry = id > 0 ? client.getStructComposition(id) : null;
+            String name = entry == null ? null : entry.getStringValue(DESTINATION_NAME);
+            names.add(name == null || name.isEmpty() ? "Destination " + key : name);
+        }
+        return List.copyOf(names);
+    }
+}

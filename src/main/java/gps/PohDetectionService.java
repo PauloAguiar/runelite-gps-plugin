@@ -1,17 +1,17 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.config.*;
 
 /**
- * Passive visits add recognised furniture to the character's snapshot. An explicit rescan can
- * replace it and lower the four detectable declarations. Being inside a house is judged by two
+ * Passive visits add evidence until the character confirms their own house. An explicit rescan
+ * replaces the snapshot and reconciles the character's furniture settings. Being inside a house is judged by two
  * independent signals (single-signal attempts failed in the field): the instance's template
  * regions are house regions, or recognised house furniture spawned in this scene. The scan
  * repeats each tick until something is found (the scene can still be populating on the entry
@@ -21,6 +21,8 @@ import net.runelite.client.config.*;
 @Slf4j @RequiredArgsConstructor final class PohDetectionService {
     /** RSProfile-scoped: the last scan's furniture (see PohScanner.encode); present = scanned. */
     static final String CONFIG_KEY_POH_FURNITURE = "pohFurniture";
+    private static final int MAX_RESCAN_TICKS = 12;
+    private static final String CONFIRMED_SUFFIX = ",confirmed";
     /** Bounds the "scene still loading" retries. */
     static final int MAX_ATTEMPTS = 6;
     /** Matching observations of the loaded scene required before an explicit rescan can remove furniture. */
@@ -43,7 +45,7 @@ import net.runelite.client.config.*;
         Set<Integer> objectIds();
     }
 
-    /** Passive scans can raise these four settings. A requested rescan can replace them. */
+    /** Passive scans can raise features. Only an explicit scan reconciles every declaration. */
     interface Declarations {
         boolean fairyRing();
 
@@ -53,7 +55,7 @@ import net.runelite.client.config.*;
 
         JewelleryBoxTier jewelleryBoxTier();
 
-        void raise(String key, Object value);
+        void set(String key, Object value);
     }
 
     private final Supplier<Scene> scene;
@@ -80,13 +82,21 @@ import net.runelite.client.config.*;
     // Tracks building mode so leaving it re-arms the scan.
     private boolean building;
     private volatile boolean rescanPending;
+    private volatile boolean confirmed;
+    private volatile String rescanMessage;
+    private int rescanTicks;
     private PohScanner.Detected rescanCandidate;
     private int rescanMatches;
     private boolean refreshPending;
 
     /** Request a replacement scan; the next ticks must see a stable house scene. */
     boolean requestRescan() {
-        if (!scene.get().isHouse() || buildingMode.getAsBoolean()) return false;
+        if (!scene.get().isHouse() || buildingMode.getAsBoolean()) {
+            finishRescan("Enter your own house with building mode off, then rescan.");
+            return false;
+        }
+        rescanTicks = 0;
+        rescanMessage = null;
         rescanPending = true;
         rescanCandidate = null;
         rescanMatches = 0;
@@ -95,6 +105,20 @@ import net.runelite.client.config.*;
     }
 
     boolean isRescanPending() { return rescanPending; }
+
+    String rescanMessage() { return rescanMessage; }
+
+    boolean isConfirmed() { return confirmed; }
+
+    void settingsChanged() { refreshPending = true; }
+
+    private void finishRescan(String message) {
+        rescanPending = false;
+        rescanCandidate = null;
+        rescanMatches = 0;
+        rescanMessage = message;
+        refreshPending = true;
+    }
 
     void widgetLoaded(int groupId) {
         if (groupId == InterfaceID.TELENEXUS_TELEPORT || groupId == InterfaceID.TELENEXUS) refreshPending = true;
@@ -118,6 +142,7 @@ import net.runelite.client.config.*;
         if (found.fairyRing) names.add("Fairy ring");
         if (found.spiritTree) names.add("Spirit tree");
         if (found.obelisk) names.add("Obelisk");
+        for (PohMount mount : found.mounts) names.add(mount.label);
         List<String> portals = new ArrayList<>();
         for (int id : found.portals) portals.add(portalNames.get().getOrDefault(id, "Portal " + id));
         Collections.sort(portals);
@@ -142,6 +167,7 @@ import net.runelite.client.config.*;
     void onSceneLoading() {
         spawned.clear();
         chunksLogged = false;
+        if (rescanPending) finishRescan("The scene changed. When your house finishes loading, rescan again.");
         rescanCandidate = null;
         rescanMatches = 0;
     }
@@ -150,6 +176,8 @@ import net.runelite.client.config.*;
     void reset() {
         scanned = false;
         detected = null;
+        confirmed = false;
+        rescanMessage = null;
         foundThisVisit = false;
         attempts = 0;
         spawned.clear();
@@ -163,7 +191,7 @@ import net.runelite.client.config.*;
 
     /** A game object spawned: recognised house furniture is unambiguous in-house evidence. */
     void furnitureSpawned(int objectId) {
-        if (PohScanner.isRecognised(objectId, portalNames.get().keySet()) && spawned.add(objectId)) {
+        if (!confirmed && PohScanner.isRecognised(objectId, portalNames.get().keySet()) && spawned.add(objectId)) {
             foundThisVisit = false;
             attempts = 0;
             log.debug("[poh] recognised furniture spawned: {}", objectId);
@@ -173,9 +201,11 @@ import net.runelite.client.config.*;
     /** Restores the persisted scan when none has run this session. */
     void restore() {
         if (scanned) return;
-        PohScanner.Detected stored = PohScanner.decode(configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE));
+        String encoded = configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE);
+        PohScanner.Detected stored = PohScanner.decode(encoded);
         if (stored != null) {
             detected = stored;
+            confirmed = encoded.endsWith(CONFIRMED_SUFFIX);
             scanned = true;
         }
     }
@@ -190,13 +220,12 @@ import net.runelite.client.config.*;
     }
 
     private void scanHouse() {
+        if (confirmed && !rescanPending) return;
         Scene current = scene.get();
         boolean sceneIsHouse = current.isHouse();
         boolean inside = sceneIsHouse || !spawned.isEmpty();
         if (!inside) {
-            rescanPending = false;
-            rescanCandidate = null;
-            rescanMatches = 0;
+            if (rescanPending) finishRescan("You left the house before the rescan finished.");
             // Diagnosability: when an instance is judged not-a-house, log its template chunks once
             // per scene, so a missed house shows in the client log; a large instanced area rebuilds
             // the scene every few dozen tiles, so the same summary is not repeated.
@@ -222,17 +251,26 @@ import net.runelite.client.config.*;
         building = buildingNow;
         if (rescanPending) {
             if (!sceneIsHouse || buildingNow) {
-                rescanCandidate = null;
-                rescanMatches = 0;
+                finishRescan("Enter your own house with building mode off, then rescan.");
                 return;
             }
             // A replacement scan uses the tile walk alone: spawn evidence from an earlier
             // scene must never keep removed furniture alive.
-            PohScanner.Detected candidate = PohScanner.detect(current.objectIds(), portalNames.get().keySet());
+            Set<Integer> ids = current.objectIds();
+            if (++rescanTicks > MAX_RESCAN_TICKS) {
+                finishRescan("The house did not finish loading. Move near your exit portal and rescan.");
+                return;
+            }
+            if (!ids.contains(ObjectID.POH_EXIT_PORTAL) && !ids.contains(ObjectID.POH_EXIT_PORTAL_WILDERNESS)) {
+                rescanMatches = 0;
+                rescanCandidate = null;
+                return;
+            }
+            PohScanner.Detected candidate = PohScanner.detect(ids, portalNames.get().keySet());
             rescanMatches = candidate.sameAs(rescanCandidate) ? rescanMatches + 1 : 1;
             rescanCandidate = candidate;
             if (rescanMatches >= RESCAN_STABLE_TICKS) {
-                rescanPending = false;
+                finishRescan("House rescan saved for this character.");
                 scanResult(candidate, true);
                 spawned.clear();
                 foundThisVisit = true;
@@ -264,23 +302,26 @@ import net.runelite.client.config.*;
         if (!changed && !replaceDeclarations) {
             return; // nothing new this scan: do not churn the config or the panel
         }
-        // Persist per character, so next session's panel starts in the "scanned" state.
-        if (changed) configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE, PohScanner.encode(snapshot));
+        boolean persist = changed || (replaceDeclarations && !confirmed);
         if (replaceDeclarations) {
-            if (declarations.fairyRing() != found.fairyRing) declarations.raise("usePohFairyRing", found.fairyRing);
-            if (declarations.spiritTree() != found.spiritTree) declarations.raise("usePohSpiritTree", found.spiritTree);
-            if (declarations.obelisk() != found.obelisk) declarations.raise("usePohObelisk", found.obelisk);
-            if (declarations.jewelleryBoxTier() != found.jewelleryBox)
-                declarations.raise("pohJewelleryBoxTier", found.jewelleryBox);
+            // Pin every setting for this character, even when it matches the legacy profile default.
+            declarations.set("usePohFairyRing", found.fairyRing);
+            declarations.set("usePohSpiritTree", found.spiritTree);
+            declarations.set("usePohObelisk", found.obelisk);
+            declarations.set("pohJewelleryBoxTier", found.jewelleryBox);
+            for (PohMount mount : PohMount.values()) declarations.set(mount.key, found.mounts.contains(mount));
         }
         else {
             // Routine scans may only raise declarations: a partial load cannot clear furniture.
-            if (found.fairyRing && !declarations.fairyRing()) declarations.raise("usePohFairyRing", true);
-            if (found.spiritTree && !declarations.spiritTree()) declarations.raise("usePohSpiritTree", true);
-            if (found.obelisk && !declarations.obelisk()) declarations.raise("usePohObelisk", true);
+            if (found.fairyRing && !declarations.fairyRing()) declarations.set("usePohFairyRing", true);
+            if (found.spiritTree && !declarations.spiritTree()) declarations.set("usePohSpiritTree", true);
+            if (found.obelisk && !declarations.obelisk()) declarations.set("usePohObelisk", true);
             if (found.jewelleryBox.ordinal() > declarations.jewelleryBoxTier().ordinal())
-                declarations.raise("pohJewelleryBoxTier", found.jewelleryBox);
+                declarations.set("pohJewelleryBoxTier", found.jewelleryBox);
         }
+        if (persist) configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE,
+            PohScanner.encode(snapshot) + (replaceDeclarations ? CONFIRMED_SUFFIX : ""));
+        if (replaceDeclarations) confirmed = true;
         refreshPending = true;
     }
 }

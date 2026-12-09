@@ -6,6 +6,8 @@ import gps.ShortestPathConfig;
 import gps.TeleportMethod;
 import gps.TeleportationItem;
 import gps.transport.TransportType;
+import gps.transport.Transport;
+import net.runelite.api.gameval.ObjectID;
 import java.util.Map;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -23,8 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * The house's mounted items are individual assumptions (they can't be scene-detected): each
- * mount has its own toggle under "Mounted items". An unticked mount stays IN the catalog —
+ * A character's house scan or manual edit supplies each mounted item. An unticked mount stays IN the catalog —
  * nothing vanishes — but classifies LOCKED with a "not built" reason and drops out of routing,
  * exactly like any other unlock the player lacks.
  */
@@ -72,6 +73,23 @@ public class PohMountSelectionTest
 			}
 		}
 		return null;
+	}
+
+	@Test
+	public void mountedPendantDirectionsReferToTheCorrectInteractiveObject()
+	{
+		Map<String, Integer> objects = new java.util.HashMap<>();
+		for (Transport transport : planning(false, false, true, false).getAllTransports())
+		{
+			String info = transport.getObjectInfo();
+			if (transport.getType() == TransportType.TELEPORTATION_BOX && info != null && info.contains("Digsite Pendant"))
+			{
+				objects.put(transport.getDisplayInfo(), Integer.parseInt(info.substring(info.lastIndexOf(' ') + 1)));
+			}
+		}
+		assertEquals(Map.of("1: Digsite", ObjectID.POH_AMULET_DIG_DIGSITE,
+			"2: Fossil Island", ObjectID.POH_AMULET_DIG_FOSSIL,
+			"3: Lithkren", ObjectID.POH_AMULET_DIG_LITHKREN), objects);
 	}
 
 	@Test

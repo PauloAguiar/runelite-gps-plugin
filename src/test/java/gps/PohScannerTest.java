@@ -54,7 +54,7 @@ public class PohScannerTest
 			for (int flags = 0; flags < 8; flags++)
 			{
 				PohScanner.Detected original = new PohScanner.Detected(
-					(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, tier, Set.of(), false);
+					(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, tier, Set.of(), false, Set.of());
 				PohScanner.Detected decoded = PohScanner.decode(PohScanner.encode(original));
 				assertTrue(tier + "/" + flags, original.sameAs(decoded));
 			}

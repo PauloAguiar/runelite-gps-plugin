@@ -1,0 +1,36 @@
+package gps;
+
+import java.util.List;
+import net.runelite.api.Client;
+import net.runelite.api.EnumComposition;
+import net.runelite.api.StructComposition;
+import net.runelite.api.gameval.VarbitID;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+public class PohNexusTest
+{
+	@Test
+	public void theHousePanelUsesPersonalSlotsInMenuOrderAndIgnoresTheVisitedMenu()
+	{
+		Client client = mock(Client.class);
+		EnumComposition destinations = mock(EnumComposition.class);
+		StructComposition kourend = mock(StructComposition.class);
+		StructComposition lumbridge = mock(StructComposition.class);
+		when(client.getEnum(1377)).thenReturn(destinations);
+		when(destinations.getIntValue(11)).thenReturn(463);
+		when(client.getStructComposition(463)).thenReturn(kourend);
+		when(kourend.getStringValue(660)).thenReturn("Kourend Castle");
+		when(destinations.getIntValue(2)).thenReturn(452);
+		when(client.getStructComposition(452)).thenReturn(lumbridge);
+		when(lumbridge.getStringValue(660)).thenReturn("Lumbridge");
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_1)).thenReturn(11);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_45)).thenReturn(2);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_1_TEMP)).thenReturn(34);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_LEFT_CLICK)).thenReturn(34);
+		assertEquals(List.of("Kourend Castle", "Lumbridge"), PohNexus.destinations(client));
+	}
+}

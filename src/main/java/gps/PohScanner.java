@@ -1,7 +1,6 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.gameval.*;
@@ -15,7 +14,7 @@ import net.runelite.api.gameval.*;
  * spirit tree and obelisk, which map 1:1 to a config declaration, and the portal chamber's
  * portals, read by the ids the portal rows name (one per destination and material), so only the
  * built ones are routed through. A portal nexus is recognised as present (the teleports it holds
- * are its rows' own slot varbits). Mounted items are managed through the panel's manual choices.
+ * are its rows' own slot varbits). Wall and floor mounts are tracked by their built object variants.
  */
 public final class PohScanner {
     /** What a house scan found: the present 1:1 features, and the jewellery-box tier. */
@@ -27,14 +26,15 @@ public final class PohScanner {
         /** The portal chamber portals seen, by object id (see {@code PathfinderConfig.getPohPortalNames}). */
         final Set<Integer> portals;
         final boolean nexus;
+        final Set<PohMount> mounts;
 
         boolean any() {
-            return fairyRing || spiritTree || obelisk || jewelleryBox != JewelleryBoxTier.NONE || !portals.isEmpty() || nexus;
+            return fairyRing || spiritTree || obelisk || jewelleryBox != JewelleryBoxTier.NONE || !portals.isEmpty() || nexus || !mounts.isEmpty();
         }
 
         boolean sameAs(Detected other) {
             return other != null && fairyRing == other.fairyRing && spiritTree == other.spiritTree && obelisk == other.obelisk
-                && jewelleryBox == other.jewelleryBox && portals.equals(other.portals) && nexus == other.nexus;
+                && jewelleryBox == other.jewelleryBox && portals.equals(other.portals) && nexus == other.nexus && mounts.equals(other.mounts);
         }
 
         /** A passive visit supplies positive evidence only. A requested rescan replaces the whole snapshot. */
@@ -42,8 +42,11 @@ public final class PohScanner {
             Set<Integer> seenPortals = new HashSet<>(portals);
             seenPortals.addAll(observed.portals);
             JewelleryBoxTier tier = jewelleryBox.ordinal() >= observed.jewelleryBox.ordinal() ? jewelleryBox : observed.jewelleryBox;
+            Set<PohMount> seenMounts = EnumSet.noneOf(PohMount.class);
+            seenMounts.addAll(mounts);
+            seenMounts.addAll(observed.mounts);
             return new Detected(fairyRing || observed.fairyRing, spiritTree || observed.spiritTree,
-                obelisk || observed.obelisk, tier, seenPortals, nexus || observed.nexus);
+                obelisk || observed.obelisk, tier, seenPortals, nexus || observed.nexus, seenMounts);
         }
     }
 
@@ -60,6 +63,7 @@ public final class PohScanner {
         if (detected.obelisk) sb.append(",obelisk");
         if (detected.nexus) sb.append(",nexus");
         for (int id : new TreeSet<>(detected.portals)) sb.append(",portal:").append(id);
+        for (PohMount mount : detected.mounts) sb.append(",mount:").append(mount.name());
         return sb.toString();
     }
 
@@ -84,8 +88,10 @@ public final class PohScanner {
                 catch (NumberFormatException e) {
                     return null;
                 }
+        Set<PohMount> mounts = EnumSet.noneOf(PohMount.class);
+        for (PohMount mount : PohMount.values()) if (flags.contains("mount:" + mount.name())) mounts.add(mount);
         return new Detected(flags.contains("fairyRing"), flags.contains("spiritTree"),
-            flags.contains("obelisk"), tier, portals, flags.contains("nexus"));
+            flags.contains("obelisk"), tier, portals, flags.contains("nexus"), mounts);
     }
 
     private static final Set<Integer> SPIRIT_TREES = Set.of(
@@ -105,7 +111,7 @@ public final class PohScanner {
      */
     public static boolean isRecognised(int objectId, Set<Integer> portalIds) {
         return OTHER_FURNITURE.contains(objectId) || SPIRIT_TREES.contains(objectId) || COMBINED_TREES.contains(objectId)
-            || NEXUS_IDS.contains(objectId) || portalIds.contains(objectId);
+            || NEXUS_IDS.contains(objectId) || portalIds.contains(objectId) || PohMount.recognises(objectId);
     }
 
     public static Detected detect(Set<Integer> objectIds, Set<Integer> portalIds) {
@@ -121,6 +127,8 @@ public final class PohScanner {
         if (objectIds.contains(ObjectID.POH_JEWELLERY_BOX_3)) box = JewelleryBoxTier.ORNATE;
         else if (objectIds.contains(ObjectID.POH_JEWELLERY_BOX_2)) box = JewelleryBoxTier.FANCY;
         else if (objectIds.contains(ObjectID.POH_JEWELLERY_BOX_1)) box = JewelleryBoxTier.BASIC;
-        return new Detected(fairyRing, spiritTree, obelisk, box, portals, nexus);
+        Set<PohMount> mounts = EnumSet.noneOf(PohMount.class);
+        for (PohMount mount : PohMount.values()) if (mount.seenIn(objectIds)) mounts.add(mount);
+        return new Detected(fairyRing, spiritTree, obelisk, box, portals, nexus, mounts);
     }
 }

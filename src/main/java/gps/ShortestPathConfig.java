@@ -51,7 +51,7 @@ public interface ShortestPathConfig extends Config {
     default boolean spiritTreeSmartMode() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Auto-detect furniture", position = 155, section = sectionSettings,
-        description = "Add furniture seen during house visits. Rescan my house replaces detected furniture and the four matching settings. Set mounted items manually.")
+        description = "Detect furniture during visits until you confirm your own house. Rescan my house updates this character’s furniture and mounted teleports.")
     default boolean pohSmartDetect() { return true; }
 
     @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners", position = 157, section = sectionSettings,
@@ -181,25 +181,25 @@ public interface ShortestPathConfig extends Config {
         description = "The tier built in your house; each tier includes the ones below it, None disables it")
     default JewelleryBoxTier pohJewelleryBoxTier() { return JewelleryBoxTier.ORNATE; }
 
-    @ConfigItem(hidden = true, keyName = "usePohMountedItems", name = "Mounted items", position = 41, section = sectionSettings,
-        description = "Mounted glory, Xeric's talisman, digsite pendant or mythical cape, picked below")
+    @ConfigItem(hidden = true, keyName = "usePohMountedItems", name = "Use mounted teleports", position = 41, section = sectionSettings,
+        description = "Allow GPS to route through the mounts checked below. Rescan your house to update those choices.")
     default boolean usePohMountedItems() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohMountGlory", name = "Amulet of glory", position = 42, section = sectionSettings,
         description = "Mounted Amulet of glory: Edgeville, Karamja, Draynor, Al Kharid")
-    default boolean pohMountGlory() { return true; }
+    default boolean pohMountGlory() { return false; }
 
     @ConfigItem(hidden = true, keyName = "pohMountXerics", name = "Xeric's talisman", position = 43, section = sectionSettings,
         description = "Mounted Xeric's talisman: Lookout, Glade, Inferno, Heart, Honour")
-    default boolean pohMountXerics() { return true; }
+    default boolean pohMountXerics() { return false; }
 
     @ConfigItem(hidden = true, keyName = "pohMountDigsite", name = "Digsite pendant", position = 44, section = sectionSettings,
         description = "Mounted Digsite pendant: Digsite, Fossil Island, Lithkren")
-    default boolean pohMountDigsite() { return true; }
+    default boolean pohMountDigsite() { return false; }
 
     @ConfigItem(hidden = true, keyName = "pohMountMythical", name = "Mythical cape", position = 45, section = sectionSettings,
         description = "Mounted Mythical cape: Myths' Guild")
-    default boolean pohMountMythical() { return true; }
+    default boolean pohMountMythical() { return false; }
 
     @ConfigItem(hidden = true, keyName = "usePohObelisk", name = "Wilderness obelisk", position = 42, section = sectionSettings,
         description = "Built in your house (80 Construction)")

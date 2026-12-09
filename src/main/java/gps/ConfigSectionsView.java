@@ -128,17 +128,25 @@ import static gps.PanelWidgets.wrappedLabel;
         body.add(iconRow("house_portal", 18, toggle("pohSmartDetect", 0, true)));
         JButton rescan = new JButton(plugin.isPohRescanPending() ? "Rescanning house…" : "Rescan my house");
         rescan.setEnabled(!plugin.isPohRescanPending());
-        rescan.setToolTipText("While inside your house, replace fairy ring, spirit tree, obelisk and jewellery box settings after three matching scans. Mounted items stay manual.");
+        rescan.setToolTipText("Check rooms, portals and mounted teleports. A completed rescan replaces this character’s furniture choices.");
         rescan.addActionListener(e -> plugin.rescanPoh());
         body.add(iconRow("house_portal", 18, rescan));
-        body.add(note("Use in your own, fully loaded house with building mode off. Open your nexus menu to refresh its destinations.", ColorScheme.MEDIUM_GRAY_COLOR));
-        if (plugin.getGpsConfig().pohSmartDetect()) {
+        body.add(note("Stand near the exit portal in your fully loaded house with building mode off. Open the nexus menu to refresh its destinations.", ColorScheme.MEDIUM_GRAY_COLOR));
+        String message = plugin.houseRescanMessage();
+        if (message != null) body.add(note(message, ColorScheme.LIGHT_GRAY_COLOR));
+        else if (!plugin.isPohRescanPending() && !plugin.hasConfirmedHouse())
+            body.add(note("Rescan to confirm which mounted teleports this character has.", ColorScheme.MEDIUM_GRAY_COLOR));
+        if (plugin.getGpsConfig().pohSmartDetect() || plugin.isPohScanned()) {
             List<String> detected = plugin.getDetectedPohFurniture();
             if (!plugin.isPohScanned()) body.add(warningBanner("Enter your house once to auto-detect its furniture."));
             else if (detected.isEmpty())
                 body.add(note("No auto-detectable furniture found in your house.", ColorScheme.MEDIUM_GRAY_COLOR));
             else body.add(note("Detected: " + String.join(", ", detected), ColorScheme.LIGHT_GRAY_COLOR));
         }
+
+        List<String> nexus = plugin.nexusDestinations();
+        if (nexus != null) body.add(note(nexus.isEmpty() ? "No destinations installed in your nexus."
+            : "Your nexus (" + nexus.size() + ") • " + String.join(", ", nexus), ColorScheme.LIGHT_GRAY_COLOR));
 
         ConfigItem tier = item("pohJewelleryBoxTier");
         var tierInner = new JPanel(new BorderLayout(5, 0));
@@ -147,7 +155,7 @@ import static gps.PanelWidgets.wrappedLabel;
         tierLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
         tierInner.add(tierLabel, BorderLayout.WEST);
         var tierBox = new JComboBox<JewelleryBoxTier>(JewelleryBoxTier.values());
-        tierBox.setSelectedItem(plugin.getGpsConfig().pohJewelleryBoxTier());
+        tierBox.setSelectedItem(plugin.configValue("pohJewelleryBoxTier", JewelleryBoxTier.class));
         tierBox.setEnabled(pohOn);
         tierBox.setToolTipText(tooltip(tier));
         tierBox.addActionListener(e -> plugin.setPanelConfig("pohJewelleryBoxTier", tierBox.getSelectedItem()));
@@ -156,8 +164,6 @@ import static gps.PanelWidgets.wrappedLabel;
 
         body.add(iconRow("portal_chamber", 18, toggle("useTeleportationPortalsPoh", 0, pohOn)));
         body.add(iconRow("mounted_glory", 18, toggle("usePohMountedItems", 0, pohOn)));
-        // The mounts cannot be scene-detected (no stable object ids), so each is its own
-        // assumption: pick exactly the ones built in your house.
         boolean mountsOn = pohOn && plugin.getGpsConfig().usePohMountedItems();
         body.add(toggle("pohMountGlory", 36, mountsOn));
         body.add(toggle("pohMountXerics", 36, mountsOn));
