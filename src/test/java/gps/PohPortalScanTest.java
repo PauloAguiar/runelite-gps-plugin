@@ -82,6 +82,14 @@ public class PohPortalScanTest
 		assertEquals(1, duration(config, "Portal Nexus: Trollheim"));
 	}
 
+	/** A stale left-click shortcut cannot route to a teleport no slot holds any more. */
+	@Test
+	public void theLeftClickNeedsItsTeleportInstalled()
+	{
+		PathfinderConfig config = catalog(null, false, Map.of(VarbitID.POH_NEXUS_LEFT_CLICK, TROLLHEIM));
+		assertEquals(MethodAvailability.LOCKED, availability(config, "Portal Nexus: Trollheim"));
+	}
+
 	@Test
 	public void aScannedHouseWithoutANexusLocksItsRows()
 	{
