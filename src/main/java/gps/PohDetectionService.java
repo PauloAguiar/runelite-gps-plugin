@@ -23,6 +23,8 @@ import net.runelite.client.config.*;
     static final String CONFIG_KEY_POH_FURNITURE = "pohFurniture";
     /** Bounds the "scene still loading" retries. */
     static final int MAX_ATTEMPTS = 6;
+    /** Require matching full-scene observations before a user-requested scan may remove declarations. */
+    static final int RESCAN_STABLE_TICKS = 3;
 
     /** What the scan reads from the loaded scene. */
     interface Scene {
@@ -71,6 +73,21 @@ import net.runelite.client.config.*;
     private String lastChunksLogged;
     // Tracks building mode so leaving it re-arms the scan.
     private boolean building;
+    private boolean rescanPending;
+    private PohScanner.Detected rescanCandidate;
+    private int rescanMatches;
+
+    /** Request a replacement scan; the next ticks must see a stable house scene. */
+    boolean requestRescan() {
+        if (!scene.get().isHouse() || buildingMode.getAsBoolean()) return false;
+        rescanPending = true;
+        rescanCandidate = null;
+        rescanMatches = 0;
+        spawned.clear();
+        return true;
+    }
+
+    boolean isRescanPending() { return rescanPending; }
 
     /** Whether the house has been scanned (this session or restored from the last). */
     boolean isScanned() { return scanned; }
@@ -110,6 +127,8 @@ import net.runelite.client.config.*;
     void onSceneLoading() {
         spawned.clear();
         chunksLogged = false;
+        rescanCandidate = null;
+        rescanMatches = 0;
     }
 
     /** Logged out: the next character starts from its own snapshot. */
@@ -120,6 +139,9 @@ import net.runelite.client.config.*;
         attempts = 0;
         spawned.clear();
         lastChunksLogged = null;
+        rescanPending = false;
+        rescanCandidate = null;
+        rescanMatches = 0;
     }
 
     /** A game object spawned: recognised house furniture is unambiguous in-house evidence. */
@@ -145,6 +167,9 @@ import net.runelite.client.config.*;
         boolean sceneIsHouse = current.isHouse();
         boolean inside = sceneIsHouse || !spawned.isEmpty();
         if (!inside) {
+            rescanPending = false;
+            rescanCandidate = null;
+            rescanMatches = 0;
             // Diagnosability: when an instance is judged not-a-house, log its template chunks once
             // per scene, so a missed house shows in the client log; a large instanced area rebuilds
             // the scene every few dozen tiles, so the same summary is not repeated.
@@ -168,6 +193,25 @@ import net.runelite.client.config.*;
             attempts = 0;
         }
         building = buildingNow;
+        if (rescanPending) {
+            if (!sceneIsHouse || buildingNow) {
+                rescanCandidate = null;
+                rescanMatches = 0;
+                return;
+            }
+            // A replacement scan uses the tile walk alone: spawn evidence from an earlier
+            // scene must never keep removed furniture alive.
+            PohScanner.Detected candidate = PohScanner.detect(current.objectIds(), portalNames.get().keySet());
+            rescanMatches = candidate.sameAs(rescanCandidate) ? rescanMatches + 1 : 1;
+            rescanCandidate = candidate;
+            if (rescanMatches >= RESCAN_STABLE_TICKS) {
+                rescanPending = false;
+                scanResult(candidate, true);
+                foundThisVisit = candidate.any();
+                attempts = 0;
+            }
+            return;
+        }
         if (!smartDetect.getAsBoolean() || foundThisVisit || attempts >= MAX_ATTEMPTS) return;
         attempts++;
         log.debug("[poh] scan attempt {} (sceneIsHouse={}, spawned={})", attempts, sceneIsHouse, spawned);
@@ -181,21 +225,33 @@ import net.runelite.client.config.*;
         ids.addAll(spawned);
         PohScanner.Detected found = PohScanner.detect(ids, portalNames.get().keySet());
         log.debug("[poh] scanned {} object ids, detected: {}", ids.size(), PohScanner.encode(found));
+        scanResult(found, false);
+    }
+
+    private void scanResult(PohScanner.Detected found, boolean replaceDeclarations) {
         boolean changed = !scanned || !found.sameAs(detected);
         scanned = true;
         detected = found;
-        if (!changed) {
+        if (!changed && !replaceDeclarations) {
             return; // nothing new this scan: do not churn the config or the panel
         }
         // Persist per character, so next session's panel starts in the "scanned" state.
-        configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE, PohScanner.encode(found));
-        // Only ever raise declarations (turn a feature on, raise the jewellery tier): a partial
-        // scene load that missed a piece can never wipe an existing declaration.
-        if (found.fairyRing && !declarations.fairyRing()) declarations.raise("usePohFairyRing", true);
-        if (found.spiritTree && !declarations.spiritTree()) declarations.raise("usePohSpiritTree", true);
-        if (found.obelisk && !declarations.obelisk()) declarations.raise("usePohObelisk", true);
-        if (found.jewelleryBox.ordinal() > declarations.jewelleryBoxTier().ordinal())
-            declarations.raise("pohJewelleryBoxTier", found.jewelleryBox);
+        if (changed) configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE, PohScanner.encode(found));
+        if (replaceDeclarations) {
+            if (declarations.fairyRing() != found.fairyRing) declarations.raise("usePohFairyRing", found.fairyRing);
+            if (declarations.spiritTree() != found.spiritTree) declarations.raise("usePohSpiritTree", found.spiritTree);
+            if (declarations.obelisk() != found.obelisk) declarations.raise("usePohObelisk", found.obelisk);
+            if (declarations.jewelleryBoxTier() != found.jewelleryBox)
+                declarations.raise("pohJewelleryBoxTier", found.jewelleryBox);
+        }
+        else {
+            // Routine scans may only raise declarations: a partial load cannot clear furniture.
+            if (found.fairyRing && !declarations.fairyRing()) declarations.raise("usePohFairyRing", true);
+            if (found.spiritTree && !declarations.spiritTree()) declarations.raise("usePohSpiritTree", true);
+            if (found.obelisk && !declarations.obelisk()) declarations.raise("usePohObelisk", true);
+            if (found.jewelleryBox.ordinal() > declarations.jewelleryBoxTier().ordinal())
+                declarations.raise("pohJewelleryBoxTier", found.jewelleryBox);
+        }
         if (onChanged != null) onChanged.run();
     }
 }

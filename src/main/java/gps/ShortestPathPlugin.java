@@ -968,6 +968,16 @@ public class ShortestPathPlugin extends Plugin {
 
     public boolean isPohScanned() { return pohDetection != null && pohDetection.isScanned(); }
 
+    /** Called by the panel; the service performs the scan on subsequent client ticks. */
+    public void rescanPoh() {
+        clientThread.invokeLater(() -> {
+            if (pohDetection != null) pohDetection.requestRescan();
+            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+        });
+    }
+
+    public boolean isPohRescanPending() { return pohDetection != null && pohDetection.isRescanPending(); }
+
     /** The furniture the last house scan recognised, as display names (empty until scanned). */
     public List<String> getDetectedPohFurniture() {
         return pohDetection == null ? List.of() : pohDetection.detectedNames();

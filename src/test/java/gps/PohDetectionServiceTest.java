@@ -112,13 +112,13 @@ public class PohDetectionServiceTest
 			switch (key)
 			{
 				case "usePohFairyRing":
-					fairyRing = true;
+					fairyRing = (boolean) value;
 					break;
 				case "usePohSpiritTree":
-					spiritTree = true;
+					spiritTree = (boolean) value;
 					break;
 				case "usePohObelisk":
-					obelisk = true;
+					obelisk = (boolean) value;
 					break;
 				case "pohJewelleryBoxTier":
 					tier = (JewelleryBoxTier) value;
@@ -140,6 +140,60 @@ public class PohDetectionServiceTest
 	{
 		return new PohDetectionService(() -> scene, () -> building, () -> smartDetect, declarations,
 			configManager, GROUP, changes::incrementAndGet, () -> portalNames);
+	}
+
+	@Test
+	public void explicitRescanClearsStaleFurnitureOnlyAfterStableHouseTicks()
+	{
+		scene.house = true;
+		declarations.obelisk = true;
+		declarations.tier = JewelleryBoxTier.ORNATE;
+		scene.ids.add(ObjectID.POH_FAIRY_RING);
+		PohDetectionService service = service();
+		assertTrue(service.requestRescan());
+		service.onTick();
+		service.onSceneLoading(); // a partial scene cannot count toward confirmation
+		service.onTick();
+		service.onTick();
+		assertTrue(service.isRescanPending());
+		assertTrue(declarations.obelisk);
+		service.onTick();
+		assertFalse(service.isRescanPending());
+		assertEquals(List.of("Fairy ring"), service.detectedNames());
+		assertEquals(List.of("usePohFairyRing=true", "usePohObelisk=false", "pohJewelleryBoxTier=None"), declarations.raised);
+	}
+
+	@Test
+	public void rescanRequiresHouseAndDoesNotUseOldSpawnEvidence()
+	{
+		PohDetectionService service = service();
+		assertFalse(service.requestRescan());
+		scene.house = true;
+		declarations.spiritTree = true;
+		service.furnitureSpawned(ObjectID.POH_SPIRIT_TREE);
+		assertTrue(service.requestRescan());
+		for (int i = 0; i < PohDetectionService.RESCAN_STABLE_TICKS; i++) service.onTick();
+		assertEquals(List.of("usePohSpiritTree=false"), declarations.raised);
+		assertTrue(service.detectedNames().isEmpty());
+		for (int i = 0; i < PohDetectionService.MAX_ATTEMPTS + 1; i++) service.onTick();
+		assertEquals("ordinary detection must not revive old spawn evidence", List.of("usePohSpiritTree=false"), declarations.raised);
+	}
+
+	@Test
+	public void rescanWaitsForMatchingPortalAndNexusObservations()
+	{
+		scene.house = true;
+		PohDetectionService service = service();
+		assertTrue(service.requestRescan());
+		scene.ids.add(60790);
+		service.onTick();
+		scene.ids.add(33408);
+		service.onTick();
+		service.onTick();
+		assertTrue(service.isRescanPending());
+		service.onTick();
+		assertEquals(Set.of(60790), service.builtPortals());
+		assertTrue(service.hasNexus());
 	}
 
 	/**
