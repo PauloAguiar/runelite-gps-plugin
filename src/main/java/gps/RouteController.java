@@ -1,5 +1,8 @@
 package gps;
 
+import lombok.Getter;
+import lombok.experimental.Accessors;
+
 import gps.pathfinder.*;
 import java.util.*;
 import javax.swing.*;
@@ -18,7 +21,7 @@ import static gps.AlternativeRoutesMode.*;
  * panel's route pick. The plugin supplies the client-bound facts (the player's tile, the tick,
  * the game state, the round-trip wish) and the collaborators.
  */
-@Slf4j @RequiredArgsConstructor final class RouteController {
+@Slf4j @RequiredArgsConstructor @Accessors(fluent = true) final class RouteController {
     private final ShortestPathPlugin plugin;
     private final RouteSession session;
     private final MethodExclusions exclusions;
@@ -27,16 +30,16 @@ import static gps.AlternativeRoutesMode.*;
     // Whether and when the catalog is re-classified after an item change (see CatalogRefresher).
     private final CatalogRefresher catalogRefresh = new CatalogRefresher();
     // The async generator; created at startup with the planning copy, null before and after.
-    private AlternativeRoutesService service;
+    @Getter private AlternativeRoutesService service;
     // Gear estimates live outside the navigation session. Updating these cannot replace the HUD route.
     private AlternativeRoutesService gearService;
     private volatile int gearRequest, liveRequest;
     private volatile List<RouteOption> suggestions = List.of();
-    @lombok.Getter private volatile boolean missingGearIncluded, gearPlanningBusy;
-    private volatile AlternativeRoutesMode mode = OWNED_WITH_BANK;
-    private volatile List<TeleportMethod> catalog = new ArrayList<>();
+    @Getter @Accessors(fluent = false) private volatile boolean missingGearIncluded, gearPlanningBusy;
+    @Getter private volatile AlternativeRoutesMode mode = OWNED_PREPARED;
+    @Getter private volatile List<TeleportMethod> catalog = new ArrayList<>();
     // Catalog methods the player cannot use in the current mode, mapped to why (the panel markers).
-    private volatile Map<TeleportMethod, MethodAvailability> unavailable = Map.of();
+    @Getter private volatile Map<TeleportMethod, MethodAvailability> unavailable = Map.of();
     // Optional gear estimates and background catalog updates only run while the sidebar is visible.
     private volatile boolean panelVisible;
 
@@ -63,20 +66,11 @@ import static gps.AlternativeRoutesMode.*;
         }
     }
 
-    /** The generator, or null outside the plugin's lifetime. */
-    AlternativeRoutesService service() { return service; }
-
-    AlternativeRoutesMode mode() { return mode; }
-
     AlternativeRoutesMode bankMode() {
         if (mode != OWNED_INVENTORY) return mode;
         AlternativeRoutesMode bank = choices.loadMode(ChoiceStore.CONFIG_KEY_BANK_MODE);
-        return bank == null || bank == OWNED_INVENTORY ? OWNED_WITH_BANK : bank;
+        return bank == null || bank == OWNED_INVENTORY ? OWNED_PREPARED : bank;
     }
-
-    List<TeleportMethod> catalog() { return catalog; }
-
-    Map<TeleportMethod, MethodAvailability> unavailable() { return unavailable; }
 
     /** Panel (EDT) entry point: routing state is client-thread owned, so hop over (invoke runs inline when already there). */
     void setMode(AlternativeRoutesMode newMode) {
@@ -93,7 +87,7 @@ import static gps.AlternativeRoutesMode.*;
         else choices.rememberMissingGear(missingGearIncluded); // keep the checkbox when a legacy Everything view closes
         choices.saveMode(ChoiceStore.CONFIG_KEY_MODE, next);
         mode = next;
-        if (previousScope != liveMode()) trigger(session.lastStart(), session.lastTargetsCopy());
+        if (previousScope != liveMode()) repeatSearch();
         else refreshGear();
     }
 
@@ -113,14 +107,14 @@ import static gps.AlternativeRoutesMode.*;
     private static AlternativeRoutesMode planningMode(boolean include) { return include ? ALL_EVERYTHING : OWNED_PREPARED; }
 
     private void loadMode() {
-        mode = Objects.requireNonNullElse(choices.loadMode(ChoiceStore.CONFIG_KEY_MODE), OWNED_WITH_BANK);
+        mode = Objects.requireNonNullElse(choices.loadMode(ChoiceStore.CONFIG_KEY_MODE), OWNED_PREPARED);
         AlternativeRoutesMode bank = bankMode();
         missingGearIncluded = bank == ALL_EVERYTHING || bank == OWNED_WITH_BANK && choices.rememberedMissingGear();
     }
 
     void restoreMode() {
         loadMode();
-        trigger(session.lastStart(), session.lastTargetsCopy());
+        repeatSearch();
     }
 
     private void refreshGear() {
@@ -160,14 +154,8 @@ import static gps.AlternativeRoutesMode.*;
     void recompute() {
         plugin.getClientThread().invokeLater(() -> {
             Set<Integer> targets = plugin.getPathTargets();
-            if (!targets.isEmpty()) {
-                int start = plugin.altStart();
-                log.debug("[alt-routes] Find routes: target set, searchStart={}, target={}", WorldPointUtil.unpackWorldPoint(start),
-                    WorldPointUtil.unpackWorldPoint(targets.iterator().next()));
-                session.setLimit(defaultLimit());
-                trigger(start, new HashSet<>(targets));
-            }
-            else catalogRefresh.markDirty();
+            if (targets.isEmpty()) catalogRefresh.markDirty();
+            else searchFromPlayer(targets, defaultLimit());
         });
     }
 
@@ -196,7 +184,7 @@ import static gps.AlternativeRoutesMode.*;
             // RouteSession.widen): the cost band and the route-count budget, toward the service's
             // runaway backstop. A new destination resets both.
             if (session.widen(defaultLimit(), AlternativeRoutesService.MAX_ROUTES_CAP))
-                trigger(session.lastStart(), session.lastTargetsCopy());
+                repeatSearch();
         });
     }
 
@@ -212,8 +200,15 @@ import static gps.AlternativeRoutesMode.*;
         // The full route budget, panel shown or hidden (see routeLimitFor).
         int desiredLimit = defaultLimit();
         if (!RouteSession.shouldAutoCompute(targets, session.lastTargets(), session.lastLimit(), desiredLimit)) return;
-        session.setLimit(desiredLimit);
-        trigger(plugin.altStart(), new HashSet<>(targets));
+        searchFromPlayer(targets, desiredLimit);
+    }
+
+    private void searchFromPlayer(Set<Integer> targets, int limit) {
+        int start = plugin.altStart();
+        log.debug("[alt-routes] Find routes: target set, searchStart={}, target={}", WorldPointUtil.unpackWorldPoint(start),
+            WorldPointUtil.unpackWorldPoint(targets.iterator().next()));
+        session.setLimit(limit);
+        trigger(start, targets);
     }
 
     /**
@@ -231,6 +226,8 @@ import static gps.AlternativeRoutesMode.*;
             if (previous == liveRequest && mode.showsPlanningRoutes()) refreshGear();
         });
     }
+
+    private void repeatSearch() { trigger(session.lastStart(), session.lastTargets()); }
 
     /** Starts a generation for {@code targets} from {@code start}; with no target, the catalog alone streams. */
     void trigger(int start, Set<Integer> targets) {

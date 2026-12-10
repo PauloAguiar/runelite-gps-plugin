@@ -114,6 +114,61 @@ public class AllBankRecommendationTest
 	}
 
 	@Test
+	public void bankStopAndJewelleryBoxShowOneHouseTripWithTwoActualPickups() throws Exception
+	{
+		TypeOverrides.only(TransportType.TELEPORTATION_BOX, TransportType.TELEPORTATION_ITEM, TransportType.TELEPORTATION_SPELL);
+		int start = WorldPointUtil.packWorldPoint(3208, 3220, 2); // Lumbridge bank
+		int target = WorldPointUtil.packWorldPoint(3093, 3491, 0); // near the Edgeville landing
+		String spell = "Teleport to House (Inside)", tablet = "Teleport to House tablet (Inside)", box = "O: Edgeville";
+		live.setBankSnapshot(new Item[]{new Item(8013, 1), new Item(556, 1), new Item(557, 1), new Item(563, 1)});
+		var excluded = new HashSet<TeleportMethod>();
+		for (var row : live.getAllTransports())
+		{
+			String name = row.getDisplayInfo();
+			if (!spell.equals(name) && !tablet.equals(name) && !box.equals(name)) excluded.add(row.method());
+		}
+		var page = routes(start, Set.of(target), OWNED_PREPARED, excluded);
+		var card = RouteCardGroup.of(page, lastAvailability, r -> 0).stream()
+			.filter(c -> c.first.isViaBank() && uses(c.first, box) && c.alternate != null).findFirst().orElseThrow();
+		assertEquals("Teleport to House (Inside)", card.label);
+		for (var route : List.of(card.first, card.alternate))
+		{
+			assertTrue(route.isUsableNow());
+			assertEquals(start, route.getPath().get(RouteItemCue.bankStep(route)).getPackedPosition());
+			assertEquals(box, route.getMethods().get(1).getDisplayInfo());
+			assertEquals(uses(route, tablet) ? Map.of(8013, 1) : Map.of(556, 1, 557, 1, 563, 1), route.getRoundTripPickups());
+		}
+	}
+
+	@Test
+	public void bankingForEitherGeChoiceUsesItsOwnSuppliesEvenWhenTheOtherIsInTheBank() throws Exception
+	{
+		int start = WorldPointUtil.packWorldPoint(3208, 3220, 2); // at the Lumbridge bank
+		int target = WorldPointUtil.packWorldPoint(3165, 3487, 0);
+		when(client.getVarbitValue(VarbitID.VARROCK_MEDIUM_REWARD)).thenReturn(1);
+		when(client.getVarbitValue(VarbitID.VARROCK_DIARY_MEDIUM_COMPLETE)).thenReturn(1);
+		TypeOverrides.only(TransportType.TELEPORTATION_ITEM, TransportType.TELEPORTATION_SPELL);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(556, 2), new Item(554, 1)});
+		live.setBankSnapshot(new Item[]{TABLET, new Item(556, 20), new Item(554, 20), new Item(563, 20)});
+		var page = routes(start, target, OWNED_PREPARED);
+		var card = RouteCardGroup.of(page, lastAvailability, r -> 0).stream()
+			.filter(c -> c.first.isOncePacked() && "Varrock teleport to GE".equals(c.label) && c.alternate != null)
+			.findFirst().orElseThrow();
+		var pickups = Map.of("Varrock tablet: GE", Map.of(8007, 1), "Varrock Teleport: GE", Map.of(556, 1, 563, 1));
+		for (var choice : List.of(card.first, card.alternate))
+		{
+			var result = new CompletableFuture<RouteOption>();
+			service.searchPackedTrip(start, choice, Set.of(), result::complete);
+			var bankTrip = result.get(15, TimeUnit.SECONDS);
+			assertNotNull(bankTrip);
+			assertEquals(choice.getMethods(), bankTrip.getMethods());
+			assertTrue(bankTrip.matchesPackingTip(choice));
+			assertFalse(bankTrip.matchesPackingTip(choice == card.first ? card.alternate : card.first));
+			assertEquals(pickups.get(choice.getMethods().get(0).getDisplayInfo()), bankTrip.getRoundTripPickups());
+		}
+	}
+
+	@Test
 	public void fromTheGeTreeAllSkipsTheSlowerBankTrip() throws Exception
 	{
 		live.setBankSnapshot(new Item[]{TABLET});

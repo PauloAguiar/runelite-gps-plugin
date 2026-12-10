@@ -9,7 +9,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import javax.swing.JButton;
+import javax.swing.AbstractButton;
+import javax.swing.JPanel;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -18,6 +19,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertSame;
 import static gps.transport.TransportType.*;
@@ -70,15 +72,37 @@ public class RouteListViewTest
 			assertFalse(labels.contains("3s"));
 			when(plugin.needsBankSync()).thenReturn(true);
 			view.show(List.of(actual, prepared), actual, false, true, Map.of());
-			assertTrue(visibleButton(view, "Bank for this route").getToolTipText().contains("partially"));
+			assertTrue(visibleButton(view, "Route via bank").getToolTipText().contains("partially"));
 			when(plugin.needsBankSync()).thenReturn(false);
 			when(plugin.isBankRestored()).thenReturn(true);
 			view.show(List.of(actual, prepared), actual, false, true, Map.of());
-			JButton bank = visibleButton(view, "Bank for this route");
+			var bank = visibleButton(view, "Route via bank");
 			assertTrue(bank.getToolTipText().contains("saved bank"));
 			assertEquals("pressed", bank.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ENTER")));
 			bank.doClick(0);
 			verify(plugin).selectRoute(prepared, Set.of());
+		});
+	}
+
+	@Test
+	public void partialTripsAndPreparedRoundTripsNeverOfferBankPickup() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
+			var partial = costing(10);
+			var loop = new RouteOption(List.of(), List.of(), List.of(), List.of(), 20, 20, true, Set.of(), List.of(), 0, 0);
+			partial.markOncePacked();
+			loop.markOncePacked();
+			when(plugin.routeReachesTarget(loop)).thenReturn(true);
+			var view = new RouteListView(plugin, (c, m) -> { });
+			for (var route : List.of(partial, loop)) {
+				view.show(List.of(route), null, false, true, Map.of());
+				assertNull("Banking must lead to a usable onward trip", visibleButton(view, "Route via bank"));
+				assertNotNull(clockX(view, view, route == partial ? "3s if packed" : "6s if packed"));
+			}
 		});
 	}
 
@@ -129,7 +153,7 @@ public class RouteListViewTest
 	}
 
 	@Test
-	public void missingRoutesFoldIndependentlyOfOwnedRoutesAndRememberTheirStateDuringRefresh() throws Exception
+	public void missingRoutesAppearInOrderImmediatelyBelowTheirSingleCheckbox() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
@@ -154,44 +178,43 @@ public class RouteListViewTest
 			assertTrue(labels.contains("24s"));
 			assertTrue(labels.contains("21s if packed"));
 			assertFalse(labels.contains("4s"));
-			String title = "Missing items or unlocks";
-			assertNull(visibleButton(view, title + " (1)"));
+			visibleCheck(view).doClick(0);
 			when(plugin.isMissingGearIncluded()).thenReturn(true);
-			view.show(routes, jewelleryBox, false, true, Map.of());
-			var header = visibleButton(view, title + " (1)");
-			assertTrue("Missing routes have their own disclosure", header != null);
+			view.show(List.of(jewelleryBox, prepared), jewelleryBox, true, true, Map.of());
+			assertTrue("Even without missing results the filter remains available", visibleCheck(view).isSelected());
+			var extra = costing(19);
+			var refreshed = List.of(jewelleryBox, thirdPacked, extra, missing, secondPacked, prepared);
+			view.show(refreshed, jewelleryBox, false, true, Map.of());
+			assertNull(visibleButton(view, "Missing items or unlocks (2)"));
+			var checkbox = visibleCheck(view);
+			var list = checkbox.getParent();
 			var overflow = visibleButton(view, "More packed routes (1)");
 			overflow.doClick(0);
-			var list = header.getParent();
-			var checkbox = visibleCheck(list);
 			int checkIndex = list.getComponentZOrder(checkbox);
 			assertTrue("Packed overflow is above the checkbox", list.getComponentZOrder(overflow) < checkIndex);
-			assertTrue("All owned cards precede the checkbox",
-				clockX(view, (Container) list.getComponent(checkIndex - 1), "33s if packed") != null);
-			assertSame("The checkbox is immediately above its disclosure", header, list.getComponent(checkIndex + 1));
-			assertNull(clockX(view, view, "4s"));
-			view.setSize(210, 150);
-			layoutTree(view);
-			assertTrue("The full heading fits beside the scrollbar", header.getWidth() >= header.getPreferredSize().width);
-			header.doClick(0);
-			var extra = costing(19);
-			var refreshed = List.of(jewelleryBox, extra, missing, prepared);
-			view.show(refreshed, jewelleryBox, false, true, Map.of());
+			assertNotNull(clockX(view, (Container) list.getComponent(checkIndex - 1), "33s if packed"));
+			assertNotNull("The first missing card immediately follows the checkbox", clockX(view, firstMissingCard(view), "4s"));
 			labels.clear();
 			collectLabels(view, labels);
-			assertTrue(labels.indexOf("4s") > labels.indexOf("21s if packed"));
 			assertTrue(labels.indexOf("6s") > labels.indexOf("4s"));
-			visibleButton(view, title + " (2)").doClick(0);
+			checkbox.doClick(0);
+			when(plugin.isMissingGearIncluded()).thenReturn(false);
 			view.show(refreshed, jewelleryBox, false, true, Map.of());
-			labels.clear();
-			collectLabels(view, labels);
-			assertTrue(labels.containsAll(List.of("24s", "21s if packed")));
-			assertFalse(labels.contains("4s"));
-			assertFalse(labels.contains("6s"));
-			assertTrue(visibleCheck(view).isSelected());
+			assertNull(clockX(view, view, "4s"));
+			assertNull(clockX(view, view, "6s"));
+			assertNotNull(clockX(view, view, "33s if packed"));
+			assertFalse(visibleCheck(view).isSelected());
+			verify(plugin).setMissingGearIncluded(true);
+			verify(plugin).setMissingGearIncluded(false);
 			verify(plugin, never()).selectRoute(any(), anySet());
-			verify(plugin, never()).setMissingGearIncluded(anyBoolean());
 		});
+	}
+
+	private static JPanel firstMissingCard(Container view)
+	{
+		var checkbox = visibleCheck(view);
+		var list = checkbox.getParent();
+		return (JPanel) list.getComponent(list.getComponentZOrder(checkbox) + 1);
 	}
 
 	private static JCheckBox visibleCheck(Container parent)
@@ -237,18 +260,18 @@ public class RouteListViewTest
 			collectLabels(view, labels);
 			assertTrue(labels.contains("Routes (3)"));
 			assertEquals(1, Collections.frequency(labels, "5s"));
-			assertNull(visibleButton(view, "Cast spell"));
-			visibleButton(view, PanelWidgets.sidebarText("spellOrTablet", "Varrock teleport to GE")).doClick(0);
+			assertFalse(visibleButton(view, "Spell").isSelected());
+			assertFalse(visibleButton(view, "Tablet").isSelected());
 			verify(plugin, never()).selectRoute(any(), anySet());
-			visibleButton(view, "Cast spell").doClick(0);
-			visibleButton(view, "Use tablet").doClick(0);
+			visibleButton(view, "Spell").doClick(0);
+			visibleButton(view, "Tablet").doClick(0);
 			verify(plugin).selectRoute(cast, Set.of(landing + 8));
 			verify(plugin).selectRoute(tab, Set.of(landing + 8));
 			view.show(routes, tab, false, true, banked);
-			JButton useTablet = visibleButton(view, "Use tablet");
-			assertSame(RouteIcons.Glyph.SHOW_ACTIVE.icon, useTablet.getIcon());
+			var useTablet = visibleButton(view, "Tablet");
+			assertTrue(useTablet.isSelected());
 			clickPriority(useTablet.getParent());
-			clickPriority(visibleButton(view, "Cast spell").getParent());
+			clickPriority(visibleButton(view, "Spell").getParent());
 			assertEquals(List.of(tablet, spell), selectedMethods);
 			verify(plugin, times(2)).selectRoute(any(), anySet());
 			var winner = costing(5);
@@ -256,13 +279,11 @@ public class RouteListViewTest
 			winner.markUsableNow();
 			runnerUp.markUsableNow();
 			view.show(List.of(winner, runnerUp, cast, tab), tab, false, true, banked);
-			assertNull(visibleButton(view, "Use tablet"));
 			visibleButton(view, "More routes from here (1)").doClick(0);
-			assertSame("The tablet keeps its pin in the correctly ranked group", RouteIcons.Glyph.SHOW_ACTIVE.icon,
-				visibleButton(view, "Use tablet").getIcon());
+			assertTrue("The active tablet stays selected in the correctly ranked group", visibleButton(view, "Tablet").isSelected());
 			view.show(List.of(), null, false, false, Map.of());
 			view.show(routes, null, false, true, banked);
-			assertNull(visibleButton(view, "Use tablet"));
+			assertFalse("A fresh display with no active variant starts unselected", visibleButton(view, "Tablet").isSelected());
 		});
 	}
 
@@ -290,7 +311,59 @@ public class RouteListViewTest
 	}
 
 	@Test
-	public void packedTeleportTitleLinesUpWithTheWalkingRowInANarrowSidebar() throws Exception
+	public void fromHereBankStopChoosesItsOwnHouseEntryAndShowsTheSharedJewelleryBoxOnce() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
+			int bank = WorldPointUtil.packWorldPoint(3165, 3479, 0);
+			int house = PlayerOwnedHouse.LANDING;
+			int edgeville = WorldPointUtil.packWorldPoint(3087, 3496, 0);
+			var targets = Set.of(edgeville + 1);
+			when(plugin.getPathTargets()).thenReturn(targets);
+			var path = List.of(new PathStep(bank, false, 0), new PathStep(bank, true, 5, true, null),
+				new PathStep(house, true, 13), new PathStep(edgeville, true, 21), new PathStep(edgeville + 1, true, 22, true, null));
+			var box = new TeleportMethod(TELEPORTATION_BOX, "O: Edgeville", edgeville);
+			var entries = List.of(new TeleportMethod(TELEPORTATION_SPELL, "Teleport to House (Inside)", house),
+				new TeleportMethod(TELEPORTATION_ITEM, "Teleport to House tablet (Inside)", house));
+			var routes = new ArrayList<RouteOption>();
+			for (var entry : entries) {
+				var route = new RouteOption(path, List.of(entry, box), List.of(2, 3), List.of(4, 4),
+					22, 22, true, Set.of(entry), List.of(0, 0), 1);
+				route.markUsableNow();
+				routes.add(route);
+			}
+			var view = new RouteListView(plugin, (parent, method) -> { });
+			var banked = Map.of(entries.get(0), MethodAvailability.IN_BANK, entries.get(1), MethodAvailability.IN_BANK);
+			view.show(routes, routes.get(0), false, true, banked);
+			var tablet = visibleButton(view, "Tablet");
+			assertNotNull("Both variants must be visible on the first display", tablet);
+			assertTrue(visibleButton(view, "Spell").isSelected());
+			var labels = new ArrayList<String>();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("Routes (1)"));
+			String exit = PanelWidgets.wrappedLabel(box.routeLabel()).getText();
+			assertEquals(1, Collections.frequency(labels, exit));
+			view.setSize(225, 420);
+			layoutTree(view);
+			var exitLabel = findLabel(view, exit);
+			assertTrue("The shared exit follows the house-entry choice", SwingUtilities.convertPoint(exitLabel, 0, 0, view).y
+				> SwingUtilities.convertPoint(tablet, 0, 0, view).y);
+			assertNull(visibleButton(view, "Route via bank"));
+			tablet.doClick(0);
+			verify(plugin).selectRoute(routes.get(1), targets);
+			view.show(routes, routes.get(1), false, true, banked);
+			assertTrue(visibleButton(view, "Tablet").isSelected());
+			visibleButton(view, "Spell").doClick(0);
+			verify(plugin).selectRoute(routes.get(0), targets);
+		});
+	}
+
+	@Test
+	public void packedTeleportChoicesAreVisibleWithoutOpeningADisclosureInANarrowSidebar() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
@@ -312,27 +385,27 @@ public class RouteListViewTest
 			}
 			var view = new RouteListView(plugin, (parent, method) -> { });
 			view.show(routes, ready, false, true, Map.of());
-			var group = visibleButton(view, PanelWidgets.sidebarText("spellOrTablet", "Varrock teleport to GE"));
-			for (int width : new int[]{225, 242}) {
-				view.setSize(width, 260);
-				for (int click = 0; click < 2; click++) {
-					layoutTree(view);
-					var rows = group.getParent();
-					assertEquals("Teleport disclosure starts at the card's content inset", rows.getInsets().left, group.getX());
-					assertTrue("The whole two-line label fits",
-						group.getWidth() >= group.getPreferredSize().width && group.getHeight() >= group.getPreferredSize().height);
-					Integer readyClock = clockX(view, view, "7s");
-					assertTrue("Ready route clock is visible", readyClock != null);
-					assertEquals("The clocks share a column", readyClock, clockX(view, view, "5s if packed"));
-					assertEquals(click == 1, visibleButton(view, "Spell") != null);
-					group.doClick(0);
+			for (int width : new int[]{192, 225, 242}) {
+				view.setSize(width, 230);
+				layoutTree(view);
+				for (String caption : List.of("Tablet", "Spell", "Route via bank")) {
+					var control = visibleButton(view, caption);
+					assertTrue(caption + " is visible without opening a disclosure", control != null);
+					assertTrue(caption + " fits in the sidebar", control.getWidth() >= control.getPreferredSize().width);
 				}
+				var tablet = visibleButton(view, "Tablet");
+				var spell = visibleButton(view, "Spell");
+				assertEquals("Both choices fit on one row", SwingUtilities.convertPoint(tablet, 0, 0, view).y,
+					SwingUtilities.convertPoint(spell, 0, 0, view).y);
+				Integer readyClock = clockX(view, view, "7s");
+				assertTrue("Ready route clock is visible", readyClock != null);
+				assertEquals("The clocks share a column", readyClock, clockX(view, view, "5s if packed"));
 			}
 		});
 	}
 
 	@Test
-	public void previewHighlightsTheWholeCardAndOnlyTheExplicitBankActionChangesDirections() throws Exception
+	public void groupedPackedChoicesStayInPlaceAndBankForExactlyTheSelectedMethod() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
@@ -346,71 +419,81 @@ public class RouteListViewTest
 			ready.markUsableNow();
 			var spell = packedMethod(TELEPORTATION_SPELL, "Varrock Teleport: GE");
 			var tablet = packedMethod(TELEPORTATION_ITEM, "Varrock tablet: GE");
-			var solo = packedMethod(TELEPORTATION_ITEM, "Lassar tablet");
 			var view = new RouteListView(plugin, (parent, method) -> { });
-			var page = List.of(ready, spell, tablet, solo);
-			String title = PanelWidgets.sidebarText("spellOrTablet", "Varrock teleport to GE");
+			var page = List.of(ready, spell, tablet);
 			view.show(page, ready, false, true, Map.of());
 			view.setSize(225, 175);
-			var group = visibleButton(view, title);
-			group.doClick(0);
-			var member = visibleButton(view, "Tablet");
-			assertTrue(member != null && member.isFocusable());
-			member.doClick(0);
-			verify(plugin, never()).selectRoute(any(), anySet());
-			assertEquals(net.runelite.client.ui.ColorScheme.BRAND_ORANGE, member.getForeground());
-			var bank = visibleButton(group.getParent(), "Bank for this route");
-			assertTrue(bank != null && bank.isVisible());
-			var card = (javax.swing.JPanel) group.getParent().getParent();
 			layoutTree(view);
-			var scroll = (javax.swing.JScrollPane) java.util.Arrays.stream(view.getComponents())
-				.filter(javax.swing.JScrollPane.class::isInstance).findFirst().get();
-			assertTrue("Content overflows and exercises the actual scrollbar", scroll.getVerticalScrollBar().isVisible());
+
+			var spellChoice = visibleButton(view, "Spell");
+			var tabletChoice = visibleButton(view, "Tablet");
+			assertNotNull(spellChoice);
+			assertNotNull(tabletChoice);
+			assertTrue(spellChoice.isFocusable() && tabletChoice.isFocusable());
+			assertEquals("Spell", spellChoice.getAccessibleContext().getAccessibleName());
+			assertEquals("Tablet", tabletChoice.getAccessibleContext().getAccessibleName());
+			var bank = visibleButton(view, "Route via bank");
+			assertNotNull(bank);
+			var card = routeCard(tabletChoice);
+			var scroll = (javax.swing.JScrollPane) SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, card);
+			assertTrue(scroll.getVerticalScrollBar().isVisible());
+			scroll.getVerticalScrollBar().setValue(scroll.getVerticalScrollBar().getMaximum());
 			var viewport = scroll.getViewport();
+			var position = viewport.getViewPosition();
+			assertTrue(position.y > 0);
 			var bounds = SwingUtilities.convertRectangle(card.getParent(), card.getBounds(), viewport);
-			assertEquals(0, bounds.x);
-			assertTrue("The card's right border is visible", bounds.x + bounds.width <= viewport.getWidth());
-			var image = new java.awt.image.BufferedImage(card.getWidth(), card.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
-			var graphics = image.createGraphics();
-			card.paint(graphics);
-			graphics.dispose();
-			for (int x : new int[]{0, card.getWidth() - 1})
-				for (int y : new int[]{0, card.getHeight() - 1})
-					assertEquals("Gold outline surrounds the whole card", net.runelite.client.ui.ColorScheme.BRAND_ORANGE.getRGB(), image.getRGB(x, y));
-			for (var button : List.of(bank, member, group)) {
-				assertTrue(button.getWidth() >= button.getPreferredSize().width);
-				assertTrue(button.getHeight() >= button.getPreferredSize().height);
-			}
-			// A full physical click must run only the child's explicit action.
+			assertTrue("Right border fits beside the scrollbar", bounds.x >= 0 && bounds.x + bounds.width <= viewport.getWidth());
+
+			clickMouse(card);
+			assertFalse("Clicking the whole card cannot silently pick a method", spellChoice.isSelected() || tabletChoice.isSelected());
+			assertFalse(bank.isEnabled());
+			bank.doClick(0);
+			verify(plugin, never()).selectRoute(any(), anySet());
+
+			// A choice changes only the preview until the player asks for the bank route.
+			tabletChoice.doClick(0);
+			assertTrue(tabletChoice.isSelected());
+			assertFalse(spellChoice.isSelected());
+			assertTrue(bank.isEnabled());
+			layoutTree(view);
+			assertEquals(bounds, SwingUtilities.convertRectangle(card.getParent(), card.getBounds(), viewport));
+			assertEquals(position, viewport.getViewPosition());
+			assertTrue(goldOutline(card));
+			var labels = new ArrayList<String>();
+			collectLabels(card, labels);
+			assertFalse(labels.contains("Preview"));
+			verify(plugin, never()).selectRoute(any(), anySet());
+			// A physical click exercises the full event propagation for a nested bank button.
 			clickMouse(bank);
 			verify(plugin).selectRoute(tablet, Set.of(120));
-			assertTrue(member.getParent().getParent().isVisible());
-			// Click the solo card outside its bank button, then click the tablet row itself.
-			var soloBank = java.util.Arrays.stream(((Container) card.getParent()).getComponents())
-				.filter(c -> c instanceof Container && c != card)
-				.map(c -> visibleButton((Container) c, "Bank for this route")).filter(java.util.Objects::nonNull).findFirst().get();
-			var soloCard = soloBank.getParent().getParent();
-			clickMouse(soloCard);
+
+			tabletChoice.doClick(0);
+			for (String key : List.of("pressed SPACE", "released SPACE")) {
+				Object binding = spellChoice.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key));
+				assertNotNull("Spell can be chosen using the keyboard", binding);
+				spellChoice.getActionMap().get(binding).actionPerformed(new java.awt.event.ActionEvent(spellChoice, 0, key));
+			}
+			assertFalse(tabletChoice.isSelected());
+			assertTrue(spellChoice.isSelected());
+			clickMouse(card);
+			assertTrue("Card clicks preserve the explicitly chosen method", spellChoice.isSelected());
 			verify(plugin, times(1)).selectRoute(any(), anySet());
-			var soloLabels = new ArrayList<String>();
-			collectLabels(soloCard, soloLabels);
-			assertTrue(soloLabels.contains("Preview"));
-			clickMouse(member.getParent());
-			assertEquals(net.runelite.client.ui.ColorScheme.BRAND_ORANGE, member.getForeground());
-			assertTrue(member.getParent().getParent().isVisible());
-			verify(plugin, times(1)).selectRoute(any(), anySet());
+			bank.doClick(0);
+			verify(plugin).selectRoute(spell, Set.of(120));
+			verify(plugin, times(2)).selectRoute(any(), anySet());
+
+			tabletChoice.doClick(0);
 			var freshTablet = packedMethod(TELEPORTATION_ITEM, "Varrock tablet: GE");
-			view.show(List.of(ready, spell, freshTablet, solo), ready, false, true, Map.of());
-			assertEquals(net.runelite.client.ui.ColorScheme.BRAND_ORANGE, visibleButton(view, "Tablet").getForeground());
-			var labels = new ArrayList<String>();
-			collectLabels(view, labels);
-			assertTrue(labels.contains("Preview"));
+			view.show(List.of(ready, freshTablet, spell), ready, false, true, Map.of());
+			assertTrue("A refresh preserves the chosen variant when catalog order changes", visibleButton(view, "Tablet").isSelected());
+			visibleButton(view, "Route via bank").doClick(0);
+			verify(plugin).selectRoute(freshTablet, Set.of(120));
+			visibleButton(view, "Tablet").doClick(0);
 			when(plugin.getPathTargets()).thenReturn(Set.of(125));
 			view.show(page, ready, false, true, Map.of());
-			labels.clear();
-			collectLabels(view, labels);
-			assertFalse(labels.contains("Preview"));
-			assertNull(visibleButton(view, "Tablet"));
+			assertFalse(visibleButton(view, "Tablet").isSelected());
+			assertFalse(visibleButton(view, "Spell").isSelected());
+			assertFalse(visibleButton(view, "Route via bank").isEnabled());
 		});
 	}
 
@@ -440,38 +523,49 @@ public class RouteListViewTest
 			view.show(page, box, false, true, Map.of());
 			var list = visibleButton(view, PanelWidgets.sidebarText("gearTitle")).getParent();
 			var boxCard = (javax.swing.JPanel) list.getComponent(3);
-			var packedCard = (javax.swing.JPanel) visibleButton(view, "Bank for this route").getParent().getParent();
+			var packedCard = routeCard(visibleButton(view, "Route via bank"));
 			clickMouse(packedCard);
-			assertTrue(visiblePreview(packedCard));
+			assertTrue(goldOutline(packedCard));
 			clickMouse(boxCard);
-			assertFalse("Returning to the current directions dismisses the packed preview", visiblePreview(view));
+			assertFalse("Returning to the current directions dismisses the packed preview", goldOutline(packedCard));
 			verify(plugin, never()).selectRoute(any(), anySet());
-			var group = visibleButton(view, PanelWidgets.sidebarText("spellOrTablet", "Varrock teleport to GE"));
 			clickMouse(packedCard);
-			group.doClick(0);
-			assertFalse(visiblePreview(view));
-			clickMouse(packedCard);
-			visibleButton(view, "Use tablet").doClick(0);
+			visibleButton(view, "Tablet").doClick(0);
 			verify(plugin).selectRoute(tab, Set.of());
-			assertFalse(visiblePreview(view));
+			assertFalse(goldOutline(packedCard));
 			view.show(page, tab, false, true, Map.of());
-			var bank = visibleButton(view, "Bank for this route");
-			clickMouse(bank.getParent().getParent());
+			var bank = visibleButton(view, "Route via bank");
+			clickMouse(routeCard(bank));
 			bank.doClick(0);
 			verify(plugin).selectRoute(packed, Set.of());
-			assertFalse(visiblePreview(view));
-			clickMouse(bank.getParent().getParent());
+			assertFalse(goldOutline(routeCard(bank)));
+			clickMouse(routeCard(bank));
 			view.show(List.of(cast, tab, box), tab, false, true, Map.of());
 			view.show(page, tab, false, true, Map.of());
-			assertFalse("A removed preview must not reselect itself", visiblePreview(view));
+			assertFalse("A removed preview must not reselect itself", goldOutline(routeCard(visibleButton(view, "Route via bank"))));
 		});
 	}
 
-	private static boolean visiblePreview(Container parent)
+	/** Walk up from a control to the route card that paints its outline. */
+	private static JPanel routeCard(Component control)
 	{
-		var labels = new ArrayList<String>();
-		collectLabels(parent, labels);
-		return labels.contains("Preview");
+		for (Container parent = control.getParent(); parent != null; parent = parent.getParent()) {
+			if (parent instanceof JPanel && ((JPanel) parent).getBorder() instanceof javax.swing.border.CompoundBorder)
+				return (JPanel) parent;
+		}
+		throw new AssertionError("Expected a route card for " + control);
+	}
+
+	private static boolean goldOutline(JPanel card)
+	{
+		var image = new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		var graphics = image.createGraphics();
+		card.getBorder().paintBorder(card, graphics, 0, 0, 16, 16);
+		graphics.dispose();
+		for (int x : new int[]{0, 15})
+			for (int y : new int[]{0, 15})
+				if (image.getRGB(x, y) != net.runelite.client.ui.ColorScheme.BRAND_ORANGE.getRGB()) return false;
+		return true;
 	}
 
 	private static RouteOption packedMethod(gps.transport.TransportType type, String name)
@@ -497,22 +591,25 @@ public class RouteListViewTest
 
 	private static Integer clockX(Container root, Container parent, String text)
 	{
+		JLabel clock = findLabel(parent, text);
+		return clock == null ? null : SwingUtilities.convertPoint(clock, clock.getInsets().left, 0, root).x;
+	}
+
+	private static JLabel findLabel(Container parent, String text)
+	{
 		for (Component child : parent.getComponents()) {
 			if (!child.isVisible()) continue;
-			if (child instanceof JLabel && text.equals(((JLabel) child).getText())) {
-				JLabel clock = (JLabel) child;
-				return SwingUtilities.convertPoint(clock, clock.getInsets().left, 0, root).x;
-			}
+			if (child instanceof JLabel && text.equals(((JLabel) child).getText())) return (JLabel) child;
 			if (child instanceof Container) {
-				Integer x = clockX(root, (Container) child, text);
-				if (x != null) return x;
+				var found = findLabel((Container) child, text);
+				if (found != null) return found;
 			}
 		}
 		return null;
 	}
 
 	@Test
-	public void twoReachableRoutesAndTwoOwnedEstimatesAreVisibleBeforeTheirOverflow() throws Exception
+	public void additionalLiveAndPackedRoutesStartClosedAndOpenInRankedOrder() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
@@ -538,8 +635,8 @@ public class RouteListViewTest
 			assertTrue(labels.containsAll(List.of("From here", "Fastest", "3s", "21s", "2s if packed", "5s if packed")));
 			assertFalse(labels.contains("30s"));
 			assertFalse(labels.contains("1s"));
-			assertFalse(labels.contains("8s if packed"));
 			visibleButton(view, "More routes from here (2)").doClick(0);
+			assertFalse(labels.contains("8s if packed"));
 			visibleButton(view, "More packed routes (1)").doClick(0);
 			labels.clear();
 			collectLabels(view, labels);
@@ -556,6 +653,10 @@ public class RouteListViewTest
 			view.show(List.of(primary, partial, fastestPacked), primary, false, true, Map.of());
 			assertNull(visibleButton(view, "More packed routes (1)"));
 			assertTrue(visibleButton(view, "More routes from here (1)") != null);
+			when(plugin.getPathTargets()).thenReturn(Set.of(123));
+			view.show(page, primary, false, true, Map.of());
+			assertNull("A new destination starts with additional live routes folded", clockX(view, view, "30s"));
+			assertNull("A new destination starts with additional packed routes folded", clockX(view, view, "8s if packed"));
 			verify(plugin, never()).selectRoute(any(), anySet());
 		});
 	}
@@ -648,13 +749,13 @@ public class RouteListViewTest
 		assertSame(base, icon.getIcon());
 	}
 
-	private static JButton visibleButton(Container root, String title)
+	static AbstractButton visibleButton(Container root, String title)
 	{
 		for (Component child : root.getComponents()) {
 			if (!child.isVisible()) continue;
-			if (child instanceof JButton && title.equals(((JButton) child).getText())) return (JButton) child;
+			if (child instanceof AbstractButton && title.equals(((AbstractButton) child).getText())) return (AbstractButton) child;
 			if (child instanceof Container) {
-				JButton found = visibleButton((Container) child, title);
+				AbstractButton found = visibleButton((Container) child, title);
 				if (found != null) return found;
 			}
 		}
@@ -725,33 +826,25 @@ public class RouteListViewTest
 			view.setSize(225, 400);
 			String liveHeader = "More routes from here (1)";
 			visibleButton(view, liveHeader).doClick(0);
-			for (String header : List.of("Missing items or unlocks (1)", "Needs a host (1)")) {
-				visibleButton(view, header).doClick(0);
+			visibleButton(view, "Needs a host (1)").doClick(0);
+			var missingCard = firstMissingCard(view);
+			var hostCard = overflowCard(view, "Needs a host (1)", 0);
+			for (var card : List.of(missingCard, hostCard)) {
 				layoutTree(view);
-				var card = overflowCard(view, header, 0);
 				clickMouse(card);
-				assertTrue("Selecting " + header + " previews its route", visiblePreview(card));
-				assertNull(visibleButton(card, "Bank for this route"));
+				assertTrue("Selecting an unavailable route previews it", goldOutline(card));
+				assertNull(visibleButton(card, "Route via bank"));
 				verify(plugin, never()).selectRoute(any(), anySet());
-				layoutTree(view);
-				var image = new java.awt.image.BufferedImage(card.getWidth(), card.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
-				var graphics = image.createGraphics();
-				card.paint(graphics);
-				graphics.dispose();
-				for (int x : new int[]{0, card.getWidth() - 1})
-					for (int y : new int[]{0, card.getHeight() - 1})
-						assertEquals(header, net.runelite.client.ui.ColorScheme.BRAND_ORANGE.getRGB(), image.getRGB(x, y));
 			}
-			assertFalse(visiblePreview(overflowCard(view, "Missing items or unlocks (1)", 0)));
+			assertFalse(goldOutline(missingCard));
 			clickMouse(overflowCard(view, liveHeader, 0));
 			verify(plugin).selectRoute(third, Set.of());
-			assertFalse(visiblePreview(view));
+			assertFalse(goldOutline(overflowCard(view, "Needs a host (1)", 0)));
 			visibleButton(view, liveHeader).doClick(0);
-			var hostCard = overflowCard(view, "Needs a host (1)", 0);
 			clickMouse(hostCard);
 			visibleButton(view, "Needs a host (1)").doClick(0);
 			visibleButton(view, "Needs a host (1)").doClick(0);
-			assertFalse("A folded preview gives focus back to the active route", visiblePreview(hostCard));
+			assertFalse("A folded preview gives focus back to the active route", goldOutline(hostCard));
 		});
 	}
 

@@ -173,9 +173,9 @@ public class RoutePreferencesTest
 			.thenReturn(15, null, null);
 		EventBus events = new EventBus();
 		events.register(plugin);
-		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_PREPARED);
+		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
 		int profile = 0;
-		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK,
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_PREPARED,
 			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY))
 		{
 			events.post(new ProfileChanged());
@@ -184,7 +184,7 @@ public class RoutePreferencesTest
 			assertEquals(firstProfile ? 1 : 0, plugin.getFavoriteDestinations().size());
 			assertEquals(firstProfile ? 15 : 0, plugin.getBankPreferenceSeconds());
 		}
-		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_PREPARED");
+		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_WITH_BANK");
 		verify(configManager).setConfiguration(eq(GROUP), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
 	}
 

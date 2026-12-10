@@ -2,6 +2,10 @@ package gps;
 
 import com.google.gson.Gson;
 import gps.pathfinder.PathfinderConfig;
+import gps.pathfinder.PathStep;
+import gps.transport.TransportType;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
@@ -135,6 +139,62 @@ public class DestinationControllerTest
 		destination.arrived();
 		assertTrue(destination.packingList().isEmpty());
 		assertEquals(Set.of(THERE), destination.targets());
+	}
+
+	@Test
+	public void returningFromBankFollowsTheChosenGeMethodWhenBothAreUsable()
+	{
+		var spell = geRoute(TransportType.TELEPORTATION_SPELL, "Varrock Teleport: GE");
+		var tablet = geRoute(TransportType.TELEPORTATION_ITEM, "Varrock tablet: GE");
+		var updates = afterTabletPickup();
+		updates.onUpdate(List.of(spell), List.of(), Map.of(), false);
+		updates.onUpdate(List.of(spell, tablet), List.of(), Map.of(), true);
+		assertEquals(tablet, session.displayed(Set.of(THERE)));
+	}
+
+	@Test
+	public void missingChosenMethodAfterBankingKeepsTheBestUsableRoute()
+	{
+		var spell = geRoute(TransportType.TELEPORTATION_SPELL, "Varrock Teleport: GE");
+		afterTabletPickup().onUpdate(List.of(spell), List.of(), Map.of(), true);
+		assertEquals(spell, session.displayed(Set.of(THERE)));
+		assertTrue(session.isPickReplaced());
+		assertTrue(destination.packingList().isEmpty());
+	}
+
+	@Test
+	public void aNewDestinationCancelsThePendingBankMethodEvenIfTheTileIsTheSame()
+	{
+		var spell = geRoute(TransportType.TELEPORTATION_SPELL, "Varrock Teleport: GE");
+		var tablet = geRoute(TransportType.TELEPORTATION_ITEM, "Varrock tablet: GE");
+		var updates = afterTabletPickup();
+		destination.pin(THERE);
+		updates.onUpdate(List.of(spell, tablet), List.of(), Map.of(), true);
+		assertEquals(spell, session.displayed(Set.of(THERE)));
+		assertFalse(session.isPickReplaced());
+	}
+
+	private AlternativeRoutesService.ResultListener afterTabletPickup()
+	{
+		when(plugin.getClient()).thenReturn(client);
+		when(plugin.sortByEffectiveOrder(any())).thenAnswer(i -> i.getArgument(0));
+		var tip = geRoute(TransportType.TELEPORTATION_ITEM, "Varrock tablet: GE");
+		tip.markOncePacked();
+		destination.pin(THERE);
+		destination.goToNearestBank(false, tip);
+		destination.arrived();
+		var updates = org.mockito.ArgumentCaptor.forClass(AlternativeRoutesService.ResultListener.class);
+		verify(service).generate(anyInt(), eq(Set.of(THERE)), any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), updates.capture());
+		return updates.getValue();
+	}
+
+	private static RouteOption geRoute(TransportType type, String name)
+	{
+		var method = new TeleportMethod(type, name, THERE);
+		var route = new RouteOption(List.of(new PathStep(BANK, false), new PathStep(THERE, false)), List.of(method),
+			List.of(1), List.of(4), 8, 8, true, Set.of(), List.of(0), 0);
+		route.markUsableNow();
+		return route;
 	}
 
 	@Test

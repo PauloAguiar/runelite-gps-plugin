@@ -1,5 +1,8 @@
 package gps;
 
+import lombok.Getter;
+import lombok.experimental.Accessors;
+
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.*;
@@ -12,7 +15,7 @@ import java.util.function.*;
  * The plugin keeps everything with a side effect (panel refreshes, the journey timer, plugin
  * messages, persistence); every decision here is a pure function of this state.
  */
-final class RouteSession {
+@Accessors(fluent = true) final class RouteSession {
     // The cost cap for a generation, as a multiple of the best route's cost: only routes up to this
     // many times the cheapest are computed (a cheap teleport otherwise floods the map searching for
     // far-worse alternatives). "Show more" raises it; reset to the default on a new destination.
@@ -20,8 +23,10 @@ final class RouteSession {
     static final int COST_MULTIPLE_STEP = 3;
 
     private final AtomicReference<List<RouteOption>> routes = new AtomicReference<>(List.of());
-    private volatile RouteOption selected;
-    @lombok.Getter private volatile boolean pickReplaced;
+    @Getter private volatile RouteOption selected;
+    // A verified bank visit can finish before the new routes from the bank are available.
+    @lombok.Setter @Accessors(fluent = false) private RouteOption afterPickup;
+    @Getter @Accessors(fluent = false) private volatile boolean pickReplaced;
     // The route the overlays draw, committed ONLY when a generation settles (its "done" update),
     // never mid-stream: while alternatives are still generating and re-ranking, the overlays hold
     // this instead of flipping through the streaming top result. Null for a fresh destination,
@@ -29,32 +34,18 @@ final class RouteSession {
     private volatile RouteOption committed;
     private volatile AlternativeRoutesMode mode = AlternativeRoutesMode.OWNED_INVENTORY;
     private int returnTile = WorldPointUtil.UNDEFINED;
-    private volatile boolean inFlight;
+    @Getter private volatile boolean inFlight;
     // Whether the last generation left routes unshown (the cost cap or the route-count budget).
     private volatile boolean moreLikely;
     // Start, targets and limit the alternatives were last generated from, reused by exclusion,
     // mode and show-more edits so they re-run against the same destination.
-    private volatile int lastStart = WorldPointUtil.UNDEFINED;
-    private volatile Set<Integer> lastTargets = Set.of();
-    private volatile int lastLimit;
-    private int limit = AlternativeRoutesService.MAX_ROUTES;
-    private int costMultiple = DEFAULT_COST_MULTIPLE;
+    @Getter private volatile int lastStart = WorldPointUtil.UNDEFINED;
+    @Getter private volatile Set<Integer> lastTargets = Set.of();
+    @Getter private volatile int lastLimit;
+    @Getter private int limit = AlternativeRoutesService.MAX_ROUTES;
+    @Getter private int costMultiple = DEFAULT_COST_MULTIPLE;
 
     List<RouteOption> routes() { return routes.get(); }
-
-    RouteOption selected() { return selected; }
-
-    boolean inFlight() { return inFlight; }
-
-    int lastStart() { return lastStart; }
-
-    Set<Integer> lastTargets() { return lastTargets; }
-
-    int lastLimit() { return lastLimit; }
-
-    int limit() { return limit; }
-
-    int costMultiple() { return costMultiple; }
 
     boolean canLoadMore() { return moreLikely; }
 
@@ -112,8 +103,12 @@ final class RouteSession {
     void settle(List<RouteOption> ordered, boolean wasMoreLikely, int cap, IntSupplier progressOfSelected) {
         routes.set(ordered);
         moreLikely = !ordered.isEmpty() && wasMoreLikely && limit < cap;
-        if (selected != null) {
-            selected = rematch(selected, ordered, progressOfSelected.getAsInt(), mode);
+        if (afterPickup != null || selected != null) {
+            selected = afterPickup == null ? rematch(selected, ordered, progressOfSelected.getAsInt(), mode)
+                : ordered.stream().filter(r -> r.isUsableNow() && !r.isViaBank() && !r.isRoundTrip()
+                    && r.getMethods().equals(afterPickup.getMethods()) && RouteVerdicts.arrivalTile(r) == RouteVerdicts.arrivalTile(afterPickup))
+                    .findFirst().orElse(null);
+            afterPickup = null;
             pickReplaced = selected == null;
         }
         committed = selected != null ? selected : firstExecutable(ordered);
@@ -158,6 +153,7 @@ final class RouteSession {
 
     boolean select(RouteOption route, Set<Integer> targets) {
         if (!contains(route, targets) || !route.fromHere(mode)) return false;
+        afterPickup = null;
         pickReplaced = false;
         selected = selected == route ? null : route;
         return true;
@@ -208,6 +204,4 @@ final class RouteSession {
         return null;
     }
 
-    /** A defensive copy of the targets, for callers that mutate. */
-    Set<Integer> lastTargetsCopy() { return new HashSet<>(lastTargets); }
 }

@@ -134,7 +134,7 @@ public class RouteControllerTest
 	public void newProfilesStartWithBankAndPreviousPlanningChoicesStillOpen()
 	{
 		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", "ALL_EVERYTHING", "OWNED_PREPARED");
-		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY,
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.OWNED_INVENTORY,
 			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_PREPARED))
 		{
 			controller.start(service);
@@ -156,7 +156,7 @@ public class RouteControllerTest
 		controller.restoreMode();
 		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, controller.bankMode());
 		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_BANK_MODE)).thenReturn(null);
-		assertEquals(AlternativeRoutesMode.OWNED_WITH_BANK, controller.bankMode());
+		assertEquals(AlternativeRoutesMode.OWNED_PREPARED, controller.bankMode());
 	}
 
 	@Test
@@ -214,6 +214,7 @@ public class RouteControllerTest
 	@SuppressWarnings("unchecked")
 	public void gearControlsOnlyChangeSuggestionsAndKeepTheActiveRoute()
 	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_WITH_BANK");
 		var gear = mock(AlternativeRoutesService.class);
 		when(plugin.createRouteGenerator()).thenReturn(gear);
 		controller.start(service);
@@ -256,6 +257,7 @@ public class RouteControllerTest
 	@SuppressWarnings("unchecked")
 	public void closingSuggestionsDoesNotCancelABankTripThePlayerAlreadyRequested()
 	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_WITH_BANK");
 		var gear = mock(AlternativeRoutesService.class);
 		when(plugin.createRouteGenerator()).thenReturn(gear);
 		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
