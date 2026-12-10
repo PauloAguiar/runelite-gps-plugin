@@ -138,6 +138,21 @@ public class PohRouteProgressTest
 	}
 
 	@Test
+	public void switchingDisplayedSpellsUpdatesTheCueWithinTheSameTick()
+	{
+		List<PathStep> path = List.of(new PathStep(START, false), new PathStep(SEERS, false));
+		for (String name : List.of("Varrock Teleport", "Falador Teleport"))
+		{
+			Transport spell = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+				.displayInfo(name).destination(SEERS).build();
+			route = new RouteOption(path, List.of(spell.method()), List.of(1), List.of(3), 6, 6, true,
+				Set.of(), List.of(0), 0);
+			doReturn(Set.of(spell)).when(plugin).transportsForEdge(path.get(0), path.get(1));
+			assertEquals(name, plugin.nextStepItems().spell);
+		}
+	}
+
+	@Test
 	public void aReturnOnlyHouseHopDoesNotArmOnTheOutwardLeg()
 	{
 		RouteOption loop = new RouteOption(List.of(new PathStep(START, false), new PathStep(SEERS, false),

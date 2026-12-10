@@ -59,9 +59,11 @@ public class ShortestPathPlugin extends Plugin {
     @Inject private RouteDirectionsOverlay routeDirectionsOverlay;
     // The next item step's highlight on the inventory, equipment and bank widgets.
     private RouteItemOverlay routeItemOverlay;
-    private SpellbookOverlay spellbookOverlay;
+    private RouteWidgetOverlay routeWidgetOverlay;
     private RouteItemCue itemCue;
     private int itemCueTick = -1;
+    private int itemCueProgress;
+    private RouteOption itemCueRoute;
     private Set<Integer> pickupIds = Set.of();
     private int pickupTick = -1;
     @Inject private SpriteManager spriteManager;
@@ -139,10 +141,7 @@ public class ShortestPathPlugin extends Plugin {
     private final NearestBankHotkeys nearestBankHotkeys = new NearestBankHotkeys(
         () -> config.nearestBankHotkey(), () -> goToNearestBank(false),
         () -> config.nearestBankAndBackHotkey(), () -> goToNearestBank(true));
-    // The planted spirit trees (see SpiritTreeSync) and the fairy-ring log helper (see
-    // FairyRingHighlighter); constructed at startup with the pathfinder config.
     private SpiritTreeSync spiritTrees;
-    private FairyRingHighlighter fairyRingLog;
 
     @Provides public ShortestPathConfig provideConfig(ConfigManager configManager) {
         return configManager.getConfig(ShortestPathConfig.class);
@@ -181,7 +180,6 @@ public class ShortestPathPlugin extends Plugin {
             }
             recomputeAlternatives();
         });
-        fairyRingLog = new FairyRingHighlighter(client, this::getDisplayPath, this::transportsForEdge);
         if (GameState.LOGGED_IN.equals(client.getGameState())) clientThread.invokeLater(pathfinderConfig::refresh);
 
         overlayManager.add(pathOverlay);
@@ -191,8 +189,8 @@ public class ShortestPathPlugin extends Plugin {
         overlayManager.add(routeDirectionsOverlay);
         routeItemOverlay = new RouteItemOverlay(this);
         overlayManager.add(routeItemOverlay);
-        spellbookOverlay = new SpellbookOverlay(client, this);
-        overlayManager.add(spellbookOverlay);
+        routeWidgetOverlay = new RouteWidgetOverlay(client, this);
+        overlayManager.add(routeWidgetOverlay);
 
         exclusions.load();
         preferences.load();
@@ -232,7 +230,7 @@ public class ShortestPathPlugin extends Plugin {
         overlayManager.remove(pathMapTooltipOverlay);
         overlayManager.remove(routeDirectionsOverlay);
         overlayManager.remove(routeItemOverlay);
-        overlayManager.remove(spellbookOverlay);
+        overlayManager.remove(routeWidgetOverlay);
 
         if (sidebar != null) {
             sidebar.remove();
@@ -608,12 +606,10 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     @Subscribe public void onWidgetLoaded(WidgetLoaded event) {
-        fairyRingLog.widgetLoaded(event.getGroupId(), hasPathTargets());
         pohDetection.widgetLoaded(event.getGroupId());
     }
 
     @Subscribe public void onWidgetClosed(WidgetClosed event) {
-        fairyRingLog.widgetClosed(event.getGroupId());
         if (event.getGroupId() == InterfaceID.TELENEXUS_TELEPORT && !nexusMenuExtras.isEmpty()) {
             nexusMenuExtras = List.of();
             refreshTravelOptions();
@@ -672,10 +668,6 @@ public class ShortestPathPlugin extends Plugin {
         refreshTravelOptions();
     }
 
-    @Subscribe public void onPostClientTick(PostClientTick event) {
-        fairyRingLog.onPostClientTick(hasPathTargets());
-    }
-
     /**
      * WARNING: This is a legacy wrapper for coarse display-oriented callers only.
      * <p>
@@ -714,9 +706,13 @@ public class ShortestPathPlugin extends Plugin {
     /** The item(s) the displayed route uses next (see RouteItemCue), recomputed once per tick for the widget overlay. */
     RouteItemCue nextStepItems() {
         int tick = client.getTickCount();
-        if (tick != itemCueTick) {
+        RouteOption route = getDisplayedRoute();
+        int progress = displayedRouteProgress();
+        if (tick != itemCueTick || route != itemCueRoute || progress != itemCueProgress) {
             itemCueTick = tick;
-            itemCue = RouteItemCue.next(getDisplayedRoute(), displayedRouteProgress(), this::transportsForEdge,
+            itemCueRoute = route;
+            itemCueProgress = progress;
+            itemCue = RouteItemCue.next(route, progress, this::transportsForEdge,
                 BankPickupRequirements.fairyRingStaves(client), BankPickupRequirements.collectPlayerItems(client));
         }
         return itemCue;

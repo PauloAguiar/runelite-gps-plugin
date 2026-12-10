@@ -36,11 +36,15 @@ final class PohNexus {
             if (row == null || row.isHidden()) continue;
             String text = row.getText();
             if (text == null) continue;
-            String label = Text.removeTags(text).replace('\u00a0', ' ').trim();
-            String name = MENU_SHORTCUT.matcher(label).replaceFirst("");
+            String name = menuName(text);
             if (!name.isEmpty()) names.add(name);
         }
         return List.copyOf(names);
+    }
+
+    static String menuName(String text) {
+        String label = Text.removeTags(text).replace('\u00a0', ' ').trim();
+        return MENU_SHORTCUT.matcher(label).replaceFirst("");
     }
 
     /** A different open teleport menu is positive evidence of a guest house. Closed menus can retain stale values. */

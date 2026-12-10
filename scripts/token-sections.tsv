@@ -90,7 +90,9 @@ Directions and in-game overlays	gps/JourneyTracker.java
 Directions and in-game overlays	gps/RouteItemCue.java
 Directions and in-game overlays	gps/RouteItemMark.java
 Directions and in-game overlays	gps/RouteItemOverlay.java
-Directions and in-game overlays	gps/SpellbookOverlay.java
+Directions and in-game overlays	gps/RouteWidgetOverlay.java
+Directions and in-game overlays	gps/NetworkMenuRows.java
+Directions and in-game overlays	gps/ScrollBookRows.java
 Directions and in-game overlays	gps/SpellWidgets.java
 Directions and in-game overlays	gps/FairyRingHighlighter.java
 Directions and in-game overlays	gps/OverlaySettings.java

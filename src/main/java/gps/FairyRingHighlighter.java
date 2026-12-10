@@ -1,90 +1,44 @@
 package gps;
 
-import gps.pathfinder.*;
-import gps.transport.*;
-import java.util.*;
-import java.util.function.*;
-import net.runelite.api.*;
-import net.runelite.api.gameval.InterfaceID;
-import net.runelite.api.widgets.*;
+import net.runelite.api.Client;
+import net.runelite.api.ScriptID;
+import net.runelite.api.gameval.InterfaceID.FairyringsLog;
+import net.runelite.api.widgets.Widget;
 
-/**
- * The fairy-ring log helper (plan step L17, out of the plugin class): while the log is open and
- * a destination is set, the code the displayed route uses is marked "(GPS)" in green and the
- * list is scrolled to it, every client tick (the log rebuilds its rows).
- */
+/** Reveal the recommended ring once, leaving the player free to scroll afterwards. */
 final class FairyRingHighlighter {
-    private final Client client;
-    private final Supplier<List<PathStep>> displayPath;
-    private final BiFunction<PathStep, PathStep, Set<Transport>> transportsForEdge;
+    private Widget revealedList;
+    private String revealedCode;
 
-    private boolean logOpen;
-
-    FairyRingHighlighter(Client client, Supplier<List<PathStep>> displayPath,
-        BiFunction<PathStep, PathStep, Set<Transport>> transportsForEdge) {
-        this.client = client;
-        this.displayPath = displayPath;
-        this.transportsForEdge = transportsForEdge;
-    }
-
-    /** A widget opened: the log counts as open only while a destination is set. */
-    void widgetLoaded(int groupId, boolean hasTargets) {
-        if (hasTargets && groupId == InterfaceID.FAIRYRINGS_LOG) logOpen = true;
-    }
-
-    void widgetClosed(int groupId) {
-        if (groupId == InterfaceID.FAIRYRINGS_LOG) logOpen = false;
-    }
-
-    /** After each client tick: re-mark and re-scroll while the log is open. */
-    void onPostClientTick(boolean hasTargets) {
-        if (logOpen && hasTargets) highlight();
-    }
-
-    /** The fairy-ring code the route uses (the last one on the path), or null. */
-    static String routeCode(List<PathStep> path, BiFunction<PathStep, PathStep, Set<Transport>> transportsForEdge) {
-        String code = null;
-        for (int i = 1; i < path.size(); i++) {
-            for (var transport : transportsForEdge.apply(path.get(i - 1), path.get(i))) {
-                if (TransportType.FAIRY_RING.equals(transport.getType())) code = transport.getDisplayInfo();
+    Widget find(Client client, String code) {
+        Widget list = client.getWidget(FairyringsLog.CONTENTS);
+        if (list == null || list.isHidden() || code == null) {
+            revealedList = null;
+            return null;
+        }
+        Widget favourites = client.getWidget(FairyringsLog.FAVES);
+        if (favourites != null && !favourites.isHidden()) {
+            Widget row = match(favourites.getStaticChildren(), code);
+            if (row != null) return row;
+        }
+        Widget row = match(list.getDynamicChildren(), code);
+        if (row != null && (list != revealedList || !code.equals(revealedCode))) {
+            revealedList = list;
+            revealedCode = code;
+            if (!list.getBounds().contains(row.getBounds())) {
+                int y = Math.max(0, Math.min(row.getRelativeY(), list.getScrollHeight() - list.getHeight()));
+                list.setScrollY(y);
+                list.revalidateScroll();
+                client.runScript(ScriptID.UPDATE_SCROLLBAR, FairyringsLog.SCROLLBAR, FairyringsLog.CONTENTS, y);
             }
         }
-        return code;
+        return row;
     }
 
-    private void highlight() {
-        List<PathStep> path = displayPath.get();
-        if (path.isEmpty()) return;
-        String fairyRingCode = routeCode(path, transportsForEdge);
-        if (fairyRingCode == null) return;
-
-        Widget codeWidget = null;
-        Widget favesPanel = client.getWidget(InterfaceID.FairyringsLog.FAVES);
-        if (favesPanel != null) codeWidget = rowWithCode(favesPanel.getStaticChildren(), fairyRingCode);
-        Widget contentsList = client.getWidget(InterfaceID.FairyringsLog.CONTENTS);
-        if (contentsList != null && codeWidget == null)
-            codeWidget = rowWithCode(contentsList.getDynamicChildren(), fairyRingCode);
-        if (codeWidget == null) return;
-
-        codeWidget.setTextColor(0x00FF00);
-        String codeWidgetText = codeWidget.getText();
-        if (codeWidgetText != null && !codeWidgetText.contains("(GPS)")) codeWidget.setText("(GPS) " + codeWidgetText);
-
-        if (contentsList == null) return;
-        int panelScrollY = Math.min(codeWidget.getRelativeY(), contentsList.getScrollHeight() - contentsList.getHeight());
-        contentsList.setScrollY(panelScrollY);
-        contentsList.revalidateScroll();
-        client.runScript(ScriptID.UPDATE_SCROLLBAR, InterfaceID.FairyringsLog.SCROLLBAR, InterfaceID.FairyringsLog.CONTENTS, panelScrollY);
-    }
-
-    private static Widget rowWithCode(Widget[] rows, String code) {
-        if (rows == null) return null;
-        for (var widget : rows) {
-            if (widget != null) {
-                String text = widget.getText();
-                if (code.equals(text) || ("(GPS) " + code).equals(text)) return widget;
-            }
-        }
+    private static Widget match(Widget[] rows, String code) {
+        if (rows != null)
+            for (Widget row : rows)
+                if (row != null && !row.isHidden() && code.equals(row.getText())) return row;
         return null;
     }
 }

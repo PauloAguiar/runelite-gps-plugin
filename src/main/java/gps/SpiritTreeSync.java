@@ -13,8 +13,8 @@ import net.runelite.client.util.Text;
 @RequiredArgsConstructor final class SpiritTreeSync {
     static final String CONFIG_KEY_SPIRIT_TREES = "plantedSpiritTrees";
     private static final int MENU = 217, MENU_NEW = 9142;
-    private static final String TITLE = "Spirit Tree Locations";
-    private static final String DISABLED_COLOUR = "<col=5f5f5f>";
+    static final String TITLE = "Spirit Tree Locations";
+    static final String DISABLED_COLOUR = "<col=5f5f5f>";
     // Older builds could save an empty string after reading an unrelated menu.
     private static final String CONFIRMED_NONE = "none";
 

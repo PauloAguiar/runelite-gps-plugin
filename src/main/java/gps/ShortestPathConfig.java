@@ -370,8 +370,8 @@ public interface ShortestPathConfig extends Config {
         description = "Draw the path on the game tiles")
     default boolean drawTiles() { return true; }
 
-    @ConfigItem(keyName = "highlightRouteItem", name = "Highlight the next item", position = 71, section = sectionDisplay,
-        description = "Outline the item the route uses next in the inventory, equipment and bank; a worn-only item in the bag says Equip")
+    @ConfigItem(keyName = "highlightRouteItem", name = "Highlight route items and destinations", position = 71, section = sectionDisplay,
+        description = "Outline the next item, spell or destination in supported travel menus. Items that must be worn are marked Equip.")
     default boolean highlightRouteItem() { return true; }
 
     @ConfigItem(keyName = "showTeleportPulse", name = "Teleport pulse", position = 72, section = sectionDisplay,
@@ -460,8 +460,8 @@ public interface ShortestPathConfig extends Config {
         description = "Directions overlay accent: the active step, header pin, divider and ETA badge")
     default Color colourOverlayAccent() { return new Color(0x4C8BF5); }
 
-    @ConfigItem(keyName = "colourRouteItem", name = "Next item", position = 81, section = sectionColours,
-        description = "Outline of the item the route uses next, in the inventory, equipment and bank")
+    @ConfigItem(keyName = "colourRouteItem", name = "Next route highlight", position = 81, section = sectionColours,
+        description = "Outline of the recommended item, spell or menu destination")
     default Color colourRouteItem() { return new Color(0xF2C14E); }
 
     @ConfigSection(name = "Hotkeys", position = 80, description = "Keyboard shortcuts")
