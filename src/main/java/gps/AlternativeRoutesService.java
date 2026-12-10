@@ -143,6 +143,7 @@ import static gps.transport.TransportType.*;
                     }
                 }
                 Generation page = prepare(gen, start, targetsCopy, userExclusionsCopy, mode, limit, costMultiple, roundTrip, updates);
+                if (page != null && owned != null) page.houseRoute = owned.recommendation;
                 if (page != null && searchPage(page) && !page.stale()) {
                     finish(page);
                     if (!roundTrip && resumeState != null) {
@@ -244,8 +245,46 @@ import static gps.transport.TransportType.*;
         startWalkSearch(g);
         if (!runChain(g)) return false;
         fillPage(g);
+        addHouseAlternative(g);
         appendBaselines(g);
         return true;
+    }
+
+    /** Keep a second exit through the same house even after the chain has excluded its entrance. */
+    private void addHouseAlternative(Generation g) {
+        if (g.limit < 2 || g.routes.isEmpty() || g.stale() || g.targetProvablyUnreachable) return;
+        RouteOption first = g.houseRoute != null ? g.houseRoute : g.routes.get(0);
+        if (!usesHouseExit(first)) return;
+        List<TeleportMethod> methods = first.getMethods();
+        Set<TeleportMethod> exclusions = new HashSet<>(g.catalog);
+        // Only the original approach, its continuation, and physical house exits can compete.
+        // searchAlternative reapplies the current mode's availability to these candidates.
+        for (Transport row : planningConfig.getAllTransports())
+            if (PlayerOwnedHouse.isInside(row.getOrigin())) exclusions.remove(row.method());
+        PathfinderConfig config = planningConfig.copyForParallelSearch();
+        exclusions.removeAll(methods);
+        exclusions.add(methods.get(1));
+        exclusions.addAll(g.userExclusions);
+        int cap = RouteAcceptance.cappedByBestCost(capOf(g.walkFuture), g.routes, 2 * g.costMultiple);
+        PathfinderResult result = searchAlternative(g, config, exclusions, cap, null, "house exit");
+        RouteOption route = alternative(g, config, result);
+        if (route == null || !usesHouseExit(route) || !methods.get(0).equals(route.getMethods().get(0))
+            || RouteAcceptance.beyondBand(route.getTotalCost(), g.routes, g.costMultiple)) return;
+        String signature = signature(route.getMethods());
+        if (g.seenSignatures.contains(signature)) return;
+        if (g.routes.size() >= g.limit) {
+            int evict = RouteAcceptance.evictionIndex(g.routes, route.getTotalCost(), kept -> !kept.isWalkOnly());
+            if (evict < 0) return;
+            g.routes.remove(evict);
+        }
+        g.seenSignatures.add(signature);
+        g.routes.add(route);
+    }
+
+    private static boolean usesHouseExit(RouteOption route) {
+        if (route.getMethods().size() < 2 || route.getMethods().get(0).getDestination() != PlayerOwnedHouse.LANDING) return false;
+        Transport exit = route.getPath().get(route.getMethodEdgeIndexes().get(1)).getTransport();
+        return exit != null && PlayerOwnedHouse.isInside(exit.getOrigin()) && !PlayerOwnedHouse.isInside(exit.getDestination());
     }
 
     private boolean canResume(int start, Set<Integer> targets, Set<TeleportMethod> exclusions,
@@ -897,6 +936,7 @@ import static gps.transport.TransportType.*;
         int bestRemaining = -1;
         /** The cheapest pure-sail continuation seen at the helm (the keep-sailing baseline). */
         RouteOption bestSail;
+        RouteOption houseRoute;
 
         /** Whether a newer generation has superseded this one. */
         boolean stale() { return gen != generation.get(); }
@@ -1191,20 +1231,13 @@ import static gps.transport.TransportType.*;
             String tail = tailSignature(route.getMethods());
             if (tail != null) byTail.computeIfAbsent(tail, k -> new ArrayList<>()).add(route);
         }
-        String dominantTail = null;
-        List<RouteOption> family = null;
-        for (var entry : byTail.entrySet()) {
-            if (family == null || entry.getValue().size() > family.size()) {
-                dominantTail = entry.getKey();
-                family = entry.getValue();
-            }
-        }
-        if (family == null || family.size() < TAIL_DOMINANCE) return;
+        if (byTail.isEmpty()) return;
+        var family = Collections.max(byTail.entrySet(), Comparator.comparingInt(entry -> entry.getValue().size()));
+        if (family.getValue().size() < TAIL_DOMINANCE) return;
 
-        List<TeleportMethod> sharedTail = family.get(0).getMethods();
-        sharedTail = sharedTail.subList(1, sharedTail.size());
+        var methodsWithTail = family.getValue().get(0).getMethods();
         int searches = 0;
-        for (var shared : sharedTail) {
+        for (var shared : methodsWithTail.subList(1, methodsWithTail.size())) {
             if (searches >= TAIL_DIVERSITY_SEARCHES || g.stale()) break;
             if (g.userExclusions.contains(shared)) continue;
             searches++;
@@ -1212,30 +1245,36 @@ import static gps.transport.TransportType.*;
             Set<TeleportMethod> exclusions = new HashSet<>(g.userExclusions);
             exclusions.add(shared);
             PathfinderResult result = searchAlternative(g, config, exclusions, costCap, null, "tail:" + shared.label());
-            if (result.getPathSteps().isEmpty()) continue;
-            List<PathStep> path = result.getPathSteps();
-            boolean reached = result.isReached();
-            int remaining = reached ? 0 : remainingDistance(path, g.ends);
-            if (RouteAcceptance.tooFar(reached, remaining, g.bestRemaining)) continue;
-            int totalCost = result.getTotalCost();
-            if (RouteAcceptance.beyondBand(totalCost, routes, g.costMultiple)) continue;
-            MethodScan scan = scanMethods(config, path);
-            if (scan.methods.isEmpty() || RouteAcceptance.nestsAKeptRoute(scan.methods, scan.viaBank(), routes)
-                || RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, scan.methods)
-                || !g.seenSignatures.add(signature(scan.methods))) {
+            if (RouteAcceptance.beyondBand(result.getTotalCost(), routes, g.costMultiple)) continue;
+            RouteOption route = alternative(g, config, result);
+            if (route == null) continue;
+            List<TeleportMethod> methods = route.getMethods();
+            if (RouteAcceptance.nestsAKeptRoute(methods, !route.getBankMethods().isEmpty(), routes)
+                || RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, methods)
+                || !g.seenSignatures.add(signature(methods))) {
                 continue;
             }
             if (routes.size() >= g.limit) {
                 // The whole point: the slot comes out of the over-represented family.
-                String familyTail = dominantTail;
                 int evict = RouteAcceptance.evictionIndex(routes, -1,
-                    kept -> !kept.isWalkOnly() && familyTail.equals(tailSignature(kept.getMethods())));
+                    kept -> family.getKey().equals(tailSignature(kept.getMethods())));
                 if (evict < 0) continue;
                 routes.remove(evict);
             }
-            routes.add(scan.route(path, totalCost, reached));
+            routes.add(route);
             g.publishOneWays();
         }
+    }
+
+    /** A transport alternative must get as close as the best approach. */
+    private RouteOption alternative(Generation g, PathfinderConfig config, PathfinderResult result) {
+        List<PathStep> path = result.getPathSteps();
+        if (path.isEmpty()) return null;
+        boolean reached = result.isReached();
+        int remaining = reached ? 0 : remainingDistance(path, g.ends);
+        if (RouteAcceptance.tooFar(reached, remaining, g.bestRemaining)) return null;
+        MethodScan scan = scanMethods(config, path);
+        return scan.methods.isEmpty() ? null : scan.route(path, result.getTotalCost(), reached);
     }
 
     /** Run and profile one search on a worker's config after applying that alternative's exclusions. */
@@ -1253,11 +1292,10 @@ import static gps.transport.TransportType.*;
 
     private RouteOption runSeedSearch(Generation g, AtomicBoolean stop, Set<TeleportMethod> allSeedMethods,
         Transport seed, boolean portPromiseSeed, int costCap, Queue<PathfinderConfig> configPool) {
-        int bestRemaining = g.bestRemaining;
         if (g.stale() || stop.get()) return null;
         // Unreached-target seeds are uninformed sweeps too — same budget as the chain, checked as
         // each queued seed comes up so a long tail of pending seeds drains cheaply.
-        if (bestRemaining > 0 && searchBudgetExhausted(g.timer)) return null;
+        if (g.bestRemaining > 0 && searchBudgetExhausted(g.timer)) return null;
         PathfinderConfig config = configPool.poll();
         if (config == null)
             // Should not happen (pool size == max concurrency), but never block on it.
@@ -1272,20 +1310,9 @@ import static gps.transport.TransportType.*;
             // route is 'Disembark at the nearest port, then the best of everything'.
             config.portPromiseSearch = portPromiseSeed;
             if (portPromiseSeed) seedExclusions.removeIf(method -> method.getType().isTeleport());
-            String seedLabel = seed.getDisplayInfo() != null && !seed.getDisplayInfo().isEmpty() ? seed.getDisplayInfo()
-                : unpackWorldX(seed.getDestination()) + "," + unpackWorldY(seed.getDestination());
-            // With other global teleports excluded, the seed supplies the heuristic's floor.
-            PathfinderResult result = searchAlternative(g, config, seedExclusions, costCap, null, "seed:" + seedLabel);
-            if (result.getPathSteps().isEmpty()) return null;
-            List<PathStep> path = result.getPathSteps();
-            boolean reached = result.isReached();
-            int remaining = reached ? 0 : remainingDistance(path, g.ends);
-            if (RouteAcceptance.tooFar(reached, remaining, bestRemaining)) return null;
-            MethodScan scan = scanMethods(config, path);
-            if (scan.methods.isEmpty())
-                // Walk-only: the seed teleport didn't help.
-                return null;
-            return scan.route(path, result.getTotalCost(), reached);
+            // The same method label identifies a search in the profile and its destination in the catalog.
+            PathfinderResult result = searchAlternative(g, config, seedExclusions, costCap, null, "seed:" + seed.method().label());
+            return alternative(g, config, result);
         }
         finally {
             config.portPromiseSearch = false;

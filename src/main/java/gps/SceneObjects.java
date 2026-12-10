@@ -31,6 +31,11 @@ public class SceneObjects {
         return presence(client, packedLocation, objectId) == Presence.PRESENT;
     }
 
+    static void visitFloor(Tile[][] floor, Consumer<TileObject> visitor) {
+        if (floor != null) for (Tile[] column : floor)
+            if (column != null) for (Tile tile : column) visit(tile, visitor);
+    }
+
     static void visit(Tile tile, Consumer<TileObject> visitor) {
         if (tile == null) return;
         if (tile.getDecorativeObject() != null) visitor.accept(tile.getDecorativeObject());

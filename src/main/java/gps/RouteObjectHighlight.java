@@ -80,10 +80,9 @@ final class RouteObjectHighlight {
             LocalPoint player = client.getLocalPlayer().getLocalLocation();
             Map<Integer, String> portals = plugin.getPathfinderConfig().getPohPortalNames();
             var matches = PohScanner.exitObjects(action, id, portals);
-            Consumer<TileObject> check = object -> {
+            SceneObjects.visitFloor(floor, object -> {
                 if (matches.test(object.getId())) best.object(object, player);
-            };
-            for (Tile[] column : floor) if (column != null) for (Tile tile : column) SceneObjects.visit(tile, check);
+            });
         }
         else {
             PrimitiveIntList origins = WorldPointUtil.toLocalInstance(client, action.getOrigin());

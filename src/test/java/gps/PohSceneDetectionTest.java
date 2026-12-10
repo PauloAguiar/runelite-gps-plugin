@@ -61,7 +61,7 @@ public class PohSceneDetectionTest
 		Mockito.when(tile.getWallObject()).thenReturn(wall);
 		Mockito.when(decoration.getId()).thenReturn(13523);
 		Mockito.when(wall.getId()).thenReturn(33420);
-		assertEquals(Set.of(13523, 33420), PlayerOwnedHouse.scene(view, () -> false).objectIds());
+		assertEquals(Set.of(13523, 33420), new PlayerOwnedHouse.HouseScene(view, () -> false).objectIds());
 	}
 
 	@Test

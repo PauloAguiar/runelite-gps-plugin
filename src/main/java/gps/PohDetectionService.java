@@ -1,6 +1,7 @@
 package gps;
 
 import com.google.common.collect.ImmutableListMultimap;
+import gps.PlayerOwnedHouse.HouseScene;
 import java.util.*;
 import java.util.function.*;
 import lombok.Getter;
@@ -31,27 +32,12 @@ import net.runelite.client.config.*;
         POH_NEXUS_TELEPORT4, POH_NEXUS_TELEPORT5, POH_NEXUS_TELEPORT6,
         POH_NEXUS_TELEPORT7, POH_NEXUS_TELEPORT8, POH_NEXUS_TELEPORT9);
 
-    /** What the scan reads from the loaded scene. */
-    interface Scene {
-        boolean isHouse();
-
-        boolean roomsLoaded();
-
-        boolean guestNexus();
-
-        boolean isInstance();
-
-        String describeChunks();
-
-        Set<Integer> objectIds();
-    }
-
     /** Only the explicitly confirmed house can change the character's furniture choices. */
     interface Declarations {
         void set(String key, Object value);
     }
 
-    private final Supplier<Scene> scene;
+    private final Supplier<HouseScene> scene;
     private final BooleanSupplier buildingMode;
     private final BooleanSupplier smartDetect;
     private final Declarations declarations;
@@ -101,20 +87,19 @@ import net.runelite.client.config.*;
 
     private boolean requestRescan(boolean auto) {
         automatic = auto;
-        Scene current = scene.get();
-        if (!current.isHouse() || buildingMode.getAsBoolean()) {
-            finishRescan("outside");
-            return false;
-        }
-        if (current.guestNexus()) {
-            finishRescan("guest");
-            return false;
-        }
+        HouseScene current = scene.get();
+        if (!canReplace(current, current.isHouse() && !buildingMode.getAsBoolean())) return false;
         rescan = new StableScan();
         rescanMessage = null;
         attemptedThisVisit = true;
         spawned.clear();
         return true;
+    }
+
+    private boolean canReplace(HouseScene current, boolean houseReady) {
+        if (houseReady && !current.guestNexus()) return true;
+        finishRescan(houseReady ? "guest" : "outside");
+        return false;
     }
 
     void observeOwnVisit() {
@@ -192,11 +177,8 @@ import net.runelite.client.config.*;
     void reset() {
         detected = null;
         confirmed = false;
-        confirmedHere = false;
-        attemptedThisVisit = false;
-        spawned.clear();
-        chunksLogged = false;
         finishRescan(null);
+        onSceneLoading();
         rearmVisit();
         lastChunksLogged = null;
         refreshPending = false;
@@ -238,7 +220,7 @@ import net.runelite.client.config.*;
 
     private void scanHouse() {
         if (confirmed && rescan == null) return;
-        Scene current = scene.get();
+        HouseScene current = scene.get();
         boolean sceneIsHouse = current.isHouse();
         boolean inside = sceneIsHouse || !spawned.isEmpty();
         if (!inside) {
@@ -269,16 +251,9 @@ import net.runelite.client.config.*;
                 finishRescan(null);
                 return;
             }
-            if (!sceneIsHouse || buildingNow) {
-                finishRescan("outside");
-                return;
-            }
+            if (!canReplace(current, sceneIsHouse && !buildingNow)) return;
             // A replacement scan uses the tile walk alone: spawn evidence from an earlier
             // scene must never keep removed furniture alive.
-            if (current.guestNexus()) {
-                finishRescan("guest");
-                return;
-            }
             PohScanner.Detected candidate = loadedFurniture(current, portalNames.get().keySet());
             if (rescan.ready(candidate)) {
                 finishRescan("saved");
@@ -296,14 +271,14 @@ import net.runelite.client.config.*;
         foundThisVisit = scan(current);
     }
 
-    static PohScanner.Detected loadedFurniture(Scene scene, Set<Integer> portals) {
+    static PohScanner.Detected loadedFurniture(HouseScene scene, Set<Integer> portals) {
         if (!scene.roomsLoaded()) return null;
         Set<Integer> ids = scene.objectIds();
         if (!ids.contains(ObjectID.POH_EXIT_PORTAL) && !ids.contains(ObjectID.POH_EXIT_PORTAL_WILDERNESS)) return null;
         return PohScanner.detect(ids, portals);
     }
 
-    private boolean scan(Scene current) {
+    private boolean scan(HouseScene current) {
         Set<Integer> ids = new HashSet<>(current.objectIds());
         // Spawn-event evidence joins the tile scan: authoritative even if the tile walk missed it.
         ids.addAll(spawned);

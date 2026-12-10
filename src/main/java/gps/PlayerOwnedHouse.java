@@ -83,37 +83,25 @@ public final class PlayerOwnedHouse {
             PohMount mount = PohMount.fromObject(transport.getObjectInfo());
             return (mount == null ? "Jewelry Box" : mount.routeLabel) + ": " + exitInfo;
         }
-        // The transport label already identifies a chamber portal or a specific nexus destination.
-        if (TELEPORTATION_PORTAL_POH.equals(exitType)) return exitInfo;
         if (FAIRY_RING.equals(exitType)) return "Fairy Ring " + exitInfo;
         if (SPIRIT_TREE.equals(exitType)) return "Spirit Tree: " + exitInfo;
         if (WILDERNESS_OBELISK.equals(exitType)) return "Obelisk: " + exitInfo;
+        // The transport label already identifies a chamber portal or a specific nexus destination.
         return exitInfo;
     }
 
     /** What the furniture detection reads from a loaded scene. */
-    static PohDetectionService.Scene scene(WorldView worldView, BooleanSupplier guestNexus) {
-        return new PohDetectionService.Scene() {
-            @Override public boolean isHouse() {
-                return isHouseScene(worldView);
-            }
+    @lombok.RequiredArgsConstructor
+    static class HouseScene {
+        private final WorldView view;
+        private final BooleanSupplier guest;
 
-            @Override public boolean roomsLoaded() { return houseChunksLoaded(worldView); }
-
-            @Override public boolean guestNexus() { return guestNexus.getAsBoolean(); }
-
-            @Override public boolean isInstance() {
-                return worldView != null && worldView.isInstance();
-            }
-
-            @Override public String describeChunks() {
-                return WorldPointUtil.describeInstanceChunks(worldView);
-            }
-
-            @Override public Set<Integer> objectIds() {
-                return sceneObjectIds(worldView);
-            }
-        };
+        boolean isHouse() { return isHouseScene(view); }
+        boolean roomsLoaded() { return houseChunksLoaded(view); }
+        boolean guestNexus() { return guest.getAsBoolean(); }
+        boolean isInstance() { return view != null && view.isInstance(); }
+        String describeChunks() { return WorldPointUtil.describeInstanceChunks(view); }
+        Set<Integer> objectIds() { return sceneObjectIds(view); }
     }
 
     /** A mapped house chunk with no scene tiles is still loading, even if the entrance is already visible. */
@@ -159,13 +147,7 @@ public final class PlayerOwnedHouse {
         Tile[][][] tiles = scene == null ? null : scene.getTiles();
         if (tiles == null) return ids;
         Consumer<TileObject> collect = object -> ids.add(object.getId());
-        for (var plane : tiles) {
-            if (plane == null) continue;
-            for (var column : plane) {
-                if (column == null) continue;
-                for (var tile : column) SceneObjects.visit(tile, collect);
-            }
-        }
+        for (var plane : tiles) SceneObjects.visitFloor(plane, collect);
         return ids;
     }
 }

@@ -1,6 +1,8 @@
 package gps;
 
+import com.google.common.collect.Sets;
 import java.util.*;
+import static java.util.Collections.disjoint;
 import java.util.function.IntPredicate;
 import gps.transport.Transport;
 import lombok.AccessLevel;
@@ -45,14 +47,10 @@ public final class PohScanner {
 
         /** A passive visit supplies positive evidence only. A requested rescan replaces the whole snapshot. */
         Detected including(Detected observed) {
-            Set<Integer> seenPortals = new HashSet<>(portals);
-            seenPortals.addAll(observed.portals);
-            JewelleryBoxTier tier = jewelleryBox.ordinal() >= observed.jewelleryBox.ordinal() ? jewelleryBox : observed.jewelleryBox;
-            Set<PohMount> seenMounts = EnumSet.noneOf(PohMount.class);
-            seenMounts.addAll(mounts);
-            seenMounts.addAll(observed.mounts);
             return new Detected(fairyRing || observed.fairyRing, spiritTree || observed.spiritTree,
-                obelisk || observed.obelisk, tier, seenPortals, nexus || observed.nexus, seenMounts);
+                obelisk || observed.obelisk, Collections.max(List.of(jewelleryBox, observed.jewelleryBox)),
+                Sets.union(portals, observed.portals).immutableCopy(), nexus || observed.nexus,
+                Sets.immutableEnumSet(Sets.union(mounts, observed.mounts)));
         }
     }
 
@@ -76,34 +74,27 @@ public final class PohScanner {
     /** Parses {@link #encode}'s format. Null on missing or malformed data (treated as "never scanned"). */
     public static Detected decode(String encoded) {
         if (encoded == null || encoded.isEmpty()) return null;
-        String[] parts = encoded.split(",");
-        JewelleryBoxTier tier;
+        String[] parts = encoded.split(",", -1);
+        Set<String> flags = new HashSet<>(Arrays.asList(parts));
         try {
-            tier = JewelleryBoxTier.valueOf(parts[0]);
+            JewelleryBoxTier tier = JewelleryBoxTier.valueOf(parts[0]);
+            Set<Integer> portals = new HashSet<>();
+            for (String flag : flags)
+                if (flag.startsWith("portal:")) portals.add(Integer.parseInt(flag.substring(7)));
+            return new Detected(flags.contains("fairyRing"), flags.contains("spiritTree"),
+                flags.contains("obelisk"), tier, portals, flags.contains("nexus"),
+                PohMount.matching(mount -> flags.contains("mount:" + mount.name())));
         }
         catch (IllegalArgumentException e) {
             return null;
         }
-        Set<String> flags = new HashSet<>(Arrays.asList(parts));
-        Set<Integer> portals = new HashSet<>();
-        for (var flag : flags)
-            if (flag.startsWith("portal:"))
-                try {
-                    portals.add(Integer.parseInt(flag.substring(7)));
-                }
-                catch (NumberFormatException e) {
-                    return null;
-                }
-        Set<PohMount> mounts = EnumSet.noneOf(PohMount.class);
-        for (PohMount mount : PohMount.values()) if (flags.contains("mount:" + mount.name())) mounts.add(mount);
-        return new Detected(flags.contains("fairyRing"), flags.contains("spiritTree"),
-            flags.contains("obelisk"), tier, portals, flags.contains("nexus"), mounts);
     }
 
-    private static final Set<Integer> SPIRIT_TREES = Set.of(
-        POH_SPIRIT_TREE, XMAS20_POH_SPIRIT_TREE, LEAGUE_5_POH_SPIRIT_TREE);
     private static final Set<Integer> COMBINED_TREES = Set.of(
         POH_SPIRIT_RING, XMAS20_POH_SPIRIT_RING, LEAGUE_5_POH_SPIRIT_RING);
+    private static final Set<Integer> SPIRIT_TREES = Sets.union(COMBINED_TREES, Set.of(
+        POH_SPIRIT_TREE, XMAS20_POH_SPIRIT_TREE, LEAGUE_5_POH_SPIRIT_TREE));
+    private static final Set<Integer> FAIRY_RINGS = Sets.union(COMBINED_TREES, Set.of(POH_FAIRY_RING));
     private static final Set<Integer> NEXUS_IDS = Set.of(
         POH_NEXUS_PORTAL_1, POH_NEXUS_PORTAL_2, POH_NEXUS_PORTAL_3, POH_NEXUS_PORTAL_LEAGUE_5);
     private static final Set<Integer> OTHER_FURNITURE = Set.of(
@@ -121,9 +112,9 @@ public final class PohScanner {
                     return name != null && (exit.getOrigin() == HostedHouse.LANDING ? HostedHouse.PREFIX + name : name).equals(exit.getDisplayInfo());
                 };
             case SPIRIT_TREE:
-                return id -> SPIRIT_TREES.contains(id) || COMBINED_TREES.contains(id);
+                return SPIRIT_TREES::contains;
             case FAIRY_RING:
-                return id -> id == POH_FAIRY_RING || COMBINED_TREES.contains(id);
+                return FAIRY_RINGS::contains;
             case TELEPORTATION_BOX:
                 PohMount mount = PohMount.fromObject(exit.getObjectInfo());
                 if (mount != null) return mount::matches;
@@ -142,23 +133,16 @@ public final class PohScanner {
      * also proof the loaded scene is a house.
      */
     public static boolean isRecognised(int objectId, Set<Integer> portalIds) {
-        return OTHER_FURNITURE.contains(objectId) || SPIRIT_TREES.contains(objectId) || COMBINED_TREES.contains(objectId)
+        return OTHER_FURNITURE.contains(objectId) || SPIRIT_TREES.contains(objectId)
             || NEXUS_IDS.contains(objectId) || portalIds.contains(objectId) || PohMount.recognises(objectId);
     }
 
     public static Detected detect(Set<Integer> objectIds, Set<Integer> portalIds) {
-        Set<Integer> portals = new HashSet<>(objectIds);
-        portals.retainAll(portalIds);
-        boolean nexus = !Collections.disjoint(objectIds, NEXUS_IDS);
-        boolean combinedTree = !Collections.disjoint(objectIds, COMBINED_TREES);
-        boolean fairyRing = combinedTree || objectIds.contains(POH_FAIRY_RING);
-        boolean spiritTree = combinedTree || !Collections.disjoint(objectIds, SPIRIT_TREES);
-        boolean obelisk = objectIds.contains(POH_WILDERNESS_OBELISK);
         // Tiers are cumulative (each includes the ones below); pick the highest built.
         JewelleryBoxTier box = JewelleryBoxTier.NONE;
         for (var tier : JewelleryBoxTier.values()) if (objectIds.contains(tier.getSceneId())) box = tier;
-        Set<PohMount> mounts = EnumSet.noneOf(PohMount.class);
-        for (PohMount mount : PohMount.values()) if (mount.seenIn(objectIds)) mounts.add(mount);
-        return new Detected(fairyRing, spiritTree, obelisk, box, portals, nexus, mounts);
+        return new Detected(!disjoint(objectIds, FAIRY_RINGS), !disjoint(objectIds, SPIRIT_TREES),
+            objectIds.contains(POH_WILDERNESS_OBELISK), box, Sets.intersection(objectIds, portalIds).immutableCopy(),
+            !disjoint(objectIds, NEXUS_IDS), PohMount.matching(mount -> mount.seenIn(objectIds)));
     }
 }

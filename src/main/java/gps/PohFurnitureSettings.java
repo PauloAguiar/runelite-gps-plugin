@@ -1,6 +1,5 @@
 package gps;
 
-import java.util.EnumSet;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import net.runelite.client.config.ConfigManager;
@@ -38,10 +37,7 @@ import net.runelite.client.config.ConfigManager;
     public boolean mounted(PohMount mount) { return value(mount.key, Boolean.class, mount.manual.test(config)); }
 
     public Set<PohMount> enabledMounts() {
-        Set<PohMount> enabled = EnumSet.noneOf(PohMount.class);
-        for (PohMount mount : PohMount.values())
-            if (ConfigOverrides.override(mount.key, mounted(mount))) enabled.add(mount);
-        return enabled;
+        return PohMount.matching(mount -> ConfigOverrides.override(mount.key, mounted(mount)));
     }
 
     @Override public void set(String key, Object value) {

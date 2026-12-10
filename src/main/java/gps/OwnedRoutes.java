@@ -8,7 +8,7 @@ import lombok.RequiredArgsConstructor;
 
 /** Compares planning itineraries with the transport rows the owned search actually admitted. */
 @RequiredArgsConstructor final class OwnedRoutes {
-    private final RouteOption recommendation;
+    final RouteOption recommendation;
     private final Predicate<RouteOption> reaches;
     private final TransportAvailability carried;
     private final TransportAvailability withBank;

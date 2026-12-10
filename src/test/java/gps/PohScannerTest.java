@@ -89,6 +89,8 @@ public class PohScannerTest
 	{
 		assertEquals(null, PohScanner.decode(null));
 		assertEquals(null, PohScanner.decode(""));
+		assertEquals(null, PohScanner.decode(",,"));
+		assertEquals(null, PohScanner.decode("BASIC,portal:no-id"));
 		assertEquals(null, PohScanner.decode("garbage,fairyRing"));
 		assertEquals(null, PohScanner.encode(null));
 		// Duplicate flags are tolerated, not fatal.

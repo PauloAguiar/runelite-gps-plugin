@@ -203,6 +203,47 @@ public class AllBankRecommendationTest
 	}
 
 	@Test
+	public void outsideRimmingtonOffersBothGrandExchangeExitsThroughTheSameHomePortal() throws Exception
+	{
+		int start = WorldPointUtil.packWorldPoint(2954, 3224, 0);
+		int ge = WorldPointUtil.packWorldPoint(3165, 3487, 0);
+		when(client.getVarbitValue(VarbitID.VARROCK_MEDIUM_REWARD)).thenReturn(1);
+		when(client.getVarbitValue(VarbitID.VARROCK_DIARY_MEDIUM_COMPLETE)).thenReturn(1);
+		TypeOverrides.only(TransportType.TELEPORTATION_PORTAL, TransportType.TELEPORTATION_PORTAL_POH,
+			TransportType.TELEPORTATION_BOX, TransportType.TELEPORTATION_ITEM, TransportType.TELEPORTATION_SPELL);
+		// Empty inventory, with the cape, tablet and runes still in the bank.
+		live.setBankSnapshot(new Item[]{new Item(9789, 1), TABLET, new Item(556, 3), new Item(554, 1), new Item(563, 1)});
+		for (var mode : List.of(OWNED_PREPARED, OWNED_INVENTORY, OWNED_WITH_BANK))
+		{
+			List<RouteOption> page = routes(start, ge, mode);
+			RouteOption nexus = page.get(0);
+			assertTrue(uses(nexus, "Home Portal") && uses(nexus, "Portal Nexus: Grand Exchange"));
+			assertEquals(7, nexus.etaSeconds());
+			if (mode == OWNED_PREPARED)
+			{
+				assertTrue(nexus.isUsableNow());
+				RouteOption shortcut = page.get(1);
+				assertTrue(uses(shortcut, "Varrock tablet: GE") || uses(shortcut, "Varrock Teleport: GE"));
+				assertTrue(shortcut.isOncePacked());
+				assertEquals(5, shortcut.etaSeconds());
+			}
+			RouteOption box = page.stream().filter(r -> uses(r, "Home Portal") && uses(r, "L: Grand Exchange"))
+				.findFirst().orElseThrow(() -> new AssertionError(mode + " omitted the physical portal's jewellery box exit"));
+			assertEquals(8, box.etaSeconds());
+			assertFalse(box.isViaBank());
+			assertFalse(box.isOncePacked());
+			if (mode == OWNED_PREPARED)
+			{
+				assertTrue(box.isUsableNow());
+				assertTrue(page.indexOf(box) > 1);
+				assertTrue(page.subList(2, page.indexOf(box)).stream().allMatch(RouteOption::isUsableNow));
+			}
+		}
+		doReturn(JewelleryBoxTier.NONE).when(config).pohJewelleryBoxTier();
+		assertFalse(routes(start, ge, OWNED_PREPARED).stream().anyMatch(r -> uses(r, "L: Grand Exchange")));
+	}
+
+	@Test
 	public void fromTheHouseToDwarvenMineShowsTheFasterBankedLassarTabletSecond() throws Exception
 	{
 		int mine = WorldPointUtil.packWorldPoint(3016, 3441, 0);

@@ -42,8 +42,10 @@ public class PohDetectionServiceTest
 	private static final String GROUP = "gps";
 
 	/** A scene the test controls: whether it is a house, and which object ids it holds. */
-	private static final class FakeScene implements PohDetectionService.Scene
+	private static final class FakeScene extends PlayerOwnedHouse.HouseScene
 	{
+		FakeScene() { super(null, () -> false); }
+
 		boolean house;
 		boolean instance;
 		boolean entranceLoaded = true;

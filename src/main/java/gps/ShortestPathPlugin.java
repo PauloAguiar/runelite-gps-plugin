@@ -164,7 +164,7 @@ public class ShortestPathPlugin extends Plugin {
         boatBannerService = new BoatBannerService(client, configManager, CONFIG_GROUP, this::refreshTravelOptions);
         // (Named API constant: POH_BUILDING_MODE is 1 while building.)
         houseFurniture = new PohFurnitureSettings(config, configManager);
-        pohDetection = new PohDetectionService(() -> PlayerOwnedHouse.scene(client.getTopLevelWorldView(), () -> hostVisit.kind() != Kind.OWN || PohNexus.differentOpenMenu(client)),
+        pohDetection = new PohDetectionService(() -> new PlayerOwnedHouse.HouseScene(client.getTopLevelWorldView(), () -> hostVisit.kind() != Kind.OWN || PohNexus.differentOpenMenu(client)),
             () -> client.getVarbitValue(VarbitID.POH_BUILDING_MODE) == 1,
             () -> hostVisit.kind() == Kind.OWN && config.usePoh() && config.pohSmartDetect(), houseFurniture,
             configManager, CONFIG_GROUP, () -> {
@@ -1222,7 +1222,7 @@ public class ShortestPathPlugin extends Plugin {
         if (hostVisit.kind() == Kind.OWN) pohDetection.observeOwnVisit();
         if (previous != Kind.HOST && hostVisit.kind() == Kind.HOST) hostVisit.startScan();
         if (hostVisit.sampleDue(client.getTickCount())) {
-            var scene = PlayerOwnedHouse.scene(view, () -> true);
+            var scene = new PlayerOwnedHouse.HouseScene(view, () -> true);
             hostVisit.sample(PohDetectionService.loadedFurniture(scene, pathfinderConfig.getPohPortalNames().keySet()));
         }
         if (hostVisit.kind() == Kind.HOST && PohNexus.menuOpen(client))

@@ -94,15 +94,16 @@ import static net.runelite.api.gameval.VarbitID.*;
         Set<Transport> exits = new HashSet<>();
         for (var group : rows.values()) for (var row : group) {
             if (!PlayerOwnedHouse.isInside(row.getOrigin())) continue;
+            TransportType type = row.getType();
+            var exit = new Transport.TransportBuilder().type(type).origin(LANDING).destination(row.getDestination())
+                .objectInfo(row.getObjectInfo());
             Set<VarRequirement> requirements = new HashSet<>(row.getVarRequirements());
-            if (row.getType() == TELEPORTATION_PORTAL && Objects.equals(row.objectId(), net.runelite.api.gameval.ObjectID.POH_EXIT_PORTAL)) {
-                exits.add(new Transport.TransportBuilder().type(TELEPORTATION_PORTAL).origin(LANDING).destination(row.getDestination())
-                    .objectInfo(row.getObjectInfo()).displayInfo(row.getDisplayInfo().replace("Exit house portal", LEAVE))
-                    .duration(row.getDuration()).build());
+            if (type == TELEPORTATION_PORTAL && Objects.equals(row.objectId(), net.runelite.api.gameval.ObjectID.POH_EXIT_PORTAL)) {
+                exits.add(exit.displayInfo(row.getDisplayInfo().replace("Exit house portal", LEAVE)).duration(row.getDuration()).build());
                 continue;
             }
             int key = 0;
-            if (row.getType() == TELEPORTATION_PORTAL_POH && row.getObjectInfo().contains("Portal Nexus")) {
+            if (type == TELEPORTATION_PORTAL_POH && row.getObjectInfo().contains("Portal Nexus")) {
                 for (var gate : row.getVarRequirements()) {
                     if (!gate.isVarbit()) continue;
                     if (gate.getId() == POH_NEXUS_LEFT_CLICK) {
@@ -116,16 +117,15 @@ import static net.runelite.api.gameval.VarbitID.*;
                 }
                 if (key == 0) continue;
             }
-            else if (garden(row.getType())) {
+            else if (garden(type)) {
                 if (PlayerOwnedHouse.isInside(row.getDestination())) continue;
             }
-            else if (row.getType() != TELEPORTATION_PORTAL_POH && (row.getType() != TELEPORTATION_BOX
+            else if (type != TELEPORTATION_PORTAL_POH && (type != TELEPORTATION_BOX
                 || PohMount.fromObject(row.getObjectInfo()) == PohMount.MYTHICAL)) continue;
-            var exit = new Transport.TransportBuilder().type(row.getType()).origin(LANDING).destination(row.getDestination())
-                .objectInfo(row.getObjectInfo()).displayInfo((garden(row.getType()) ? "" : PREFIX) + row.getDisplayInfo()).duration(row.getDuration() + 4)
+            exit.displayInfo((garden(type) ? "" : PREFIX) + row.getDisplayInfo()).duration(row.getDuration() + 4)
                 .varRequirements(requirements).quests(row.getQuests()).startSkillLevels(row.getSkillLevels())
                 .itemRequirements(row.getItemRequirements());
-            if (row.getType() == TELEPORTATION_PORTAL_POH) {
+            if (type == TELEPORTATION_PORTAL_POH) {
                 String name = row.getDisplayInfo().replace("Portal Nexus: ", "").replace(" Portal", "");
                 // The public spawn varbits cannot distinguish a default Lumbridge spawn from Prifddinas.
                 if (name.equals("Respawn (Prifddinas)") || name.equals("Respawn (Lumbridge)")) continue;
