@@ -1,11 +1,11 @@
 # Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Varbits	Duration	Display info
-# Keldagrim, Grand Exchange								
-3141 3504 0	2909 10174 0	Travel Trapdoor 16168			The Giant Dwarf		21	Keldagrim
-3140 3503 0	2909 10174 0	Travel Trapdoor 16168			The Giant Dwarf		21	Keldagrim
-3139 3504 0	2909 10174 0	Travel Trapdoor 16168			The Giant Dwarf		21	Keldagrim
-3140 3505 0	2909 10174 0	Travel Trapdoor 16168			The Giant Dwarf		21	Keldagrim
-2923 10172 0	3141 3504 0	Ride Train cart 7028			The Giant Dwarf		21	Grand Exchange
-2923 10170 0	3141 3504 0	Ride Train cart 7028			The Giant Dwarf		21	Grand Exchange
+# Keldagrim <> Grand Exchange: free after speaking to Veldaban following the first boat trip (Giant Dwarf stage 10).
+3141 3504 0	2909 10174 0	Travel Trapdoor 16168				571>9	21	Keldagrim
+3140 3503 0	2909 10174 0	Travel Trapdoor 16168				571>9	21	Keldagrim
+3139 3504 0	2909 10174 0	Travel Trapdoor 16168				571>9	21	Keldagrim
+3140 3505 0	2909 10174 0	Travel Trapdoor 16168				571>9	21	Keldagrim
+2923 10172 0	3141 3504 0	Ride Train cart 7028				571>9	21	Grand Exchange
+2923 10170 0	3141 3504 0	Ride Train cart 7028				571>9	21	Grand Exchange
 								
 # Keldagrim, Ice Mountain								
 2923 10176 0	2995 9835 0	Ride Train cart 7028		COINS=150	The Giant Dwarf		21	Ice Mountain (buy ticket first)
