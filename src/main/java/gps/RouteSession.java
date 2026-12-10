@@ -1,7 +1,7 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.*;
 
 /**
@@ -19,7 +19,7 @@ final class RouteSession {
     static final int DEFAULT_COST_MULTIPLE = 3;
     static final int COST_MULTIPLE_STEP = 3;
 
-    private volatile List<RouteOption> routes = new ArrayList<>();
+    private final AtomicReference<List<RouteOption>> routes = new AtomicReference<>(List.of());
     private volatile RouteOption selected;
     // The route the overlays draw, committed ONLY when a generation settles (its "done" update),
     // never mid-stream: while alternatives are still generating and re-ranking, the overlays hold
@@ -37,7 +37,7 @@ final class RouteSession {
     private int limit = AlternativeRoutesService.MAX_ROUTES;
     private int costMultiple = DEFAULT_COST_MULTIPLE;
 
-    List<RouteOption> routes() { return routes; }
+    List<RouteOption> routes() { return routes.get(); }
 
     RouteOption selected() { return selected; }
 
@@ -80,13 +80,16 @@ final class RouteSession {
         lastStart = start;
         lastTargets = ends;
         lastLimit = limit;
-        routes = new ArrayList<>();
+        routes.set(List.of());
         moreLikely = false;
         inFlight = !ends.isEmpty();
     }
 
     /** A streaming update: the page so far, in effective order. The selection and the committed route stay. */
-    void stream(List<RouteOption> ordered) { routes = ordered; }
+    void stream(List<RouteOption> ordered) { routes.set(ordered); }
+
+    /** If a new result arrives while the sidebar sorts, apply the preferences to the latest page. */
+    void reorder(UnaryOperator<List<RouteOption>> order) { routes.updateAndGet(order); }
 
     /**
      * The generation's final update. A recalculation must not yank the player off the route they
@@ -99,7 +102,7 @@ final class RouteSession {
      * route-count budget is below {@code cap}.
      */
     void settle(List<RouteOption> ordered, boolean wasMoreLikely, int cap, IntSupplier progressOfSelected) {
-        routes = ordered;
+        routes.set(ordered);
         moreLikely = !ordered.isEmpty() && wasMoreLikely && limit < cap;
         RouteOption rematched = null;
         if (selected != null) {
@@ -131,7 +134,7 @@ final class RouteSession {
         RouteOption pick = selected;
         if (pick != null) return pick;
         if (inFlight) return committed;
-        List<RouteOption> page = routes;
+        List<RouteOption> page = routes.get();
         if (page.isEmpty() || currentTargets.isEmpty() || !lastTargets.equals(currentTargets)) return null;
         return page.get(0);
     }
@@ -147,20 +150,11 @@ final class RouteSession {
 
     /** Toggles the pick at {@code index} (clicking the shown route hides it). False when out of range. */
     boolean select(int index) {
-        List<RouteOption> page = routes;
+        List<RouteOption> page = routes.get();
         if (index < 0 || index >= page.size()) return false;
         RouteOption route = page.get(index);
         selected = selected == route ? null : route;
         return true;
-    }
-
-    void resort(Comparator<RouteOption> order) {
-        List<RouteOption> page = routes;
-        if (!page.isEmpty()) {
-            List<RouteOption> sorted = new ArrayList<>(page);
-            sorted.sort(order);
-            routes = sorted;
-        }
     }
 
     /**

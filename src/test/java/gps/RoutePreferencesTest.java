@@ -10,6 +10,7 @@ import net.runelite.client.config.ConfigManager;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
@@ -34,6 +35,10 @@ public class RoutePreferencesTest
 
 	@Mock
 	ConfigManager configManager;
+	@Mock
+	ShortestPathConfig config;
+	@InjectMocks
+	ShortestPathPlugin plugin;
 
 	private final Set<TeleportMethod> exclusions = new HashSet<>();
 	private boolean keepSailing;
@@ -118,6 +123,27 @@ public class RoutePreferencesTest
 		preferences.setBankPreferenceSeconds(-10); // avoid bank routes
 		assertEquals(10, preferences.adjustmentSeconds(viaBank));
 		assertEquals(direct, preferences.sorted(List.of(viaBank, direct)).get(0));
+	}
+
+	@Test
+	public void changingBankPreferenceKeepsTheFastestRecommendationAndManualPick()
+	{
+		plugin.clearConfigOverrides();
+		TeleportMethod tab = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Varrock tablet", 10);
+		RouteOption walk = route(100);
+		RouteOption viaBank = new RouteOption(List.of(), List.of(tab), List.of(), List.of(),
+			120, 120, true, Set.of(tab), List.of(), 0);
+		Set<Integer> targets = Set.of(10);
+		RouteSession session = plugin.session();
+		session.begin(1, targets);
+		session.settle(List.of(walk, viaBank), false, 10, () -> 0);
+		session.select(1);
+
+		plugin.setBankPreferenceSeconds(30);
+		assertEquals(List.of(walk, viaBank), session.routes());
+		assertSame(viaBank, session.displayed(targets));
+		session.select(1);
+		assertSame(walk, session.displayed(targets));
 	}
 
 	@Test

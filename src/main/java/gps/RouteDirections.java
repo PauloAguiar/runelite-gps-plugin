@@ -4,10 +4,7 @@ import gps.pathfinder.*;
 import gps.transport.*;
 import gps.transport.requirement.*;
 import java.util.*;
-import java.util.*;
 import lombok.*;
-import gps.transport.*;
-import net.runelite.api.*;
 import net.runelite.api.*;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.*;
@@ -409,21 +406,13 @@ final class RouteDirections {
         // carried on no ring row — so the loops above name nothing for a bank-gated ring and
         // the withdraw step listed everything BUT the staff (field capture 20260824-183101:
         // "Withdraw: Salve graveyard tablet" while the ring needed the banked Dramen staff).
-        TeleportMethod bankedRing = null;
-        for (var method : route.getBankMethods()) {
-            if (FAIRY_RING.equals(method.getType())) {
-                bankedRing = method;
-                break;
-            }
-        }
-        for (int i = 0; bankedRing == null && i < route.getBankTransports().size(); i++) {
-            if (FAIRY_RING.equals(route.getBankTransports().get(i).getType()))
-                bankedRing = route.getBankTransports().get(i).method();
-        }
-        int[] staves = BankPickupRequirements.fairyRingStaves(plugin.getClient());
-        if (bankedRing != null && staves.length > 0) {
-            String line = bankedStaffName(plugin, staves) + " — " + joinLabels(Set.of(bankedRing));
-            if (!details.contains(line)) details.add(line);
+        var bankMethods = new LinkedHashSet<>(route.getBankMethods());
+        for (var row : route.getBankTransports()) bankMethods.add(row.method());
+        for (var method : bankMethods) {
+            if (!FAIRY_RING.equals(method.getType())) continue;
+            int[] staves = BankPickupRequirements.fairyRingStaves(plugin.getClient());
+            if (staves.length > 0) details.add(bankedStaffName(plugin, staves) + " — " + method.label());
+            break;
         }
         return details;
     }
@@ -456,13 +445,13 @@ final class RouteDirections {
             Transport chosen = path.get(edge).getTransport();
             if (chosen != null) {
                 if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.chargeItems(chosen) != null) continue;
-                return pickupLine(plugin, List.of(chosen), joinLabels(Set.of(method)));
+                return pickupLine(plugin, List.of(chosen), method.label());
             }
             List<Transport> rows = plugin.getPathfinderConfig().transportsOnEdge(
                 path.get(edge - 1).getPackedPosition(), path.get(edge).getPackedPosition());
             if (rows.isEmpty())
                 rows = plugin.getPathfinderConfig().teleportsOnEdge(path.get(edge).getPackedPosition(), method.getDisplayInfo());
-            String line = pickupLine(plugin, rows, joinLabels(Set.of(method)));
+            String line = pickupLine(plugin, rows, method.label());
             if (line != null) return line;
         }
         return null;
@@ -470,19 +459,20 @@ final class RouteDirections {
 
     /** One pickup line for a bank method: its fare attributed, else its items by name. */
     private static String pickupLine(ShortestPathPlugin plugin, List<Transport> rows, String label) {
+        if (rows.isEmpty()) return null;
+        PathfinderConfig config = plugin.getPathfinderConfig();
+        var supplies = new BankPickupRequirements(plugin.getClient(), config.getBankSnapshot());
         for (var row : rows) {
-            int coins = coinsOf(plugin, row);
-            if (coins > 0) return coins + " gp — " + label + " fare";
-            if (row.getItemRequirements() == null) continue;
+            Map<Integer, Integer> pickups = supplies.pickupsFor(row, config.farePercent(row));
+            if (pickups == null || pickups.isEmpty()) continue;
+            if (pickups.size() == 1 && pickups.containsKey(COINS_ITEM_ID))
+                return pickups.get(COINS_ITEM_ID) + " gp — " + label + " fare";
             List<String> names = new ArrayList<>();
-            for (var requirement : row.getItemRequirements().getRequirements()) {
-                int[] ids = requirement.getItemIds();
-                if (ids.length == 0) continue;
-                // The first alternative is the data's canonical choice for this slot.
-                String name = plugin.getClient().getItemDefinition(ids[0]).getName();
-                if (name == null || name.isEmpty() || "null".equals(name)) continue;
-                names.add(requirement.getQuantity() > 1 ? name + " (" + requirement.getQuantity() + ")" : name);
-            }
+            pickups.forEach((id, quantity) -> {
+                String name = plugin.getClient().getItemDefinition(id).getName();
+                if (name != null && !name.isEmpty() && !"null".equals(name))
+                    names.add(quantity > 1 ? name + " (" + quantity + ")" : name);
+            });
             if (!names.isEmpty()) return String.join(", ", names) + " — " + label;
         }
         return null;

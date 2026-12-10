@@ -11,7 +11,6 @@ import javax.swing.*;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
-import net.runelite.api.*;
 import net.runelite.api.events.*;
 import net.runelite.api.gameval.*;
 import net.runelite.api.gameval.InventoryID;
@@ -1001,16 +1000,19 @@ public class ShortestPathPlugin extends Plugin {
 
     /** Stable re-sort of the current list (tiers changed): display-only, no regeneration. */
     private void resortRoutesByPriority() {
-        session.resort(preferences.effectiveOrder());
+        session.reorder(this::sortByEffectiveOrder);
         routes.refreshPanel(session.inFlight());
     }
 
-    /** Applies the effective order to a freshly generated list (called from the update stream). */
+    /** Apply the same recommendation rule to new results and to a change in sidebar preferences. */
     List<RouteOption> sortByEffectiveOrder(List<RouteOption> options) {
         List<RouteOption> sorted = preferences.sorted(options);
         if (getRoutesMode() == AlternativeRoutesMode.OWNED_WITH_BANK) {
-            RouteOption first = RouteOption.fastestUsable(options, this::routeReachesTarget);
-            if (first != null && first != sorted.get(0)) return first.aheadOf(sorted);
+            RouteOption first = RouteOption.fastestUsable(sorted, this::routeReachesTarget);
+            if (first != null && first != sorted.get(0)) {
+                sorted.remove(first);
+                sorted.add(0, first);
+            }
         }
         return sorted;
     }

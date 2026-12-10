@@ -1,11 +1,15 @@
 package gps;
 
 import com.google.gson.Gson;
+import gps.pathfinder.TestPathfinderConfig;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Before;
@@ -16,12 +20,15 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -147,6 +154,50 @@ public class RouteControllerTest
 		controller.refreshCatalogIfDue();
 		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_WITH_BANK),
 			eq(10), anyInt(), eq(false), anyInt(), any());
+	}
+
+	@Test
+	public void losingTheLastCarriedRingRefreshesTheInventoryRouteWithTheSidebarClosed()
+	{
+		Client client = mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_INVENTORY");
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.start(service);
+
+		TestPathfinderConfig planning = new TestPathfinderConfig(client, config);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.RING_OF_DUELING_1, 1)}, new Item[0]);
+		assertTrue(controller.itemsChanged(planning, inventory, null));
+		assertTrue("the last ring disappeared", controller.itemsChanged(planning, inventory, null));
+		assertFalse("an unchanged empty inventory can be ignored", controller.itemsChanged(planning, inventory, null));
+		controller.refreshCatalogIfDue();
+		controller.refreshCatalogIfDue();
+
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_INVENTORY),
+			eq(10), anyInt(), eq(false), anyInt(), any());
+	}
+
+	@Test
+	public void anInventoryChangePreservesAManuallySelectedRoute()
+	{
+		Client client = mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_INVENTORY");
+		when(plugin.hasPathTargets()).thenReturn(true);
+		controller.start(service);
+		RouteOption chosen = new RouteOption(List.of(), List.of(), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
+		session.stream(List.of(chosen));
+		assertTrue(session.select(0));
+
+		controller.itemsChanged(null, null, null);
+		controller.refreshCatalogIfDue();
+		assertSame(chosen, session.selected());
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), anyInt(), any());
 	}
 
 	@Test

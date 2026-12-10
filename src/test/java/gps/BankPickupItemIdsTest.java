@@ -24,7 +24,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * The bank pickup names what the rest of the route needs from the bank, and now also says which
  * bank slots hold it, for the bank highlight: the ids of the items actually in the bank, so a
- * Games necklace(7) lights up even though the phrase names the canonical necklace(8).
+ * Games necklace(7) is both named and highlighted when the bank holds that variant.
  */
 public class BankPickupItemIdsTest
 {
@@ -69,11 +69,11 @@ public class BankPickupItemIdsTest
 			(a, b) -> EdgeTransports.forEdge(owned, a, b), banks, path, 0);
 
 		assertEquals("one phrase per item step", 2, pickup.phrases.size());
-		assertEquals("the phrase names the canonical necklace", List.of("1 Item " + ItemID.CAMULET, "1 Item " + ItemID.NECKLACE_OF_MINIGAMES_8),
+		assertEquals("the phrase names the banked necklace", List.of("1 Item " + ItemID.CAMULET, "1 Item " + ItemID.NECKLACE_OF_MINIGAMES_7),
 			pickup.phrases);
 		assertEquals("the slots to light: the Camulet and the necklace the bank actually holds",
 			Set.of(ItemID.CAMULET, ItemID.NECKLACE_OF_MINIGAMES_7), pickup.itemIds);
-		assertFalse("the canonical necklace is a name, not a slot", pickup.itemIds.contains(ItemID.NECKLACE_OF_MINIGAMES_8));
+		assertFalse("the absent necklace is not highlighted", pickup.itemIds.contains(ItemID.NECKLACE_OF_MINIGAMES_8));
 	}
 
 	@Test

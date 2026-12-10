@@ -1,7 +1,6 @@
 package gps;
 
 import java.awt.*;
-import java.awt.*;
 import java.awt.image.*;
 import java.util.List;
 import java.util.function.*;
@@ -213,14 +212,14 @@ import static gps.PanelWidgets.wrappedLabel;
             biasChip(bias), biasColor(bias));
         if (!walkingExpanded) return section;
         JPanel body = body();
-        body.add(statusLabel(bias == 0 ? "No preference: routes rank purely by time." : (bias > 0
-                    ? "Walking wins unless a method is more than " + bias + "s faster."
-                    : "Walking is ranked as if " + (-bias) + "s slower."),
+        body.add(statusLabel(bias == 0 ? "No walking preference." : (bias > 0
+                    ? "Rank walking as if " + bias + "s faster."
+                    : "Rank walking as if " + (-bias) + "s slower."),
             ColorScheme.LIGHT_GRAY_COLOR));
         body.add(biasSpinner("Prefer walking by (s):",
-            "Ranking bias in seconds: positive keeps walking on top unless a method beats it by more, negative ranks it as if slower",
+            "Positive favors walking. Negative favors other travel methods.",
             bias, plugin::setWalkPreferenceSeconds));
-        body.add(note("Ranking only: the walk route's ETA and path never change.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("In + Bank, the fastest usable route stays first.", ColorScheme.MEDIUM_GRAY_COLOR));
         section.add(body);
         return section;
     }
@@ -265,7 +264,7 @@ import static gps.PanelWidgets.wrappedLabel;
         // Ranking bias for via-bank routes: finer control than the method tiers, and separate
         // from the withdrawal time already counted inside those routes' ETAs.
         body.add(biasSpinner("Prefer bank routes by (s):",
-            "Ranking bias in seconds for routes that detour via a bank: positive ranks them as if faster, negative as if slower; the withdrawal time is already in their ETA",
+            "Positive favors bank stops among alternatives. The fastest usable route stays first.",
             bankBias, plugin::setBankPreferenceSeconds));
         section.add(body);
         return section;

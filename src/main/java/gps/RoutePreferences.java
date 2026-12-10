@@ -84,7 +84,7 @@ import net.runelite.client.config.*;
     }
 
     /** Keep the fastest usable recommendation first. Apply arrival and preference ordering to the remaining options. */
-    Comparator<RouteOption> effectiveOrder() {
+    private Comparator<RouteOption> effectiveOrder() {
         return Comparator.comparing(RouteOption::isUsableNow).reversed()
             .thenComparingInt(r -> r.isReached() ? 0 : 1)
             // At the helm, routes that STAY ON THE WATER outrank disembark-and-teleport chains

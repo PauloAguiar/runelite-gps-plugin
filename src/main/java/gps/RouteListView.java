@@ -3,7 +3,6 @@ package gps;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.awt.*;
-import java.awt.*;
 import java.awt.event.*;
 import java.util.List;
 import java.util.*;
@@ -109,8 +108,7 @@ final class RouteListView extends JPanel {
      * REAL-WORLD corrections, not preferences: tick-optimal cost is a lower bound no human hits,
      * and interacting with a method (finding the item, its menu, the confirm click) has latency
      * the raw path math cannot see, so the corrected number is the honest estimate. Explicit
-     * priorities stay outside (they are the chip): list order = this ETA + priority chips,
-     * nothing hidden. Static for tests.
+     * priorities rank alternatives without changing their ETA. Static for tests.
      */
     static int routeEtaUnits(RouteOption route) { return route.getTotalCost(); }
 
@@ -194,24 +192,10 @@ final class RouteListView extends JPanel {
 
     /** A bordered, colour-icon control button (rollover swaps the icon; the panel lifts on hover). */
     private static JButton controlButton(ImageIcon icon, ImageIcon hover, String tooltip, Runnable action) {
-        var button = new JButton(icon);
+        var button = PanelWidgets.subtleButton(new JButton(icon), 12);
         button.setRolloverIcon(hover);
-        button.setFocusPainted(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
         button.setToolTipText(tooltip);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR),
-            new EmptyBorder(3, 12, 3, 12)));
         button.addActionListener(e -> action.run());
-        button.addMouseListener(new MouseAdapter() {
-            @Override public void mouseEntered(MouseEvent e) {
-                button.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
-            }
-
-            @Override public void mouseExited(MouseEvent e) {
-                button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
-            }
-        });
         return button;
     }
 
@@ -244,8 +228,7 @@ final class RouteListView extends JPanel {
         rank.setFont(FontManager.getRunescapeSmallFont());
         rank.setForeground(Color.GRAY);
         left.add(rank);
-        // The ETA counts travel plus the bank detour; ordering additionally counts preference
-        // modifiers (transport type, currency), so a route can be faster yet ranked lower.
+        // The ETA includes travel, bank detours and configured transport costs.
         var eta = new JLabel(formatDuration(routeEtaSeconds(route)), RouteIcons.CLOCK, SwingConstants.LEADING);
         eta.setIconTextGap(3);
         eta.setBorder(new EmptyBorder(0, 12, 0, 0));
@@ -257,16 +240,14 @@ final class RouteListView extends JPanel {
             + "<br>currency). Priority chips adjust the order of alternatives.</html>");
         if (!reaches) eta.setToolTipText("The target can't be reached; this ends at the closest reachable tile");
         left.add(eta);
-        // Explicit-priority chip beside the ETA. Implicit cost modifiers are inside the ETA
-        // itself now, so the chip is purely the user's prefer/avoid/walk/bank bias, and list
-        // order is always ETA plus chip, nothing hidden. Green = ranks as if faster, red = slower.
+        // Show how priorities rank alternatives after the fastest usable recommendation.
         int adjustment = plugin.routeAdjustmentSeconds(route);
         if (adjustment != 0) {
             var priorityChip = new JLabel((adjustment > 0 ? "+" : "−") + Math.abs(adjustment) + "s");
             priorityChip.setFont(FontManager.getRunescapeSmallFont());
             priorityChip.setBorder(new EmptyBorder(0, 4, 0, 0));
             priorityChip.setForeground(adjustment < 0 ? new Color(0x46C85A) : ColorScheme.PROGRESS_ERROR_COLOR);
-            priorityChip.setToolTipText("Your priority bias: changes this route's position, not its ETA");
+            priorityChip.setToolTipText("Your preference when ranking alternatives");
             left.add(priorityChip);
         }
         topRow.add(left, BorderLayout.WEST);

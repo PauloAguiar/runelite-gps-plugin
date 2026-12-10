@@ -84,13 +84,17 @@ final class PanelWidgets {
 
     /** Shared subtle-button chrome: small font, outline, tight padding, hand cursor, hover lift. */
     static JButton subtleButton(JButton button) {
+        return subtleButton(button, 8);
+    }
+
+    static JButton subtleButton(JButton button, int horizontalPadding) {
         button.setFont(FontManager.getRunescapeSmallFont());
         button.setForeground(Color.WHITE);
         button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
         button.setFocusPainted(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR),
-            new EmptyBorder(3, 8, 3, 8)));
+            new EmptyBorder(3, horizontalPadding, 3, horizontalPadding)));
         button.addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) {
                 button.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);

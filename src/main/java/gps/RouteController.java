@@ -12,7 +12,7 @@ import net.runelite.api.*;
  * runs (auto on a target-set change, the panel's Find routes, show more, a mode change), what it
  * runs with (the page budget, the cost band, the mode, the exclusions snapshot) and what happens
  * to its results (the effective order, the session's stream and settle, the panel push, the
- * broadcast to other plugins), plus the catalog-only refresh after an item change and the
+ * broadcast to other plugins), plus catalog and route refreshes after an item change and the
  * panel's route pick. The plugin supplies the client-bound facts (the player's tile, the tick,
  * the game state, the round-trip wish) and the collaborators.
  */
@@ -228,10 +228,10 @@ import net.runelite.api.*;
     /** Whether a catalog re-classification is pending. */
     boolean isCatalogDirty() { return catalogRefresh.isDirty(); }
 
-    /** Coalesce item changes. Keep the automatic All recommendation current even when only its overlay is visible. */
+    /** Keep the automatic one-way route current when travel items change, even with the sidebar closed. */
     void refreshCatalogIfDue() {
         if (service == null || !catalogRefresh.isDirty()) return;
-        boolean updateRoute = mode != AlternativeRoutesMode.OWNED_INVENTORY && plugin.hasPathTargets()
+        boolean updateRoute = plugin.hasPathTargets()
             && !plugin.isRoundTripWanted() && session.selected() == null && !exclusions.isStale();
         if (!catalogRefresh.claim(plugin.getClient().getTickCount(), updateRoute || (panelVisible && plugin.panel() != null),
             session.inFlight(), GameState.LOGGED_IN.equals(plugin.getClient().getGameState()))) return;

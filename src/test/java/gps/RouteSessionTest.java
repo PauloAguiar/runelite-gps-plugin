@@ -1,7 +1,6 @@
 package gps;
 
 import gps.transport.TransportType;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import org.junit.Test;
@@ -172,16 +171,25 @@ public class RouteSessionTest
 	}
 
 	@Test
-	public void resortAndAutoCompute()
+	public void rerankingCannotOverwriteANewerSearchResult()
 	{
 		RouteSession session = new RouteSession();
-		session.begin(1, T1);
-		RouteOption a = route(100, SPELL);
-		RouteOption b = route(150, RING);
-		session.settle(List.of(a, b), false, 250, () -> 0);
-		session.resort(Comparator.comparingInt(RouteOption::getTotalCost).reversed());
-		assertSame(b, session.routes().get(0));
+		List<RouteOption> earlier = List.of(route(100, SPELL));
+		List<RouteOption> latest = List.of(route(90, RING));
+		session.stream(earlier);
+		session.reorder(page -> {
+			if (page == earlier)
+			{
+				session.stream(latest);
+			}
+			return page;
+		});
+		assertSame(latest, session.routes());
+	}
 
+	@Test
+	public void autoComputeFollowsTargetAndRouteLimitChanges()
+	{
 		assertTrue(RouteSession.shouldAutoCompute(T1, Set.of(), 0, 10));
 		assertTrue("the last run was allowed fewer routes than wanted now", RouteSession.shouldAutoCompute(T1, T1, 1, 10));
 		assertFalse(RouteSession.shouldAutoCompute(T1, T1, 10, 10));

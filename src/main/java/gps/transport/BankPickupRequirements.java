@@ -16,10 +16,9 @@ import gps.transport.requirement.*;
  * Determines what items need to be picked up from the bank for a given path.
  * This handles transport-specific requirements like the Dramen staff for fairy rings.
  * Multiple transports that connect the same edge are treated as alternatives (OR):
- * if the player can satisfy any one of them, no pickup is needed; otherwise the
- * cheapest single alternative that can be filled from the bank is chosen.
+ * if any alternative is carried, no pickup is needed. Otherwise the bank hint lists
+ * each alternative that the player can complete from the bank.
  */
-@SuppressWarnings("unused") // Only static methods are used, incorrectly flagged
 public final class BankPickupRequirements {
     private static final int[] STAVES = ItemVariations.DRAMEN_STAFF.getIds(),
         STAVES_UNTIL_LUNAR = Arrays.stream(STAVES).filter(id -> id != ItemID.LUNAR_MOONCLAN_LIMINAL_STAFF).toArray();
@@ -34,10 +33,25 @@ public final class BankPickupRequirements {
         return client.getVarbitValue(VarbitID.LUNAR_QUEST_MAIN) > 145 ? STAVES : STAVES_UNTIL_LUNAR;
     }
 
+    private final Map<Integer, Integer> playerHas;
+    private final Map<Integer, Integer> bankHas = new HashMap<>(), pouchRunes = new HashMap<>();
+    private final Integer bankPouch;
+
+    public BankPickupRequirements(Client client, Item[] bankItems) {
+        this(collectPlayerItems(client), client, bankItems);
+    }
+
+    private BankPickupRequirements(Map<Integer, Integer> carried, Client client, Item[] bankItems) {
+        playerHas = carried;
+        addItems(bankHas, bankItems);
+        bankPouch = pouchIn(bankHas);
+        if (bankPouch != null) readPouch(client, (id, count) -> addCount(pouchRunes, id, count));
+    }
+
     /** What a bank step must supply: one phrase per edge for the labels, and the bank slots to light. */
     @RequiredArgsConstructor(access = AccessLevel.PACKAGE) public static final class Pickup {
         public final List<String> phrases;
-        /** Ids as the bank holds them (a necklace at its charge), not the canonical ids the phrases name. */
+        /** The item IDs named by the pickup phrases, including the actual charge variant. */
         public final Set<Integer> itemIds;
 
     }
@@ -61,84 +75,54 @@ public final class BankPickupRequirements {
         List<PathStep> path,
         int pathIndex) {
 
-        List<String> requiredItems = new ArrayList<>();
-        Set<Integer> itemIds = new LinkedHashSet<>();
-        var result = new Pickup(requiredItems, itemIds);
+        if (bankItems == null || path == null || pathIndex < 0 || pathIndex >= path.size()
+            || !bankLocations.contains(path.get(pathIndex).getPackedPosition())) return new Pickup(List.of(), Set.of());
 
-        if (bankItems == null || path == null || pathIndex < 0 || pathIndex >= path.size()) return result;
-
-        // Check if this is a bank step
-        int currentPoint = path.get(pathIndex).getPackedPosition();
-        if (!bankLocations.contains(currentPoint)) return result;
-
-        // Snapshot bank contents.
-        Map<Integer, Integer> bankHas = new HashMap<>();
-        addItems(bankHas, bankItems);
-
-        // Map runeId → pouchId for any rune pouch sitting in the bank.
-        // Used so computeBankPickups can show "pick up rune pouch" instead of individual runes.
-        Map<Integer, Integer> bankPouchRunes = buildBankPouchRunes(client, bankHas);
-
-        // Snapshot what the player already has on them (inventory + equipment + rune pouch in hand).
-        Map<Integer, Integer> playerHas = collectPlayerItems(client);
-
-        // Each entry is one edge's pickup phrase, e.g. "Air rune (3), Law rune or Varrock teleport".
-        // A LinkedHashSet preserves order while deduplicating identical phrases across edges.
+        var supplies = new BankPickupRequirements(client, bankItems);
         var phrases = new LinkedHashSet<String>();
+        var itemIds = new LinkedHashSet<Integer>();
         boolean usesFairyRing = false;
-
-        // Walk each edge in the remaining path and collect alternative transports per edge.
         for (int i = pathIndex; i < path.size() - 1; i++) {
-            Set<Transport> edgeAlternatives = edgeTransports.apply(path.get(i), path.get(i + 1));
-            if (edgeAlternatives.isEmpty()) continue;
-
-            // Fairy rings handled once globally via the staff requirement below.
-            List<Transport> nonFairy = new ArrayList<>();
-            for (var t : edgeAlternatives) {
-                if (TransportType.FAIRY_RING.equals(t.getType())) usesFairyRing = true;
-                else nonFairy.add(t);
-            }
-            if (nonFairy.isEmpty() || nonFairy.stream().anyMatch(t -> transportSatisfiedBy(t, playerHas, pathfinderConfig.farePercent(t))
-                || (TransportType.CANOE.equals(t.getType()) && pathfinderConfig.isCanoeAxeStored()))) continue;
-
-            // Otherwise, surface every alternative the bank can fully supply, joined, bankPouchRunes by " or ".
-            // Deduplicate alternatives that resolve to the exact same set of bank items.
-            var altStrings = new LinkedHashSet<String>();
-            for (var t : nonFairy) {
-                Map<Integer, Long> pickups = computeBankPickups(t, playerHas, bankHas, bankPouchRunes,
-                    pathfinderConfig.farePercent(t), itemIds);
-                if (pickups == null || pickups.isEmpty()) {
-                    continue; // bank can't satisfy this alternative
+            Set<Transport> rows = edgeTransports.apply(path.get(i), path.get(i + 1));
+            if (rows.isEmpty()) continue;
+            var alternatives = new LinkedHashSet<String>();
+            var slots = new LinkedHashSet<Integer>();
+            boolean carried = false;
+            for (var row : rows) {
+                if (TransportType.FAIRY_RING.equals(row.getType())) {
+                    usesFairyRing = true;
+                    continue;
                 }
-                altStrings.add(formatPickups(client, pickups));
-            }
-            if (altStrings.isEmpty()) continue;
-            phrases.add(String.join(" or ", altStrings));
-        }
-
-        // Fairy ring staff (Dramen / Lunar) is a single OR requirement across the whole trip.
-        // Not needed if the Lumbridge Elite diary is complete.
-        int[] staffIds = fairyRingStaves(client);
-        if (usesFairyRing && staffIds.length > 0) {
-            if (!hasAnyItem(playerHas, staffIds, 1)) {
-                int foundId = firstAvailableId(bankHas, staffIds, 1);
-                if (foundId != -1) {
-                    Map<Integer, Long> single = new LinkedHashMap<>();
-                    single.put(foundId, 1L);
-                    phrases.add(formatPickups(client, single));
-                    itemIds.add(foundId);
+                if (TransportType.CANOE.equals(row.getType()) && pathfinderConfig.isCanoeAxeStored()) carried = true;
+                if (carried) continue;
+                var pickups = supplies.pickupsFor(row, pathfinderConfig.farePercent(row));
+                if (pickups == null) continue;
+                if (pickups.isEmpty()) carried = true;
+                else {
+                    slots.addAll(pickups.keySet());
+                    alternatives.add(formatPickups(client, pickups));
                 }
             }
+            if (!carried && !alternatives.isEmpty()) {
+                phrases.add(String.join(" or ", alternatives));
+                itemIds.addAll(slots);
+            }
         }
-
-        requiredItems.addAll(phrases);
-        return result;
+        if (usesFairyRing) {
+            int[] staves = fairyRingStaves(client);
+            int staff = firstAvailableId(supplies.bankHas, staves, 1);
+            if (staff >= 0 && !hasAnyItem(supplies.playerHas, staves, 1)) {
+                phrases.add(formatPickups(client, Map.of(staff, 1)));
+                itemIds.add(staff);
+            }
+        }
+        return new Pickup(new ArrayList<>(phrases), itemIds);
     }
 
     /**
      * Formats a pickup map (item id → quantity) as a comma-separated, human-readable string.
      */
-    private static String formatPickups(Client client, Map<Integer, Long> pickups) {
+    private static String formatPickups(Client client, Map<Integer, Integer> pickups) {
         List<String> parts = new ArrayList<>(pickups.size());
         for (var entry : pickups.entrySet()) {
             int itemId = entry.getKey();
@@ -183,90 +167,86 @@ public final class BankPickupRequirements {
         return transportSatisfiedBy(transport, playerHas, 100);
     }
 
-    private static boolean heldRequirement(Map<Integer, Integer> held, ItemRequirement req, int qty) {
-        return hasAnyItem(held, req.getItemIds(), qty) || hasAnyItem(held, req.getStaffIds(), 1)
-            || hasAnyItem(held, req.getOffhandIds(), 1);
-    }
-
     /** As above with the charter fare discount ({@code coinPercent}) applied to coin requirements. */
     public static boolean transportSatisfiedBy(Transport transport, Map<Integer, Integer> playerHas, int coinPercent) {
-        return transport.getItemRequirements() == null || transport.getItemRequirements().getRequirements().stream()
-            .allMatch(req -> heldRequirement(playerHas, req, requiredQuantity(req, coinPercent)));
-    }
-
-    /**
-     * For an unsatisfied transport, returns the items (id → qty) that need to be picked up
-     * from the bank to satisfy it, or null if the bank can't supply them.
-     * When a required rune is only available via a bank rune pouch, the pouch itself is
-     * returned as the pickup item (qty 1, deduped across multiple rune requirements).
-     */
-    /** A requirement's quantity with the coin discount applied when it is a coin requirement. */
-    private static int requiredQuantity(ItemRequirement req, int coinPercent) {
-        return Math.max(1, PathfinderConfig.scaledQuantity(req, coinPercent));
-    }
-
-    /**
-     * One alternative's pickups (canonical id to quantity, for the phrase), or null when the bank
-     * cannot supply it; the slots it would come from join {@code slots} once it is known to be supplied.
-     */
-    private static Map<Integer, Long> computeBankPickups(Transport transport, Map<Integer, Integer> playerHas,
-        Map<Integer, Integer> bankHas,
-        Map<Integer, Integer> bankPouchRunes,
-        int coinPercent,
-        Set<Integer> slots) {
-        Map<Integer, Long> pickups = new LinkedHashMap<>();
-        Set<Integer> found = new LinkedHashSet<>();
-        if (transport.getItemRequirements() == null) return pickups;
+        if (transport.getItemRequirements() == null) return true;
         for (var req : transport.getItemRequirements().getRequirements()) {
-            int qty = requiredQuantity(req, coinPercent);
-            // Already satisfied by player?
-            if (heldRequirement(playerHas, req, qty)) {
-                continue;
+            int qty = PathfinderConfig.scaledQuantity(req, coinPercent);
+            if (qty == 0) {
+                if (hasAnyItem(playerHas, req.getItemIds(), 1)) return false;
             }
-            // Prefer bank rune pouch over individual runes. This avoids surfacing combination
-            // rune variants (mist, dust, etc.) when the pouch already covers the requirement.
-            boolean satisfied = false;
-            if (req.getItemIds() != null) {
-                for (int itemId : req.getItemIds()) {
-                    Integer pouchId = bankPouchRunes.get(itemId);
-                    if (pouchId != null) {
-                        pickups.putIfAbsent(pouchId, 1L);
-                        found.add(pouchId);
-                        satisfied = true;
-                        break;
-                    }
-                }
+            else if (!hasAnyItem(playerHas, req.getItemIds(), qty)) {
+                if (!hasAnyItem(playerHas, req.getStaffIds(), 1) && !hasAnyItem(playerHas, req.getOffhandIds(), 1)) return false;
+                return new BankPickupRequirements(playerHas, null, null).pickupsFor(transport, coinPercent) != null;
             }
-            if (satisfied) continue;
-            // Try to satisfy from bank directly. Use the canonical (first) item ID for display
-            // so we show "Air rune" rather than a combination rune variant like "Mist rune".
-            int foundId = firstAvailableId(bankHas, req.getItemIds(), qty);
-            if (foundId != -1) {
-                pickups.merge(req.getItemIds()[0], (long) qty, Long::sum);
-                found.add(foundId);
-                continue;
-            }
-            foundId = firstAvailableId(bankHas, req.getStaffIds(), 1);
-            if (foundId == -1) foundId = firstAvailableId(bankHas, req.getOffhandIds(), 1);
-            if (foundId == -1) {
-                return null; // bank can't satisfy this requirement
-            }
-            pickups.merge(foundId, 1L, Long::sum);
-            found.add(foundId);
         }
-        slots.addAll(found);
+        return true;
+    }
+
+    /** The bank slots and quantities this row still needs. Null means the bank cannot supply it. */
+    public Map<Integer, Integer> pickupsFor(Transport transport, int coinPercent) {
+        if (transport.getItemRequirements() == null) return Map.of();
+        List<ItemRequirement> needs = transport.getItemRequirements().getRequirements();
+        Set<Integer> staves = equipmentChoices(needs, ItemRequirement::getStaffIds);
+        Set<Integer> offhands = equipmentChoices(needs, ItemRequirement::getOffhandIds);
+        Map<Integer, Integer> best = null;
+        // A cast can use one staff and one offhand. Prefer the fewest distinct bank items.
+        for (int staff : staves) {
+            for (int offhand : offhands) {
+                Map<Integer, Integer> items = pickupsFor(needs, coinPercent, staff, offhand);
+                if (items == null) continue;
+                if (items.isEmpty()) return items;
+                if (best == null || items.size() < best.size()) best = items;
+            }
+        }
+        return best;
+    }
+
+    private Set<Integer> equipmentChoices(List<ItemRequirement> needs, Function<ItemRequirement, int[]> alternatives) {
+        Set<Integer> choices = new LinkedHashSet<>();
+        choices.add(-1); // Loose items can satisfy the row without this equipment slot.
+        for (var req : needs) {
+            int[] ids = alternatives.apply(req);
+            if (ids != null) for (int id : ids) if (playerHas.containsKey(id) || bankHas.containsKey(id)) choices.add(id);
+        }
+        return choices;
+    }
+
+    private static boolean accepts(int[] ids, int choice) {
+        if (choice >= 0 && ids != null) for (int id : ids) if (id == choice) return true;
+        return false;
+    }
+
+    private Map<Integer, Integer> pickupsFor(List<ItemRequirement> needs, int coinPercent, int staff, int offhand) {
+        Map<Integer, Integer> pickups = new LinkedHashMap<>();
+        for (var req : needs) {
+            int qty = PathfinderConfig.scaledQuantity(req, coinPercent);
+            if (qty == 0) {
+                if (hasAnyItem(playerHas, req.getItemIds(), 1)) return null;
+                continue;
+            }
+            if (hasAnyItem(playerHas, req.getItemIds(), qty)) continue;
+            boolean useStaff = accepts(req.getStaffIds(), staff), useOffhand = accepts(req.getOffhandIds(), offhand);
+            if ((useStaff && playerHas.containsKey(staff)) || (useOffhand && playerHas.containsKey(offhand))) continue;
+            if (useStaff || useOffhand) pickups.put(useStaff ? staff : offhand, 1);
+            else if (!pickupItems(req.getItemIds(), qty, pickups)) return null;
+        }
         return pickups;
     }
 
-    /**
-     * Builds a map of runeId → pouchId for every rune stored inside any rune pouch in the bank.
-     * The varbits that encode pouch contents are always current regardless of pouch location.
-     */
-    private static Map<Integer, Integer> buildBankPouchRunes(Client client, Map<Integer, Integer> bankHas) {
-        Map<Integer, Integer> runes = new HashMap<>();
-        Integer pouch = pouchIn(bankHas);
-        if (pouch != null) readPouch(client, (id, quantity) -> runes.put(id, pouch));
-        return runes;
+    private boolean pickupItems(int[] ids, int quantity, Map<Integer, Integer> pickups) {
+        if (ids == null) return false;
+        for (int id : ids) {
+            int missing = quantity - playerHas.getOrDefault(id, 0);
+            int inPouch = pouchRunes.getOrDefault(id, 0);
+            int loose = Math.max(0, missing - inPouch);
+            if (bankHas.getOrDefault(id, 0) < loose) continue;
+            if (inPouch > 0) pickups.put(bankPouch, 1);
+            // A combination rune can supply two elements on the same cast.
+            if (loose > 0) pickups.merge(id, loose, Math::max);
+            return true;
+        }
+        return false;
     }
 
     public static Map<Integer, Integer> collectPlayerItems(Client client) {
