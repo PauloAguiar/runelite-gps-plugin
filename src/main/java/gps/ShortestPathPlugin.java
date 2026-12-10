@@ -224,6 +224,7 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     @Override protected void shutDown() {
+        forgetHouseEntry();
         if (bankSnapshots != null) bankSnapshots.persist();
         overlayManager.remove(pathOverlay);
         overlayManager.remove(pathMinimapOverlay);
@@ -424,6 +425,7 @@ public class ShortestPathPlugin extends Plugin {
 
     @Subscribe public void onGameStateChanged(GameStateChanged event) {
         sidebar.onGameState(event.getGameState());
+        if (event.getGameState() != GameState.LOADING && event.getGameState() != GameState.LOGGED_IN) forgetHouseEntry();
 
         // Scene rebuild: the spawn-evidence set belongs to the old scene (LOADING fires before the
         // new scene's object spawns), and the once-per-scene chunk-dump log re-arms.
@@ -471,6 +473,7 @@ public class ShortestPathPlugin extends Plugin {
     @Subscribe public void onProfileChanged(ProfileChanged event) { clientThread.invoke(routes::restoreMode); }
 
     @Subscribe public void onRuneScapeProfileChanged(RuneScapeProfileChanged event) {
+        forgetHouseEntry();
         if (pohDetection == null) return;
         clientThread.invokeLater(() -> {
             pohDetection.reset();
@@ -888,9 +891,31 @@ public class ShortestPathPlugin extends Plugin {
         return local == null ? WorldPointUtil.UNDEFINED : routingLocation(local);
     }
 
+    // Per-visit routing evidence only. It never updates the character's saved house or unlocks.
+    private RouteOption approachingHouse;
+    private boolean followedHouseEntry;
+
+    private void forgetHouseEntry() {
+        approachingHouse = null;
+        followedHouseEntry = false;
+    }
+
     private int routingLocation(Player player) {
-        if (pohDetection != null && pohDetection.isConfirmedHere() && PlayerOwnedHouse.isHouseScene(player.getWorldView()))
-            return PlayerOwnedHouse.LANDING;
+        if (client.getGameState() == GameState.LOGGED_IN) {
+            RouteOption route = getDisplayedRoute();
+            if (PlayerOwnedHouse.isHouseScene(player.getWorldView())) {
+                followedHouseEntry |= approachingHouse != null && approachingHouse == route;
+                approachingHouse = null;
+                if (followedHouseEntry || (pohDetection != null && pohDetection.isConfirmedHere())) {
+                    if (!PohNexus.differentOpenMenu(client)) return PlayerOwnedHouse.LANDING;
+                    followedHouseEntry = false;
+                }
+            }
+            else {
+                followedHouseEntry = false;
+                approachingHouse = route != null && route.nextMethodEntersHouse(displayedRouteProgress()) ? route : null;
+            }
+        }
         return fromLocalInstance(client, player);
     }
 
@@ -1301,11 +1326,9 @@ public class ShortestPathPlugin extends Plugin {
 
     AlternativeRoutesMode getBankRoutesMode() { return routes.bankMode(); }
 
-    /**
-     * Whether the bank's contents are known this session (false until the bank has been opened once).
-     * Bank mode cannot see banked teleports until this is true — same constraint as the classic Shortest Path engine's
-     * own INVENTORY_AND_BANK setting.
-     */
+    boolean needsBankSync() { return bankSnapshots != null && bankSnapshots.needsSync(); }
+
+    /** Whether this character has a complete live or saved bank. */
     public boolean isBankContentsKnown() { return bankSnapshots != null && bankSnapshots.isKnown(); }
 
     /**

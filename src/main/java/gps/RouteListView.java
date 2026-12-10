@@ -292,7 +292,7 @@ final class RouteListView extends JPanel {
         // per-method walk counts live in the method tooltips instead of cluttering each row.
         int totalWalk = route.getTrailingWalkSteps();
         for (int m = 0; m < route.getMethods().size(); m++) totalWalk += route.walkBefore(m);
-        if (totalWalk > 0 || route.isWalkOnly()) methods.add(walkRow(totalWalk));
+        if (totalWalk > 0 || route.isWalkOnly()) methods.add(distanceRow(totalWalk, false));
         // One sailing row for the whole route, mirroring the walk row: total sea tiles across
         // every sailing leg (distances inverted from the legs' durations).
         int totalSail = 0;
@@ -300,7 +300,7 @@ final class RouteListView extends JPanel {
             if (route.getMethods().get(m).getType() == SAILING && m < route.getMethodDurations().size())
                 totalSail += SailingSea.tilesFromDuration(route.getMethodDurations().get(m));
         }
-        if (totalSail > 0) methods.add(sailRow(totalSail));
+        if (totalSail > 0) methods.add(distanceRow(totalSail, true));
         card.add(methods, BorderLayout.CENTER);
 
         // The best route is the fallback whenever nothing else is selected, so hiding it never
@@ -343,37 +343,28 @@ final class RouteListView extends JPanel {
         }
     }
 
-    /** The sailing twin of the walk row: sea-blue dot, total tiles sailed across the route. */
-    private static JPanel sailRow(int tiles) {
+    /** Total distance for the walking or sailing legs of a route. */
+    private static JPanel distanceRow(int tiles, boolean sailing) {
         var row = new JPanel(new BorderLayout(5, 0));
         row.setOpaque(false);
-        var dot = new JLabel(dot(SAIL_DOT_COLOUR));
-        dot.setToolTipText("Sailing");
+        var dot = new JLabel(dot(sailing ? SAIL_DOT_COLOUR : WALK_DOT_COLOUR));
+        dot.setToolTipText(sailing ? "Sailing" : "Walking");
         row.add(verticallyCentered(dot), BorderLayout.WEST);
-        JLabel text = wrappedLabel("Sail <font color='#9E9E9E'>" + tiles + " tiles</font>");
+
+        String label = sailing ? "Sail" : "Walk";
+        if (tiles > 0) label += " <font color='#9E9E9E'>" + tiles + " tiles</font>";
+        JLabel text = wrappedLabel(label);
         text.setVerticalAlignment(SwingConstants.CENTER);
-        text.setToolTipText("Total open-sea distance across this route's sailing legs" + " (ETAs assume a mid-tier hull speed)");
+        text.setToolTipText(sailing ? "Total open-sea distance across this route's sailing legs (ETAs assume a mid-tier hull speed)"
+            : "Total walking across this route: every leg between methods plus the final stretch");
         row.add(text, BorderLayout.CENTER);
         return row;
     }
 
-    /**
-     * The walking-leg row, shaped exactly like a method row: a neutral grey dot in the
-     * category-dot column, then the step count.
-     */
-    private static JPanel walkRow(int steps) {
-        var row = new JPanel(new BorderLayout(5, 0));
-        row.setOpaque(false);
-
-        var dot = new JLabel(dot(WALK_DOT_COLOUR));
-        dot.setToolTipText("Walking");
-        row.add(verticallyCentered(dot), BorderLayout.WEST);
-
-        JLabel text = wrappedLabel(steps > 0 ? "Walk <font color='#9E9E9E'>" + steps + " tiles</font>" : "Walk");
-        text.setVerticalAlignment(SwingConstants.CENTER);
-        text.setToolTipText("Total walking across this route: every leg between methods plus the final stretch");
-        row.add(text, BorderLayout.CENTER);
-        return row;
+    private static void addMarker(JPanel row, JLabel marker) {
+        marker.setAlignmentY(Component.CENTER_ALIGNMENT);
+        marker.setBorder(new EmptyBorder(0, 3, 0, 0));
+        row.add(marker);
     }
 
     /**
@@ -403,15 +394,11 @@ final class RouteListView extends JPanel {
         String networkGlyph = method.getType() == FAIRY_RING ? "fairy_ring" : method.getType() == SPIRIT_TREE ? "spirit_tree" : null;
         if (networkGlyph != null) {
             var glyph = new JLabel(RouteIcons.destinationIcon(networkGlyph));
-            glyph.setAlignmentY(Component.CENTER_ALIGNMENT);
-            glyph.setBorder(new EmptyBorder(0, 3, 0, 0));
             glyph.setToolTipText(method.category());
-            west.add(glyph);
+            addMarker(west, glyph);
         }
         if (bankGated) {
             var bankMarker = new JLabel(RouteIcons.IN_BANK);
-            bankMarker.setAlignmentY(Component.CENTER_ALIGNMENT);
-            bankMarker.setBorder(new EmptyBorder(0, 3, 0, 0));
             // Client-thread resolution, same as the header chip: item names assert it.
             bankMarker.setToolTipText("This method needs an item from your bank; the route withdraws it first");
             plugin.getClientThread().invokeLater(() -> {
@@ -421,15 +408,13 @@ final class RouteListView extends JPanel {
                         "<html>From your bank: <b>" + escapeHtml(pickup) + "</b></html>"));
                 }
             });
-            west.add(bankMarker);
+            addMarker(west, bankMarker);
         }
         // The availability map records IN_BANK in every mode; on a route it is already shown by
         // the bank marker above, so only add the status marker for other, distinct reasons.
         if (status != null && !bankGated) {
             JLabel statusMarker = statusMarker(plugin, status, method);
-            statusMarker.setAlignmentY(Component.CENTER_ALIGNMENT);
-            statusMarker.setBorder(new EmptyBorder(0, 3, 0, 0));
-            west.add(statusMarker);
+            addMarker(west, statusMarker);
         }
         row.add(verticallyCentered(west), BorderLayout.WEST);
 

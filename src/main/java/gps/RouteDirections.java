@@ -23,6 +23,8 @@ final class RouteDirections {
      */
     static final double SECONDS_PER_TICK = 0.6;
 
+    private enum StepKind { PLAIN, TRANSPORT, DOOR, OBSTACLE, EMBARK }
+
     /**
      * One direction step, the route-path index range [start, end] it spans, and its estimated
      * duration in game ticks (for wall-time ETAs).
@@ -31,55 +33,28 @@ final class RouteDirections {
         private final String text;
         private final int startIndex;
         private final int endIndex;
-        private final int ticks;
-        // True for "Use <method>" steps: rides the overlay can interpolate progress through
-        // (carpet/canoe/glider flights) rather than freezing the ETA until landing.
-        private final boolean transport;
-        // True for "Open <door>" steps: their edge gates progress until actually crossed —
-        // straight-line proximity sees through the closed door.
-        private final boolean door;
-        // True for object-transport obstacles the player must click to cross (agility shortcuts,
-        // stairs/ladders, ...). Like a closed door, the player can't click-walk PAST it, so the
-        // path beyond it is drawn blocked until they use it. Doors carry {@link #door} instead.
-        private final boolean obstacle;
-        // True for the boarding half of a sailing leg: standing on the boarding tile does NOT
-        // finish it — only actually being aboard (the BOARDED varbit) does, else the step
-        // greyed out while the player was still on the dock.
-        private final boolean embark;
-        // Sub-lines rendered indented under the step's own line: the withdraw step's per-item
-        // list, a method step's "Equip"/"Use" callouts. Empty for ordinary steps.
-        private List<String> details = List.of();
+        @With(AccessLevel.PACKAGE) private final int ticks;
+        private final StepKind kind;
+        // The withdraw step's item list or a transport's Equip/Use callouts.
+        private final List<String> details;
+
+        private Step(String text, int startIndex, int endIndex, int ticks, StepKind kind) {
+            this(text, startIndex, endIndex, ticks, kind, List.of());
+        }
 
         private Step(String text, int startIndex, int endIndex, int ticks) {
-            this(text, startIndex, endIndex, ticks, false, false, false, false);
+            this(text, startIndex, endIndex, ticks, StepKind.PLAIN);
         }
 
-        private Step(String text, int startIndex, int endIndex, int ticks, List<String> details) {
-            this(text, startIndex, endIndex, ticks, false, false, false, false);
-            this.details = details;
-        }
+        int startIn(int length) { return Math.max(0, Math.min(startIndex, length - 1)); }
+        int endIn(int length, int start) { return Math.max(start, Math.min(endIndex, length - 1)); }
 
-        /** The same step with another duration (see {@link RouteDirections#alignedToPathCosts}). */
-        Step withTicks(int newTicks) {
-            var copy = new Step(text, startIndex, endIndex, newTicks, transport, door, obstacle, embark);
-            copy.details = details;
-            return copy;
-        }
-
-        private Step(String text, int startIndex, int endIndex, int ticks, boolean transport) {
-            this(text, startIndex, endIndex, ticks, transport, false, false, false);
-        }
-
-        private Step(String text, int startIndex, int endIndex, int ticks, boolean transport, boolean door, boolean obstacle) {
-            this(text, startIndex, endIndex, ticks, transport, door, obstacle, false);
-        }
-
-        private Step(String text, int startIndex, int endIndex, int ticks, boolean transport, boolean door) {
-            this(text, startIndex, endIndex, ticks, transport, door, false);
-        }
-
-        /** Whether the player must interact with something to cross this edge (door or shortcut). */
-        boolean gatesWalk() { return door || obstacle; }
+        // Boarding is a transport step, completed only once the player is aboard.
+        boolean isTransport() { return kind == StepKind.TRANSPORT || isEmbark(); }
+        boolean isEmbark() { return kind == StepKind.EMBARK; }
+        boolean isDoor() { return kind == StepKind.DOOR; }
+        boolean isObstacle() { return kind == StepKind.OBSTACLE; }
+        boolean gatesWalk() { return isDoor() || isObstacle(); }
     }
 
     /**
@@ -133,9 +108,7 @@ final class RouteDirections {
                     // Draynor Village" over "Use Amulet of glory(4)", not "Use" twice.
                     if (text.startsWith("Use ") && callouts.stream().anyMatch(line -> line.startsWith("Use ")))
                         text = text.substring(4);
-                    var step = new Step(text + fareText(plugin, from, to), i - 1, i, duration, true);
-                    step.details = callouts;
-                    steps.add(step);
+                    steps.add(new Step(text + fareText(plugin, from, to), i - 1, i, duration, StepKind.TRANSPORT, callouts));
                 }
                 nextMethod++;
                 legStart = i;
@@ -158,7 +131,7 @@ final class RouteDirections {
                 // Doors carry the door flag (closed-state gated); every other object transport
                 // (climbs, agility shortcuts, tunnels) is an obstacle the player must click to
                 // cross, so the path beyond it is blocked until used.
-                steps.add(new Step(text, i - 1, i, Math.max(1, object.getDuration()), false, isDoor, !isDoor));
+                steps.add(new Step(text, i - 1, i, Math.max(1, object.getDuration()), isDoor ? StepKind.DOOR : StepKind.OBSTACLE));
                 legStart = i;
             }
             else if (door != null) {
@@ -168,7 +141,7 @@ final class RouteDirections {
                 // charged for the crossing, so the step total and the card ETA agree.
                 flushWalk(steps, walk, legStart, i - 1);
                 walk = 0;
-                steps.add(new Step("Open " + door.name, i - 1, i, ClosedDoors.COST_TICKS, false, true));
+                steps.add(new Step("Open " + door.name, i - 1, i, ClosedDoors.COST_TICKS, StepKind.DOOR));
                 legStart = i;
             }
             else {
@@ -194,14 +167,11 @@ final class RouteDirections {
      * keep the estimates above.
      */
     private static List<Step> alignedToPathCosts(List<Step> steps, List<PathStep> path) {
-        if (path.isEmpty()) return steps;
-        for (var step : path) {
-            if (step.getCost() == PathStep.UNKNOWN_COST) return steps;
-        }
+        if (!hasPathCosts(path)) return steps;
         List<Step> aligned = new ArrayList<>(steps.size());
         for (var step : steps) {
-            int start = Math.max(0, Math.min(step.getStartIndex(), path.size() - 1));
-            int end = Math.max(start, Math.min(step.getEndIndex(), path.size() - 1));
+            int start = step.startIn(path.size());
+            int end = step.endIn(path.size(), start);
             int units = Math.max(0, path.get(end).getCost() - path.get(start).getCost());
             aligned.add(step.withTicks((int) Math.round(units / (double) CostUnits.UNITS_PER_TICK)));
         }
@@ -216,6 +186,10 @@ final class RouteDirections {
      */
     static int bankWithdrawTicks(int costBankPickup) {
         return (int) Math.round(Math.max(0, costBankPickup) / (double) CostUnits.UNITS_PER_TICK);
+    }
+
+    static boolean hasPathCosts(List<PathStep> path) {
+        return !path.isEmpty() && path.stream().noneMatch(step -> step.getCost() == PathStep.UNKNOWN_COST);
     }
 
     /**
@@ -305,12 +279,12 @@ final class RouteDirections {
             destination = "the destination";
         }
         else {
-            steps.add(new Step("\u26F5 " + (trimmed.isEmpty() ? "Sail" : trimmed), i - 1, i, duration, true));
+            steps.add(new Step("\u26F5 " + (trimmed.isEmpty() ? "Sail" : trimmed), i - 1, i, duration, StepKind.TRANSPORT));
             return;
         }
         int sailTicks = Math.max(1, duration - SailingSea.OVERHEAD_TICKS);
-        steps.add(new Step("\u26F5 Embark at " + origin, i - 1, i - 1, Math.max(0, duration - sailTicks), true, false, false, true));
-        steps.add(new Step("Sail to " + destination, i - 1, i, sailTicks, true));
+        steps.add(new Step("\u26F5 Embark at " + origin, i - 1, i - 1, Math.max(0, duration - sailTicks), StepKind.EMBARK));
+        steps.add(new Step("Sail to " + destination, i - 1, i, sailTicks, StepKind.TRANSPORT));
     }
 
     private static String walkText(String target) { return "Walk to " + target; }
@@ -356,7 +330,7 @@ final class RouteDirections {
         int ticks = bankWithdrawTicks(plugin.getPathfinderConfig().getBankPickupCost());
         if (details.isEmpty())
             return new Step(withdrawText(plugin, route, path, pathIndex), pathIndex, pathIndex, ticks);
-        return new Step("Withdraw item(s):", pathIndex, pathIndex, ticks, details);
+        return new Step("Withdraw item(s):", pathIndex, pathIndex, ticks, StepKind.PLAIN, details);
     }
 
     /**

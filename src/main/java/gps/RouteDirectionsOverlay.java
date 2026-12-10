@@ -143,11 +143,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             // The route just ended: if progress was at the destination moments ago, this is an
             // arrival — linger with a farewell instead of vanishing mid-glance.
             if (!arrivalShowing && now - nearEndAtMillis < NEAR_END_GRACE_MILLIS) {
-                arrivalShowing = true;
-                arrivalUntilMillis = plugin.display().arrivalAutoDismiss
-                    ? now + plugin.display().arrivalDismissSeconds * 1000L : Long.MAX_VALUE;
                 long journeyStart = plugin.getJourneyStartMillis();
-                arrivalElapsedMillis = journeyStart == 0 ? 0 : Math.max(0, now - journeyStart);
+                startArrival(now, journeyStart == 0 ? 0 : now - journeyStart);
             }
             nearEndAtMillis = Long.MIN_VALUE / 2;
             if (arrivalShowing && now < arrivalUntilMillis) return renderArrival(graphics);
@@ -178,27 +175,25 @@ public class RouteDirectionsOverlay extends OverlayPanel {
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
         // content is neither wrapped nor needlessly clipped; only lines beyond MAX_WIDTH truncate.
-        List<Line> lines = new ArrayList<>();
+        List<Line> lines = destinationLines(plugin.getDestinationLine());
         arrivalSource = plugin.getTargetSource();
         // "Destination set by ...", or during a bank trip what resumes after it (BankDetour.headerLine).
         // The compact overlay shows the steps only, without their times.
         boolean compact = plugin.display().compactOverlay;
-        if (compact && route.isOncePacked()) lines.add(new Line("Pack your bank items first", fontOther, UPCOMING, null, null));
-        String destinationLine = plugin.getDestinationLine();
-        if (destinationLine != null && !compact) lines.add(new Line(destinationLine, fontOther, UPCOMING, null, null));
+        if (compact && route.isOncePacked()) lines.add(new Line("Pack your bank items first", fontOther, UPCOMING, null));
         // Drifting off the drawn path: warn before the route is recomputed (the middle of the three
         // distance bands — see ShortestPathPlugin's off-route handling).
         if (plugin.isOffRouteWarning()) {
             // With auto-recalculate off the route is deliberately kept, so don't promise a recompute.
             lines.add(new Line(plugin.isAutoRecalculateEnabled() ? "Off route — recomputing if you drift further"
-                : "Off route", fontNext, OFF_ROUTE, null, null));
+                : "Off route", fontNext, OFF_ROUTE, null));
         }
 
         // Window: collapse all but the most recent completed step into one summary line, then show
         // the current step and what follows, capped.
         int windowStart = Math.max(0, current - 1);
         if (windowStart > 0)
-            lines.add(new Line("✓ " + windowStart + (windowStart == 1 ? " step done" : " steps done"), fontOther, DONE, null, null));
+            lines.add(new Line("✓ " + windowStart + (windowStart == 1 ? " step done" : " steps done"), fontOther, DONE, null));
         // The line budget is the player's ("Steps shown"): a long route folds into "… N more".
         int maxLines = plugin.display().directionsSteps;
         int shown = 0;
@@ -210,10 +205,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             Color colour;
             Font font;
             if (i < current) {
-                // The RuneScape fonts carry no U+2713 glyph, but the JVM's font pipeline substitutes
-                // one from a system font (verified in-game on Windows). If reports of missing-glyph
-                // boxes come in from other platforms, drop the prefix — the grey colour already
-                // marks completion on its own.
                 text = "✓ " + text;
                 colour = DONE;
                 font = fontOther;
@@ -231,15 +222,15 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 font = fontOther;
             }
             lines.add(new Line(text, font, colour,
-                compact ? null : formatTime((int) Math.ceil(step.getTicks() * RouteDirections.SECONDS_PER_TICK)), colour));
+                compact ? null : formatTime((int) Math.ceil(step.getTicks() * RouteDirections.SECONDS_PER_TICK))));
             // The withdraw step's per-item list: indented, un-numbered, no own time.
             for (var detail : step.getDetails()) {
                 if (shown + 1 >= maxLines) break;
-                lines.add(new Line("      • " + detail, fontOther, colour, null, null));
+                lines.add(new Line("      • " + detail, fontOther, colour, null));
                 shown++;
             }
         }
-        if (i < steps.size()) lines.add(new Line("… " + (steps.size() - i) + " more", fontOther, DONE, null, null));
+        if (i < steps.size()) lines.add(new Line("… " + (steps.size() - i) + " more", fontOther, DONE, null));
 
         // Compact overlay: the steps only, no header row, no ETA pill and no step times.
         Dimension dimension = renderPanel(graphics, lines);
@@ -285,7 +276,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 .left(ellipsize(graphics, line.font, line.left, panelWidth - rightWidth(graphics, line) - PANEL_PADDING))
                 .leftColor(line.colour).leftFont(line.font);
             if (line.right != null)
-                builder.right(line.right).rightColor(line.rightColour).rightFont(line.font == fontCurrent ? fontNext : fontOther);
+                builder.right(line.right).rightColor(line.colour).rightFont(line.font == fontCurrent ? fontNext : fontOther);
             panelComponent.getChildren().add(builder.build());
         }
 
@@ -303,11 +294,10 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * RuneScape fonts' metrics don't match their visual size (see {@link #drawEtaBadge}).
      */
     private void drawCentredLines(Graphics2D graphics, Dimension panelSize, List<Line> lines) {
-        int first = lines.size();
-        while (first > 0 && lines.get(first - 1).centred) first--;
         float bottom = panelSize.height - 7;
-        for (int i = lines.size() - 1; i >= first; i--) {
+        for (int i = lines.size() - 1; i >= 0; i--) {
             Line line = lines.get(i);
+            if (!line.centred) break;
             if (line.left.isBlank()) {
                 // A blank centred line is vertical air: its row is reserved in the panel, and the
                 // text above it moves up by half that row (a full row would leave it floating).
@@ -454,10 +444,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // Centre the tight glyph box inside the pill on both axes.
         float textX = (float) (x + (width - bounds.getWidth()) / 2 - bounds.getX());
         float textY = (float) (y + (height - bounds.getHeight()) / 2 - bounds.getY());
-        graphics.setColor(Color.BLACK);
-        layout.draw(graphics, textX + 1, textY + 1);
-        graphics.setColor(Color.WHITE);
-        layout.draw(graphics, textX, textY);
+        drawLayout(graphics, layout, textX, textY, Color.WHITE);
     }
 
     /**
@@ -469,15 +456,20 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         private final Font font;
         private final Color colour;
         private final String right;
-        private final Color rightColour;
         // Centred lines are reserved as spacer rows and custom-drawn centred over the panel
         // afterwards — LineComponent only aligns left/right. Only trailing lines may be centred.
         private final boolean centred;
 
-        private Line(String left, Font font, Color colour, String right, Color rightColour) {
-            this(left, font, colour, right, rightColour, false);
+        private Line(String left, Font font, Color colour, String right) {
+            this(labelFor(font, left), font, colour, right, false);
         }
 
+    }
+
+    /** Fall back to readable punctuation when the selected face lacks a direction marker. */
+    static String labelFor(Font font, String text) {
+        if (font.canDisplayUpTo(text) < 0) return text;
+        return text.replace("• ", "- ").replace("✓ ", "").replace("🍄 ", "").replace("⛵ ", "").replace("→", "->").replace('’', '\'');
     }
 
     private int rightWidth(Graphics2D graphics, Line line) {
@@ -542,24 +534,25 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * and the panel width a few pixels every beat, which reads as jitter, not progress.
      */
     private Dimension renderFinding(Graphics2D graphics) {
-        List<Line> lines = new ArrayList<>();
-        String destinationLine = plugin.getDestinationLine();
-        if (destinationLine != null && !plugin.display().compactOverlay)
-            lines.add(new Line(destinationLine, fontOther, UPCOMING, null, null));
-        lines.add(new Line(" ", fontOther, UPCOMING, null, null));
-        lines.add(new Line("Finding the best route...", fontCurrent, NEXT, null, null, true));
-        lines.add(new Line(" ", fontOther, NEXT, null, null, true));
+        List<Line> lines = destinationLines(plugin.getDestinationLine());
+        lines.add(new Line(" ", fontOther, UPCOMING, null));
+        lines.add(new Line("Finding the best route...", fontCurrent, NEXT, null, true));
+        lines.add(new Line(" ", fontOther, NEXT, null, true));
         return renderPanel(graphics, lines);
     }
 
     private Dimension renderArrival(Graphics2D graphics) {
-        List<Line> lines = new ArrayList<>();
-        if (arrivalSource != null && !plugin.display().compactOverlay)
-            lines.add(new Line("Destination set by " + arrivalSource, fontOther, UPCOMING, null, null));
-        lines.add(new Line("Arrived!", fontCurrent, ARRIVED, null, null, true));
-        lines.add(new Line("in " + formatTime((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, null, true));
-        lines.add(new Line("(click to dismiss)", fontOther, DONE, null, null, true));
+        List<Line> lines = destinationLines(arrivalSource == null ? null : "Destination set by " + arrivalSource);
+        lines.add(new Line("Arrived!", fontCurrent, ARRIVED, null, true));
+        lines.add(new Line("in " + formatTime((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, true));
+        lines.add(new Line("(click to dismiss)", fontOther, DONE, null, true));
         return renderPanel(graphics, lines);
+    }
+
+    private List<Line> destinationLines(String label) {
+        List<Line> lines = new ArrayList<>();
+        if (label != null && !plugin.display().compactOverlay) lines.add(new Line(label, fontOther, UPCOMING, null));
+        return lines;
     }
 
     /** Hides the lingering "Arrived!" panel (the right-click menu's "Dismiss Arrival"). */
@@ -586,9 +579,12 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      */
     public void markArrived(String source, long elapsedMillis) {
         arrivalSource = source;
+        startArrival(System.currentTimeMillis(), elapsedMillis);
+    }
+
+    private void startArrival(long now, long elapsedMillis) {
         arrivalElapsedMillis = Math.max(0, elapsedMillis);
         arrivalShowing = true;
-        long now = System.currentTimeMillis();
         arrivalUntilMillis = plugin.display().arrivalAutoDismiss ? now + plugin.display().arrivalDismissSeconds * 1000L : Long.MAX_VALUE;
     }
 
@@ -599,7 +595,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * route time from it). No same-plane tile at all (e.g. an off-route dungeon detour) freezes the
      * estimate.
      */
-    private void updateProgress(RouteOption route, List<RouteDirections.Step> steps) {
+    void updateProgress(RouteOption route, List<RouteDirections.Step> steps) {
         List<PathStep> path = route.getPath();
         if (route != progressRoute) {
             progressRoute = route;
@@ -607,20 +603,22 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             remainingTicksAt = buildRemainingTicks(route, steps);
             liveRemainingTicks = remainingTicksAt.length > 0 ? remainingTicksAt[0] : 0;
         }
-        Player player = client.getLocalPlayer();
-        if (player == null || remainingTicksAt.length != path.size()) return;
+        if (remainingTicksAt.length != path.size()) return;
         // Boat-aware: aboard, the raw local position is in the boat's sub-WorldView — the
         // tracker froze the moment the player boarded. UNDEFINED transients (view swaps)
         // simply skip this frame's update.
-        int playerPacked = WorldPointUtil.fromLocalInstance(client, player);
+        int playerPacked = plugin.getPlayerLocation();
         if (playerPacked == WorldPointUtil.UNDEFINED) return;
         int playerPlane = unpackWorldPlane(playerPacked);
 
         // Rolling speed estimate (tiles/second): faster than any running player means a transport is
         // carrying us — freeze the estimate until we land instead of scoring transient positions.
         long now = System.currentTimeMillis();
-        if (speedSamplePosition == WorldPointUtil.UNDEFINED || now - speedSampleAt >= SPEED_SAMPLE_MILLIS) {
-            if (speedSamplePosition != WorldPointUtil.UNDEFINED && now > speedSampleAt) {
+        // The house is a virtual graph tile. Neither entering nor leaving it measures travel speed.
+        boolean houseTransition = (playerPacked == PlayerOwnedHouse.LANDING) != (speedSamplePosition == PlayerOwnedHouse.LANDING);
+        if (houseTransition || speedSamplePosition == WorldPointUtil.UNDEFINED || now - speedSampleAt >= SPEED_SAMPLE_MILLIS) {
+            if (houseTransition) speedTilesPerSecond = 0;
+            else if (speedSamplePosition != WorldPointUtil.UNDEFINED && now > speedSampleAt) {
                 // A plane change between samples reads as a big move (stairs/teleports).
                 int moved = unpackWorldPlane(speedSamplePosition) == playerPlane ? distanceBetween(speedSamplePosition, playerPacked)
                     : NEAR_DISTANCE * 2;
@@ -778,7 +776,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     /**
      * The step the player is currently executing: the first whose span isn't finished.
      */
-    private RouteDirections.Step currentStep(List<RouteDirections.Step> steps) {
+    RouteDirections.Step currentStep(List<RouteDirections.Step> steps) {
         for (var step : steps) {
             if (!finished(step)) return step;
         }
@@ -841,22 +839,15 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      */
     /** A ride's duration as the ETA table sees it, so mid-ride interpolation stays on the same line. */
     private double rideTicks(RouteDirections.Step ride) {
-        int start = Math.max(0, Math.min(ride.getStartIndex(), remainingTicksAt.length - 1));
-        int end = Math.max(start, Math.min(ride.getEndIndex(), remainingTicksAt.length - 1));
+        int start = ride.startIn(remainingTicksAt.length);
+        int end = ride.endIn(remainingTicksAt.length, start);
         return Math.max(0, remainingTicksAt[start] - remainingTicksAt[end]);
     }
 
     static double[] buildRemainingTicks(RouteOption route, List<RouteDirections.Step> steps) {
         List<PathStep> path = route.getPath();
         int pathSize = path.size();
-        boolean costed = pathSize > 0;
-        for (var step : path) {
-            if (step.getCost() == PathStep.UNKNOWN_COST) {
-                costed = false;
-                break;
-            }
-        }
-        if (costed) {
+        if (RouteDirections.hasPathCosts(path)) {
             var exact = new double[pathSize];
             int end = path.get(pathSize - 1).getCost();
             for (int i = 0; i < pathSize; i++)
@@ -867,8 +858,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         double after = 0;
         for (int s = steps.size() - 1; s >= 0; s--) {
             RouteDirections.Step step = steps.get(s);
-            int start = Math.max(0, Math.min(step.getStartIndex(), pathSize - 1));
-            int end = Math.max(start, Math.min(step.getEndIndex(), pathSize - 1));
+            int start = step.startIn(pathSize);
+            int end = step.endIn(pathSize, start);
             int span = Math.max(1, end - start);
             for (int i = end; i >= start; i--) {
                 double throughStep = step.getTicks() * ((end - i) / (double) span);

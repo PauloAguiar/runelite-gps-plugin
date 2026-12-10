@@ -7,6 +7,7 @@ import net.runelite.api.ItemContainer;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.config.ConfigManager;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
@@ -19,14 +20,15 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
  * Plan step L16: the bank knowledge and its cross-session snapshot, out of the plugin class.
  * The first sight of the live bank is reported once; a save is staged with the profile key of
- * the moment and written once (bank close, logout, shutdown), an empty bank dropping the stored
- * snapshot instead; a restore fills in only when nothing was seen live and the setting is on;
+ * the moment and written once (bank close, logout, shutdown), a confirmed empty bank surviving
+ * restart; a restore fills in only when nothing was seen live and the setting is on;
  * logout forgets; turning the setting off drops the stored snapshot and, when this session's
  * knowledge came from it, the knowledge too.
  */
@@ -44,6 +46,37 @@ public class BankSnapshotServiceTest
 	ItemContainer bank;
 
 	private boolean rememberBank = true;
+
+	@Before
+	public void characterIsAvailable()
+	{
+		lenient().when(configManager.getRSProfileKey()).thenReturn(PROFILE);
+	}
+
+	@Test
+	public void aBankWarningWaitsForTheCharacterThenOnlyAppearsForAnUnconfirmedBank()
+	{
+		BankSnapshotService service = service();
+		when(configManager.getRSProfileKey()).thenReturn(null, PROFILE);
+		service.restore();
+		assertFalse(service.needsSync());
+		when(configManager.getRSProfileConfiguration(GROUP, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT)).thenReturn("broken");
+		service.restore();
+		assertTrue(service.needsSync());
+		when(bank.getItems()).thenReturn(ITEMS);
+		service.bankOpened(bank, false);
+		assertTrue(service.needsSync());
+		when(configManager.getRSProfileConfiguration(GROUP, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT)).thenReturn("995:12");
+		service.restore();
+		assertFalse(service.needsSync());
+		assertTrue(service.isRestored());
+		service.forget();
+		assertFalse(service.needsSync());
+		when(configManager.getRSProfileKey()).thenReturn("rsprofile.second");
+		when(configManager.getRSProfileConfiguration(GROUP, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT)).thenReturn(null);
+		service.restore();
+		assertTrue(service.needsSync());
+	}
 
 	@Test
 	public void onlyTheFullBankAfterThePinCanConfirmContents()
@@ -142,7 +175,7 @@ public class BankSnapshotServiceTest
 	}
 
 	@Test
-	public void anEmptyBankDropsTheStoredSnapshot()
+	public void anEmptyBankIsRememberedForTheCharacter()
 	{
 		when(bank.getItems()).thenReturn(new Item[]{new Item(-1, 0)});
 		when(configManager.getRSProfileKey()).thenReturn(PROFILE);
@@ -150,7 +183,13 @@ public class BankSnapshotServiceTest
 		BankSnapshotService service = service();
 		service.bankOpened(bank, true);
 		service.persist();
-		verify(configManager).unsetConfiguration(GROUP, PROFILE, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT);
+		verify(configManager).setConfiguration(GROUP, PROFILE, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT, "empty");
+		service.forget();
+		when(configManager.getRSProfileConfiguration(GROUP, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT)).thenReturn("empty");
+		service.restore();
+		assertTrue(service.isKnown());
+		assertTrue(service.isRestored());
+		verify(pathfinderConfig).setBankSnapshot(new Item[0]);
 	}
 
 	@Test
@@ -191,6 +230,7 @@ public class BankSnapshotServiceTest
 		BankSnapshotService service = service();
 		service.restore();
 		assertFalse(service.isKnown());
+		assertTrue(service.needsSync());
 		verify(configManager, never()).getRSProfileConfiguration(anyString(), anyString());
 	}
 

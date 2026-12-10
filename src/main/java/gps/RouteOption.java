@@ -183,6 +183,14 @@ import gps.pathfinder.*;
 
     public boolean isWalkOnly() { return methods.isEmpty(); }
 
+    boolean nextMethodEntersHouse(int progress) {
+        for (int edge : methodEdgeIndexes) {
+            if (edge > progress) return (turnaroundIndex <= progress || edge <= turnaroundIndex)
+                && path.get(edge).getPackedPosition() == PlayerOwnedHouse.LANDING;
+        }
+        return false;
+    }
+
     /** The method whose edge arrives at path index {@code arriveIndex}, or null when that edge is walking. */
     public TeleportMethod methodArrivingAt(int arriveIndex) {
         for (int m = 0; m < methodEdgeIndexes.size() && m < methods.size(); m++) {

@@ -78,6 +78,9 @@ public class WarningDirectionsTest
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
 			PanelHeaderView view = new PanelHeaderView(plugin);
+			assertNull(button(view, "Route to a bank")); // Character not loaded yet.
+			when(plugin.needsBankSync()).thenReturn(true);
+			view.refresh();
 			for (String label : List.of("Inventory", "+ Bank")) assertNotNull(button(view, label));
 			assertNull(button(view, "All"));
 			JComboBox<?> menu = (JComboBox<?>) label(view, "Planning routes").getLabelFor();
@@ -117,16 +120,14 @@ public class WarningDirectionsTest
 			assertEquals("Everything", menu.getSelectedItem());
 			verify(plugin, times(1)).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
 			assertNotNull(label(view, "Bank items not fully synced"));
-			when(plugin.isBankContentsKnown()).thenReturn(true);
-			when(plugin.isBankRestored()).thenReturn(true);
+			when(plugin.needsBankSync()).thenReturn(false); // A full bank, saved or live, is known.
 			view.refresh();
-			assertNotNull(label(view, "Using saved bank items"));
-			assertNotNull(button(view, "Route to a bank"));
+			assertNull(label(view, "Using saved bank items"));
+			assertNull(button(view, "Route to a bank"));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
 			view.refresh();
 			assertNull(button(view, "Route to a bank"));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
-			when(plugin.isBankRestored()).thenReturn(false);
 			view.refresh();
 			assertNull(button(view, "Route to a bank"));
 		});

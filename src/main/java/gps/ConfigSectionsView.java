@@ -242,24 +242,14 @@ import static gps.PanelWidgets.wrappedLabel;
 
         // What GPS currently knows, and where that knowledge came from: a restored snapshot can be
         // stale if the bank changed on another client since it was saved.
-        String state;
-        Color stateColor;
-        if (!plugin.isBankContentsKnown()) {
-            state = "Bank contents: unknown, open your bank once";
-            stateColor = ColorScheme.MEDIUM_GRAY_COLOR;
+        if (plugin.isBankContentsKnown()) {
+            String state = plugin.isBankRestored() ? "last saved bank" : "seen this session";
+            body.add(statusLabel("Bank contents: " + state, ColorScheme.LIGHT_GRAY_COLOR));
         }
-        else if (plugin.isBankRestored()) {
-            state = "Bank contents: restored from your last session";
-            stateColor = ColorScheme.LIGHT_GRAY_COLOR;
-        }
-        else {
-            state = "Bank contents: seen this session";
-            stateColor = ColorScheme.LIGHT_GRAY_COLOR;
-        }
-        body.add(statusLabel(state, stateColor));
+        else body.add(statusLabel("Bank contents: unknown, open your bank once", ColorScheme.MEDIUM_GRAY_COLOR));
 
         body.add(toggle("rememberBank", 0, true));
-        body.add(note("Opening the bank always refreshes the snapshot; turning this off deletes it.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("Opening your bank refreshes the saved items. Turning this off deletes them.", ColorScheme.MEDIUM_GRAY_COLOR));
 
         // Ranking bias for via-bank routes: finer control than the method tiers, and separate
         // from the withdrawal time already counted inside those routes' ETAs.

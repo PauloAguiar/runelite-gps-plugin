@@ -93,10 +93,8 @@ final class PanelHeaderView extends JPanel {
 
         // All + Bank choices can recommend a stop at the bank.
         modeBankWarning.removeAll();
-        if (allowBank && (!plugin.isBankContentsKnown() || plugin.isBankRestored())) {
-            String notice = plugin.isBankRestored() ? "bankSaved" : "bank";
-            modeBankWarning.add(NoticesView.warning(notice, () -> plugin.goToNearestBank(false)));
-        }
+        if (allowBank && plugin.needsBankSync())
+            modeBankWarning.add(NoticesView.warning("bank", () -> plugin.goToNearestBank(false)));
         modeBankWarning.setVisible(modeBankWarning.getComponentCount() > 0);
         modeBankWarning.revalidate();
         modeBankWarning.repaint();

@@ -16,6 +16,35 @@ import static org.junit.Assert.assertTrue;
 public class OverlayFontsTest
 {
 	@Test
+	public void directionMarkersFitRuneLitesOwnFonts()
+	{
+		for (Font font : RouteDirectionsOverlay.fontsFor(null))
+		{
+			String[][] rows = {
+				{"      • Use Construct. cape(t)", "      - Use Construct. cape(t)"},
+				{"✓ 1. Construction cape: Tele to POH", "1. Construction cape: Tele to POH"},
+				{"2. 🍄 Fairy ring to AIR → DLR", "2. Fairy ring to AIR -> DLR"},
+				{"3. ⛵ Embark at Port Sarim", "3. Embark at Port Sarim"}
+			};
+			for (String[] row : rows)
+			{
+				String rendered = RouteDirectionsOverlay.labelFor(font, row[0]);
+				assertEquals(row[1], rendered);
+				assertEquals(-1, font.canDisplayUpTo(rendered));
+			}
+		}
+	}
+
+	@Test
+	public void aFontThatSupportsTheDetailMarkerKeepsIt()
+	{
+		Font font = new Font(Font.DIALOG, Font.PLAIN, 14);
+		String original = "      • Use Construct. cape(t)";
+		assertEquals(-1, font.canDisplayUpTo(original));
+		assertEquals(original, RouteDirectionsOverlay.labelFor(font, original));
+	}
+
+	@Test
 	public void theNativeFacesKeepTheirHierarchy()
 	{
 		Font[] fonts = RouteDirectionsOverlay.fontsFor(null);
