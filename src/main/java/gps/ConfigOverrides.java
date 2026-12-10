@@ -18,7 +18,7 @@ import lombok.extern.slf4j.Slf4j;
     // a change to one of these regenerates the routes. RouteAffectingKeysTest scans the engine's
     // sources and fails when a key it reads is missing here; the pohMount*/sailing* toggles were
     // silently inert while this list was maintained by hand.
-    private static final Pattern ROUTE_AFFECTING = Pattern.compile("^(avoidWilderness|includeBankPath|currencyThreshold|calculationCutoff|pohJewelleryBoxTier|pohSmartDetect|pohMount\\w+|sailingAssumeSummon|sailingTeleportAbandon|balloonSmartMode|balloonStored\\w+|canoeAxeStored|spiritTreeSmartMode|use\\w+|cost\\w+)$");
+    private static final Pattern ROUTE_AFFECTING = Pattern.compile("^(avoidWilderness|includeBankPath|currencyThreshold|calculationCutoff|pohJewelleryBoxTier|pohSmartDetect|pohMount\\w+|sailingAssumeSummon|sailingTeleportAbandon|balloonSmartMode|canoeAxeStored|spiritTreeSmartMode|use\\w+|cost\\w+)$");
 
     private static volatile Map<String, Object> active = Collections.emptyMap();
     private static volatile Set<String> known = withTypeKeys(Set.of());
