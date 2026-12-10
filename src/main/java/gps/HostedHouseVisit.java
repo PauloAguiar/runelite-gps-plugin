@@ -63,14 +63,15 @@ final class HostedHouseVisit {
         expires = tick + 12;
     }
 
-    void clicked(int widget, int object, int item, String option, String target, int tick, boolean insideDefault, Map<Integer, Integer> portals, int player) {
+    void clicked(int widget, int object, int item, String option, String target, int tick, boolean insideDefault, Map<Integer, Integer> portals, int interaction) {
         String verb = normalize(option);
         // Examining a widget item leaves the queued world interaction in place.
         if (widget > 0xffff && verb.equals("examine")) return;
         String name = normalize(target);
         expected = null;
         int portal = portals.getOrDefault(object, UNDEFINED);
-        boolean atPortal = name.equals("portal") && portal != UNDEFINED && WorldPointUtil.distanceBetween(portal, player) <= 8;
+        // Across the nine estate portals every loaded footprint lies within three tiles of its walk-up origin.
+        boolean atPortal = name.equals("portal") && portal != UNDEFINED && WorldPointUtil.distanceBetween(portal, interaction) <= 3;
         if (atPortal && verb.equals("enter")) {
             portalDialogueUntil = tick + 50;
             dialogueEntrance = portal;
@@ -93,7 +94,7 @@ final class HostedHouseVisit {
             if (board) {
                 // Only the current town's advert can be entered. Opening the board alone proves nothing.
                 for (int outside : portals.values()) {
-                    if (WorldPointUtil.distanceBetween(outside, player) <= 8) {
+                    if (WorldPointUtil.distanceBetween(outside, interaction) <= 8) {
                         expectedEntrance = outside;
                         break;
                     }

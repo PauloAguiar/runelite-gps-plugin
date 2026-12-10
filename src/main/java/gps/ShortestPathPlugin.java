@@ -28,7 +28,7 @@ import net.runelite.client.ui.overlay.worldmap.*;
 import gps.transport.*;
 import net.runelite.client.util.*;
 
-import static gps.WorldPointUtil.fromLocalInstance;
+import static gps.WorldPointUtil.*;
 import gps.HostedHouseVisit.Kind;
 
 @Slf4j @SuppressWarnings("SameParameterValue")
@@ -218,7 +218,7 @@ public class ShortestPathPlugin extends Plugin {
                 // back to the previous session's saved detections.
                 restoreDetectionsFromConfig();
             });
-            routes.trigger(WorldPointUtil.UNDEFINED, new HashSet<>());
+            routes.trigger(UNDEFINED, new HashSet<>());
         }
 
         hotkeys.register(keyManager, mouseManager);
@@ -540,13 +540,26 @@ public class ShortestPathPlugin extends Plugin {
         String target = event.getMenuTarget();
         if (event.getParam1() >>> 16 == InterfaceID.CHATMENU && event.getWidget() != null)
             target = event.getWidget().getText();
+        Map<Integer, Integer> portals = pathfinderConfig == null ? Map.of() : pathfinderConfig.getHousePortals();
+        int interaction = portals.containsKey(event.getId()) ? estatePortalTile(event) : getLastKnownPlayerLocation();
         hostVisit.clicked(event.getParam1(), event.getId(), event.getItemId(), event.getMenuOption(), target,
-            client.getTickCount(), client.getVarbitValue(VarbitID.POH_TELE_TOGGLE) == 0,
-            pathfinderConfig == null ? Map.of() : pathfinderConfig.getHousePortals(), getLastKnownPlayerLocation());
+            client.getTickCount(), client.getVarbitValue(VarbitID.POH_TELE_TOGGLE) == 0, portals, interaction);
         if (NetworkMenuRows.ownHouseSelected(client, event.getParam1(), event.getWidget()))
             hostVisit.expect(Kind.OWN, client.getTickCount());
         fossilTravel.menu(event);
         charges.operation(event.getItemId(), event.getMenuOption(), client.getTickCount());
+    }
+
+    /** Resolve a clicked exterior estate portal even while the player is running up to it. */
+    private int estatePortalTile(MenuOptionClicked event) {
+        WorldView view = client.getTopLevelWorldView();
+        int action = event.getMenuAction().getId();
+        // Every estate portal's Enter, Home, Build mode and Friend's house are its first four object operations.
+        if (action < MenuAction.GAME_OBJECT_FIRST_OPTION.getId() || action > MenuAction.GAME_OBJECT_FOURTH_OPTION.getId()
+            || event.getMenuEntry().getWorldViewId() != WorldView.TOPLEVEL || view == null || view.isInstance())
+            return UNDEFINED;
+        Tile tile = SceneObjects.tile(SceneObjects.floor(view, view.getPlane()), event.getParam0(), event.getParam1());
+        return SceneObjects.hasGameObject(tile, event.getId()) ? packWorldPoint(tile.getWorldLocation()) : UNDEFINED;
     }
 
     @Subscribe public void onAnimationChanged(AnimationChanged event) {
@@ -960,14 +973,14 @@ public class ShortestPathPlugin extends Plugin {
      * moment the player boarded); the Player overload resolves through the boat WorldEntity,
      * returning UNDEFINED transiently during view swaps.
      */
-    private volatile int lastKnownPlayerLocation = WorldPointUtil.UNDEFINED;
+    private volatile int lastKnownPlayerLocation = UNDEFINED;
 
     /** Where the player was as of the last game tick — safe from ANY thread (see onGameTick). */
     public int getLastKnownPlayerLocation() { return lastKnownPlayerLocation; }
 
     public int getPlayerLocation() {
         Player local = client.getLocalPlayer();
-        return local == null ? WorldPointUtil.UNDEFINED : routingLocation(local);
+        return local == null ? UNDEFINED : routingLocation(local);
     }
 
     private void forgetHouseEntry() {

@@ -9,11 +9,15 @@ import java.util.List;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.GameObject;
+import net.runelite.api.Scene;
+import net.runelite.api.Tile;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.Player;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
@@ -141,6 +145,107 @@ public class PohRouteProgressTest
 		shore(GE);
 		assertTrue(instruction().startsWith("Walk"));
 		assertEquals(GE, plugin.altStart());
+	}
+
+	private static final int RIMMINGTON = WorldPointUtil.packWorldPoint(2953, 3224, 0);
+	private static final int PORTAL = 15478;
+	private static final int SCENE_X = 11, SCENE_Y = 22;
+
+	private MenuEntry estateClick()
+	{
+		// Region 11826 places the 5x2, rotated estate portal at (2951,3222). The approach
+		// tile in the transport table is (2953,3224). The player is still 16 tiles away.
+		when(client.getTopLevelWorldView()).thenReturn(view);
+		when(view.getBaseX()).thenReturn(2940);
+		when(view.getBaseY()).thenReturn(3200);
+		when(view.getSizeX()).thenReturn(104);
+		when(view.getSizeY()).thenReturn(104);
+		when(config.getHousePortals()).thenReturn(java.util.Map.of(PORTAL, RIMMINGTON));
+		doReturn(START).when(plugin).getLastKnownPlayerLocation();
+		Scene scene = mock(Scene.class);
+		when(view.getScene()).thenReturn(scene);
+		Tile[][][] tiles = new Tile[4][104][104];
+		Tile tile = mock(Tile.class);
+		GameObject portal = mock(GameObject.class);
+		when(portal.getId()).thenReturn(PORTAL);
+		when(tile.getGameObjects()).thenReturn(new GameObject[]{portal});
+		when(tile.getWorldLocation()).thenReturn(new WorldPoint(2951, 3222, 0));
+		tiles[0][SCENE_X][SCENE_Y] = tile;
+		when(scene.getTiles()).thenReturn(tiles);
+		MenuEntry entry = mock(MenuEntry.class);
+		when(entry.getType()).thenReturn(MenuAction.GAME_OBJECT_SECOND_OPTION);
+		when(entry.getIdentifier()).thenReturn(PORTAL);
+		when(entry.getOption()).thenReturn("Home");
+		when(entry.getTarget()).thenReturn("<col=ffff>Portal</col>");
+		when(entry.getWorldViewId()).thenReturn(WorldView.TOPLEVEL);
+		when(entry.getParam0()).thenReturn(SCENE_X);
+		when(entry.getParam1()).thenReturn(SCENE_Y);
+		when(client.getTickCount()).thenReturn(10);
+		return entry;
+	}
+
+	private HostedHouseVisit.Kind afterEstateClick(MenuEntry entry, int arrivalTick)
+	{
+		plugin.onMenuOptionClicked(new MenuOptionClicked(entry));
+		plugin.hostedHouseVisit().locate(true, false, false, arrivalTick);
+		return plugin.hostedHouseVisit().kind();
+	}
+
+	@Test public void selectingTheLoadedEstatePortalFromAfarIdentifiesHomeAndGuestArrivals()
+	{
+		MenuEntry entry = estateClick();
+		assertEquals(HostedHouseVisit.Kind.OWN, afterEstateClick(entry, 21));
+		plugin.hostedHouseVisit().leave();
+		when(entry.getOption()).thenReturn("Friend's house");
+		when(entry.getType()).thenReturn(MenuAction.GAME_OBJECT_FOURTH_OPTION);
+		assertEquals(HostedHouseVisit.Kind.HOST, afterEstateClick(entry, 20));
+		assertEquals(RIMMINGTON, plugin.hostedHouseVisit().entrance());
+	}
+
+	@Test public void walkingAwayCancelsADistantPortalSelection()
+	{
+		MenuEntry entry = estateClick();
+		plugin.onMenuOptionClicked(new MenuOptionClicked(entry));
+		when(entry.getType()).thenReturn(MenuAction.WALK);
+		when(entry.getIdentifier()).thenReturn(0);
+		when(entry.getOption()).thenReturn("Walk here");
+		when(entry.getTarget()).thenReturn("");
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
+	}
+
+	@Test public void unverifiedOrExpiredEstateClicksCannotIdentifyTheNextHouse()
+	{
+		MenuEntry entry = estateClick();
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 23));
+		plugin.hostedHouseVisit().leave();
+		when(entry.getParam0()).thenReturn(SCENE_X + 1);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
+		plugin.hostedHouseVisit().leave();
+		when(entry.getParam0()).thenReturn(SCENE_X);
+		when(entry.getWorldViewId()).thenReturn(7);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
+		plugin.hostedHouseVisit().leave();
+		when(entry.getWorldViewId()).thenReturn(WorldView.TOPLEVEL);
+		when(entry.getType()).thenReturn(MenuAction.CC_OP);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
+		plugin.hostedHouseVisit().leave();
+		when(entry.getType()).thenReturn(MenuAction.GAME_OBJECT_SECOND_OPTION);
+		when(view.isInstance()).thenReturn(true);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
+		plugin.hostedHouseVisit().leave();
+		when(view.isInstance()).thenReturn(false);
+		Tile[][][] tiles = view.getScene().getTiles();
+		Tile ground = tiles[0][SCENE_X][SCENE_Y];
+		Tile upstairs = mock(Tile.class);
+		doReturn(ground.getGameObjects()).when(upstairs).getGameObjects();
+		when(upstairs.getWorldLocation()).thenReturn(new WorldPoint(2951, 3222, 1));
+		tiles[1][SCENE_X][SCENE_Y] = upstairs;
+		when(view.getPlane()).thenReturn(1);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
+		plugin.hostedHouseVisit().leave();
+		when(view.getPlane()).thenReturn(0);
+		doReturn(new GameObject[]{mock(GameObject.class)}).when(ground).getGameObjects();
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, afterEstateClick(entry, 12));
 	}
 
 	@Test

@@ -81,7 +81,7 @@ public class HostedHouseVisitTest {
 		assertEquals(HostedHouseVisit.Kind.UNKNOWN, visit.kind());
 	}
 
-	@Test public void unrelatedOrDistantPortalsCannotConfirmOrSeedOwnership() {
+	@Test public void unmappedPortalIdsAndWrongTownTargetsCannotConfirmOwnership() {
 		int rim = WorldPointUtil.packWorldPoint(2953, 3224, 0);
 		int tav = WorldPointUtil.packWorldPoint(2893, 3465, 0);
 		var portals = Map.of(15478, rim);
