@@ -116,6 +116,32 @@ public class KeldagrimAccessTest
 		assertFalse(supplies.debit(spell, false));
 	}
 
+	@Test
+	public void boardingWithAnOwnedTicketBeatsBuyingOne()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 150),
+			new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1), new Item(ItemID.DWARF_MINECART_TICKET_ICE_KELDA, 1)});
+		setStage(10);
+		Transport[] choices = config.getTransportsPacked(false).get(ice);
+		assertEquals(3, Arrays.stream(choices).filter(row -> row.isType(TransportType.MINECART)
+			&& row.getDestination() == STATION).count());
+		for (Transport row : choices)
+		{
+			if (row.isType(TransportType.MINECART) && row.getDestination() == STATION)
+				assertEquals(row.getDisplayInfo(), row.isConsumable() ? 21 : 23, row.getDuration());
+		}
+		Pathfinder search = new Pathfinder(config, ice, Set.of(STATION));
+		search.run();
+		Transport boarded = search.getPath().stream().map(PathStep::getTransport)
+			.filter(row -> row != null && row.isType(TransportType.MINECART))
+			.findFirst().orElseThrow(AssertionError::new);
+		assertTrue(boarded.hasDisplayInfo("Keldagrim (with ticket)"));
+		assertEquals(0, config.effectiveCoinFare(boarded));
+	}
+
 	private Transport discountCart(int start, int landing)
 	{
 		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
