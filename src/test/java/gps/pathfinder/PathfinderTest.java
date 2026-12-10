@@ -77,6 +77,103 @@ public class PathfinderTest
 	}
 
 	@Test
+	public void lunarBankerReturnsToRellekkaOnlyWhenTheCharacterCanBeEjected()
+	{
+		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
+		Item seal = new Item(ItemID.LUNAR_SEAL_OF_PASSAGE, 1);
+		when(config.includeBankPath()).thenReturn(true);
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY_AND_BANK, Map.of(2448, 200));
+		pathfinderConfig.setBankSnapshot(new Item[]{seal});
+		pathfinderConfig.refresh();
+		assertTrue(lunarInteraction(booth, false, 3843));
+		assertTrue("a seal stored in the bank can stay there", lunarInteraction(booth, true, 3843));
+		int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		Pathfinder walk = runPathfinder(booth, dock);
+		assertEquals(dock, lastTile(walk));
+		assertTrue(walk.getPath().stream().anyMatch(step -> step.getTransport() != null && Integer.valueOf(3843).equals(step.getTransport().objectId())
+			&& step.getPackedPosition() == WorldPointUtil.packWorldPoint(2630, 3678, 0)));
+
+		setupInventory(seal);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, false, 3843));
+		setupInventory();
+		setupEquipment(seal);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, true, 3843));
+		PathfinderConfig owned = pathfinderConfig;
+		pathfinderConfig = owned.copyForPlanning();
+		pathfinderConfig.refresh();
+		assertFalse("All cannot make a banker eject a sealed player", lunarInteraction(booth, false, 3843));
+		setupEquipment();
+		when(client.getVarbitValue(VarbitID.FREMENNIK_DIARY_ELITE_COMPLETE)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, false, 3843));
+	}
+
+	@Test
+	public void lunarReturnOrbNeedsTheClaimedRewardAndRemainsAvailableWithTheSealWorn()
+	{
+		final int orbNorth = WorldPointUtil.packWorldPoint(2101, 3918, 0);
+		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
+		setupInventory();
+		setupEquipment(new Item(ItemID.LUNAR_SEAL_OF_PASSAGE, 1));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY,
+			Map.of(2448, 200, VarbitID.FREMENNIK_DIARY_ELITE_COMPLETE, 1));
+		PathfinderConfig owned = pathfinderConfig;
+		pathfinderConfig = owned.copyForPlanning();
+		pathfinderConfig.refresh();
+		assertFalse("an unclaimed orb is visible but unusable", lunarInteraction(orbNorth, false, 30160));
+		when(client.getVarbitValue(VarbitID.FREMENNIK_ELITE_REWARD)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertTrue(lunarInteraction(orbNorth, false, 30160));
+		assertTrue(lunarInteraction(WorldPointUtil.packWorldPoint(2100, 3917, 0), true, 30160));
+		assertFalse(lunarInteraction(booth, false, 3843));
+		pathfinderConfig = owned;
+		pathfinderConfig.refresh();
+		final int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		Pathfinder trip = runPathfinder(orbNorth, dock);
+		assertEquals(dock, lastTile(trip));
+		assertTrue(trip.getPath().stream().anyMatch(step -> step.getTransport() != null
+			&& Integer.valueOf(30160).equals(step.getTransport().objectId())));
+		when(client.getVarbitValue(2448)).thenReturn(124);
+		pathfinderConfig.refresh();
+		assertFalse("Lunar Isle has not been reached", lunarInteraction(orbNorth, false, 30160));
+	}
+
+	@Test
+	public void bankedAbsenceItemsDoNotBlockTheMaplessCaveOrFungusFreeStaircase()
+	{
+		// Fixed outgoing edges where taking the physical item would change the result.
+		int[][] cases = {{2376, 2562, 3024, 2523, 3070}, {4075, 2691, 4437, 2712, 4593}};
+		for (int[] link : cases)
+		{
+			Item item = new Item(link[0], 1);
+			when(config.includeBankPath()).thenReturn(true);
+			setupInventory();
+			setupEquipment();
+			setupConfigWithBank(item);
+			int origin = WorldPointUtil.packWorldPoint(link[1], link[2], 0);
+			int end = WorldPointUtil.packWorldPoint(link[3], link[4], 0);
+			assertTrue(transportsForStep(origin, true).stream().anyMatch(row -> row.getDestination() == end));
+			setupInventory(item);
+			pathfinderConfig = pathfinderConfig.copyForPlanning();
+			pathfinderConfig.refresh();
+			assertFalse(transportsForStep(origin, false).stream().anyMatch(row -> row.getDestination() == end));
+		}
+		var parser = gps.transport.parser.FieldParser.ITEMS;
+		assertFalse(parser.parse("HEADSLOT=0&CAPESLOT=0").requiresAbsentItem());
+		assertFalse(parser.parse("9083=0&995=1").requiresAbsentItem());
+		assertFalse(parser.parse("AIR_RUNE=0").requiresAbsentItem());
+	}
+
+	private boolean lunarInteraction(int origin, boolean bankVisited, int id)
+	{
+		return transportsForStep(origin, bankVisited).stream().anyMatch(t -> Integer.valueOf(id).equals(t.objectId()));
+	}
+
+	@Test
 	public void testAgilityShortcuts()
 	{
 		setupInventory(

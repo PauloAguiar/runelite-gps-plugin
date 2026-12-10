@@ -852,9 +852,13 @@ import static gps.transport.TransportType.*;
                 // with the base memo it is a redundant self-assignment, repeats are map hits.
                 questStates.put(quest, getQuestState(quest));
 
+            boolean lunarReturn = false;
             for (var varRequirement : transport.getVarRequirements()) {
                 for (int id : varRequirement.ids()) {
-                    if (varRequirement.isVarbit()) varbitValue(id);
+                    if (varRequirement.isVarbit()) {
+                        varbitValue(id);
+                        if (type == TRANSPORT && id == VarbitID.FREMENNIK_ELITE_REWARD) lunarReturn = true;
+                    }
                     else varPlayerValues.computeIfAbsent(id, client::getVarpValue);
                 }
             }
@@ -877,10 +881,14 @@ import static gps.transport.TransportType.*;
                 }
             }
 
+            // The elite reward changes what is physically there, even in All.
+            if (lunarReturn && !characterCanUse(transport, false)) continue;
             if (!useTransport(transport)) continue;
 
-            boolean usableWithoutBank = bypassItemPossession || hasRequiredItems(transport, false);
-            boolean usableWithBank = includeBankPath ? bypassItemPossession || hasRequiredItems(transport, true) : usableWithoutBank;
+            var items = transport.getItemRequirements();
+            boolean absence = type == TRANSPORT && items != null && items.requiresAbsentItem();
+            boolean usableWithoutBank = bypassItemPossession && !absence || hasRequiredItems(transport, false);
+            boolean usableWithBank = includeBankPath && !absence ? bypassItemPossession || hasRequiredItems(transport, true) : usableWithoutBank;
             // Commutative mix of (row index, resolved destination) per admitted row and bank state.
             long rowKey = ((long) index << 32) ^ (transport.getDestination() & 0xffffffffL);
             if (usableWithoutBank) {
