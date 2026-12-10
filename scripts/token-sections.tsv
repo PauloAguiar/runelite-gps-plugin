@@ -105,6 +105,7 @@ Swing side panel	gps/PanelWidgets.java
 Swing side panel	gps/PanelHeaderView.java
 Swing side panel	gps/NoticesView.java
 Swing side panel	gps/ConfigSectionsView.java
+Swing side panel	gps/TravelText.java
 Swing side panel	gps/TravelOptionsView.java
 Swing side panel	gps/DestinationSearchView.java
 Swing side panel	gps/SidebarButton.java

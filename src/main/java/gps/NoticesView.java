@@ -10,13 +10,7 @@ import lombok.RequiredArgsConstructor;
 import net.runelite.client.ui.*;
 
 import static gps.transport.parser.TsvParser.resourceRows;
-import static gps.PanelWidgets.BANNER_INFO_ACCENT;
-import static gps.PanelWidgets.BANNER_OK_ACCENT;
-import static gps.PanelWidgets.BANNER_TEXT_WIDTH;
-import static gps.PanelWidgets.BANNER_WARN_ACCENT;
-import static gps.PanelWidgets.banner;
-import static gps.PanelWidgets.verticalGap;
-import static gps.PanelWidgets.verticallyCentered;
+import static gps.PanelWidgets.*;
 
 /**
  * The notices strip below the header (panel series P5, out of the panel class). Banners are for
@@ -32,6 +26,22 @@ final class NoticesView extends JPanel {
         for (var row : resourceRows("/notice-text.tsv")) TEXT.put(row[0], row);
     }
 
+    /** The section already names the feature. Show its instructions and action in the available width. */
+    static JPanel setupHelp(String key, Runnable action) {
+        String[] row = TEXT.get(key);
+        var help = new JPanel(new BorderLayout(0, 3));
+        help.setOpaque(false);
+        help.add(wrappedLabel(row[2]), BorderLayout.CENTER);
+        help.add(actionButton(row[3], action), BorderLayout.SOUTH);
+        return fullWidth(help);
+    }
+
+    private static JButton actionButton(String label, Runnable action) {
+        JButton button = subtleButton(new JButton(label));
+        button.addActionListener(event -> action.run());
+        return button;
+    }
+
     static JPanel warning(String key, Runnable action) {
         return warning(key, action, null);
     }
@@ -40,16 +50,13 @@ final class NoticesView extends JPanel {
         String[] row = TEXT.get(key);
         JPanel panel = banner(RouteIcons.BANNER_WARNING, row[1], row[2], BANNER_WARN_ACCENT);
         if (action != null) {
-            JButton button = PanelWidgets.subtleButton(new JButton(row[3]));
-            button.addActionListener(event -> action.run());
             var footer = new JPanel(new BorderLayout(0, 3));
             footer.setOpaque(false);
             if (details != null) footer.add(details, BorderLayout.NORTH);
-            footer.add(button, BorderLayout.SOUTH);
+            footer.add(actionButton(row[3], action), BorderLayout.SOUTH);
             panel.add(footer, BorderLayout.SOUTH);
-            panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, panel.getPreferredSize().height));
         }
-        return panel;
+        return fullWidth(panel);
     }
 
     private static Status statusText(String key, Kind kind) {
@@ -181,15 +188,13 @@ final class NoticesView extends JPanel {
      */
     private JButton warningToggleRow(int count, boolean hidden) {
         String label = count + (count == 1 ? " warning" : " warnings") + (hidden ? " · Show" : " · Hide");
-        JButton toggle = PanelWidgets.subtleButton(new JButton(label, RouteIcons.BANNER_WARNING));
+        JButton toggle = subtleButton(new JButton(label, RouteIcons.BANNER_WARNING));
         toggle.setHorizontalAlignment(SwingConstants.LEFT);
-        toggle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        toggle.setMaximumSize(new Dimension(Integer.MAX_VALUE, toggle.getPreferredSize().height));
         toggle.addActionListener(e -> {
             plugin.setPanelConfig("hideWarningBanners", !hidden);
             rerender.run();
         });
-        return toggle;
+        return fullWidth(toggle);
     }
 
     /**
@@ -197,7 +202,7 @@ final class NoticesView extends JPanel {
      * boolean config key and the next render drops the banner for good.
      */
     private JPanel withDismiss(JPanel banner, String dismissedConfigKey) {
-        var close = PanelWidgets.subtleButton(new JButton(RouteIcons.CROSS_DIM));
+        var close = subtleButton(new JButton(RouteIcons.CROSS_DIM));
         close.setBorder(new EmptyBorder(0, 4, 0, 2));
         close.setToolTipText("Dismiss permanently");
         close.getAccessibleContext().setAccessibleName("Dismiss permanently");

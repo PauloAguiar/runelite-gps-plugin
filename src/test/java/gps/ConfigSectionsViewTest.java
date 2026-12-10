@@ -167,7 +167,16 @@ public class ConfigSectionsViewTest
 			assertFalse(button(house, TestConfigKeys.item("useTeleportationPortalsPoh").name()).isEnabled());
 			assertTrue(button(house, "None").isSelected());
 			for (JewelleryBoxTier value : JewelleryBoxTier.values()) assertFalse(button(house, value.toString()).isEnabled());
-			assertTrue("Disabling house routes still allows a rescan", button(house, "Scan my house").isEnabled());
+			assertFalse("Disabling house routes also disables scanning", button(house, "Scan my house").isEnabled());
+			assertFalse(label(house, "Rimmington").isEnabled());
+			assertTrue(button(house, "Use my house for routes").isEnabled());
+			press(label(house, "Jewellery box").getParent());
+			button(house, "Scan my house").doClick(0);
+			verify(plugin).rescanPoh();
+			when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
+			house = view.sections().get(0);
+			assertTrue("Disabled section clicks preserve its open state", button(house, "None").isSelected());
+			assertTrue(button(house, "Scan my house").isEnabled());
 		});
 	}
 
@@ -362,6 +371,13 @@ public class ConfigSectionsViewTest
 			house = view.sections().get(0);
 			assertNull(label(house, "Lumbridge"));
 			assertNotNull("Scan feedback stays visible when both lists are closed", label(house, "did not finish loading"));
+			when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() {
+				@Override public boolean useTeleportationPortalsPoh() { return false; }
+			});
+			house = view.sections().get(0);
+			assertFalse(label(house, "Portal nexus").isEnabled());
+			assertTrue(label(house, "Last house scan").isEnabled());
+			assertTrue(button(house, "Scan my house").isEnabled());
 		});
 	}
 
@@ -615,6 +631,63 @@ public class ConfigSectionsViewTest
 			}
 		}
 		return null;
+	}
+
+	@Test
+	public void travelChildrenFollowTheirMastersWithoutLosingSavedChoices() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			var plugin = housePlugin();
+			var cfg = mock(ShortestPathConfig.class);
+			when(plugin.getGpsConfig()).thenReturn(cfg);
+			when(plugin.configValue("sailingKeepSailing", Boolean.class)).thenReturn(true);
+			when(plugin.getBoatBanner()).thenReturn(Collections.singletonList(new String[]{"My boat", "Port Sarim"}));
+			var view = new ConfigSectionsView(plugin, () -> { }, () -> { });
+			for (int i = 3; i < 7; i++) press(view.sections().get(i).getComponent(0));
+			for (boolean on : List.of(false, true))
+			{
+				when(cfg.useHotAirBalloons()).thenReturn(on);
+				when(cfg.useSailing()).thenReturn(on);
+				when(cfg.useSpiritTrees()).thenReturn(on);
+				for (boolean smart : List.of(false, true))
+				{
+					when(cfg.spiritTreeSmartMode()).thenReturn(smart);
+					when(cfg.balloonSmartMode()).thenReturn(smart);
+					when(plugin.isSpiritTreeSynced()).thenReturn(false);
+					var all = view.sections();
+					JPanel balloons = all.get(4), sailing = all.get(5), trees = all.get(6);
+					assertTrue(button(balloons, "Use balloon routes").isEnabled());
+					assertTrue(button(sailing, "Use sailing routes").isEnabled());
+					assertTrue(button(trees, "Use spirit trees").isEnabled());
+					assertEquals(on, button(balloons, "Smart Log storage").isEnabled());
+					assertEquals(on, button(trees, "Smart tracking").isEnabled());
+					assertEquals(on && smart, button(trees, "Route to the GE spirit tree").isEnabled());
+					assertEquals(on && smart, button(balloons, "Route to a balloon station").isEnabled());
+					assertEquals(on && smart, label(balloons, "Warn below").isEnabled());
+					assertEquals(on && smart, find(balloons, javax.swing.JSpinner.class, x -> true).isEnabled());
+					assertTrue(find(all.get(3), javax.swing.JSpinner.class, x -> true).isEnabled());
+					var keep = button(sailing, "Keep sailing");
+					assertTrue(keep.isSelected());
+					assertEquals(on, keep.isEnabled());
+					assertEquals(on, button(sailing, "Teleports may abandon").isEnabled());
+					assertEquals(on, button(sailing, "Assume Summon Boat").isEnabled());
+					assertEquals(on, label(sailing, "Port Sarim").isEnabled());
+					if (!on) keep.doClick(0);
+					if (!on || !smart)
+					{
+						button(trees, "Route to the GE spirit tree").doClick(0);
+						button(balloons, "Route to a balloon station").doClick(0);
+					}
+					when(plugin.isSpiritTreeSynced()).thenReturn(true);
+					when(plugin.getAvailablePlantedSpiritTrees()).thenReturn(List.of("Etceteria"));
+					assertEquals(on && smart, label(view.sections().get(6), "Etceteria").isEnabled());
+				}
+			}
+			verify(plugin, never()).routeToSpiritTree();
+			verify(plugin, never()).routeToBalloon();
+			verify(plugin, never()).setPanelConfig(anyString(), any());
+		});
 	}
 
 }

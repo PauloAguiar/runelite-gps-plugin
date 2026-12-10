@@ -115,7 +115,7 @@ import net.runelite.client.config.*;
         rescanPending = false;
         rescanCandidate = null;
         rescanMatches = 0;
-        rescanMessage = status == null ? null : ResourceBundle.getBundle("gps.travel-options").getString("scan." + status);
+        rescanMessage = status == null ? null : TravelText.get("scan." + status);
         refreshPending = true;
     }
 

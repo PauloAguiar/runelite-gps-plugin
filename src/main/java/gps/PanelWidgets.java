@@ -1,6 +1,8 @@
 package gps;
 
 import gps.transport.*;
+import static gps.RouteIcons.*;
+import static net.runelite.client.ui.ColorScheme.*;
 import static gps.transport.parser.TsvParser.resourceRows;
 import java.awt.*;
 import java.awt.event.*;
@@ -90,21 +92,30 @@ final class PanelWidgets {
     static JButton subtleButton(JButton button, int horizontalPadding) {
         button.setFont(FontManager.getRunescapeSmallFont());
         button.setForeground(Color.WHITE);
-        button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
+        button.setBackground(DARKER_GRAY_HOVER_COLOR);
         button.setFocusPainted(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR),
+        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(MEDIUM_GRAY_COLOR),
             new EmptyBorder(3, horizontalPadding, 3, horizontalPadding)));
         button.addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) {
-                button.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
+                if (button.isEnabled()) button.setBackground(MEDIUM_GRAY_COLOR);
             }
 
             @Override public void mouseExited(MouseEvent e) {
-                button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
+                button.setBackground(DARKER_GRAY_HOVER_COLOR);
             }
         });
         return button;
+    }
+
+    /** A fresh settings tree already has each child's own state. An off parent can only disable it. */
+    static void disableBranch(Component component) {
+        component.setEnabled(false);
+        component.setForeground(MEDIUM_GRAY_COLOR);
+        component.setCursor(Cursor.getDefaultCursor());
+        if (component instanceof Container)
+            for (var child : ((Container) component).getComponents()) disableBranch(child);
     }
 
     /** The first JTextField inside a composite component (IconTextField hides its own). */
@@ -139,7 +150,7 @@ final class PanelWidgets {
     static JLabel wrappedLabel(String innerHtml) {
         var label = new JLabel("<html><body style='width:" + METHOD_TEXT_WIDTH + "px'>" + innerHtml + "</body></html>");
         label.setFont(FontManager.getRunescapeSmallFont());
-        label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+        label.setForeground(LIGHT_GRAY_COLOR);
         label.setVerticalAlignment(SwingConstants.TOP);
         return label;
     }
@@ -166,7 +177,7 @@ final class PanelWidgets {
     /** A fixed-height spacer in the panel's background colour. */
     static Component verticalGap(int height) {
         var gap = new JPanel();
-        gap.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        gap.setBackground(DARK_GRAY_COLOR);
         gap.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
         gap.setPreferredSize(new Dimension(1, height));
         return gap;
@@ -210,7 +221,7 @@ final class PanelWidgets {
      */
     static JPanel banner(Icon icon, String innerHtml, Color accent) {
         var banner = new JPanel(new BorderLayout(7, 0));
-        banner.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        banner.setBackground(DARKER_GRAY_COLOR);
         banner.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, accent),
             new EmptyBorder(5, 7, 5, 6)));
 
@@ -219,7 +230,7 @@ final class PanelWidgets {
 
         var text = new JLabel("<html><body style='width:" + BANNER_TEXT_WIDTH + "px'>" + innerHtml + "</body></html>");
         text.setFont(FontManager.getRunescapeSmallFont());
-        text.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+        text.setForeground(LIGHT_GRAY_COLOR);
         banner.add(text, BorderLayout.CENTER);
 
         return fullWidth(banner);
@@ -246,18 +257,18 @@ final class PanelWidgets {
         String stateText, Color stateColor, boolean headline, Runnable afterToggle) {
         var section = new JPanel();
         section.setLayout(new BoxLayout(section, BoxLayout.Y_AXIS));
-        section.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        section.setBackground(DARK_GRAY_COLOR);
         section.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         var titleRow = new JPanel(new BorderLayout(titleLabel.getIcon() == null ? 5 : 2, 0));
-        titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        titleRow.setBackground(DARK_GRAY_COLOR);
         titleRow.setBorder(new EmptyBorder(0, 0, 4, 0));
         titleRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         titleRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-        titleRow.add(control(new JLabel(expanded ? RouteIcons.CHEVRON_DOWN : RouteIcons.CHEVRON_RIGHT)), BorderLayout.WEST);
+        titleRow.add(control(new JLabel(expanded ? CHEVRON_DOWN : CHEVRON_RIGHT)), BorderLayout.WEST);
         if (headline) {
             titleLabel.setFont(FontManager.getRunescapeBoldFont());
-            titleLabel.setForeground(ColorScheme.BRAND_ORANGE);
+            titleLabel.setForeground(BRAND_ORANGE);
         }
         else titleLabel.setForeground(Color.WHITE);
         titleRow.add(titleLabel, BorderLayout.CENTER);
@@ -269,6 +280,7 @@ final class PanelWidgets {
         titleRow.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         titleRow.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) {
+                if (!titleRow.isEnabled()) return;
                 toggle.run();
                 afterToggle.run();
             }
@@ -279,8 +291,8 @@ final class PanelWidgets {
 
     /** Rest and hover use the same arrow count for each priority. */
     static ImageIcon priorityIcon(MethodPriority tier, boolean hover) {
-        ImageIcon[] up = hover ? RouteIcons.PRIORITY_UP_HOVER_ICONS : RouteIcons.PRIORITY_UP_ICONS;
-        ImageIcon[] down = hover ? RouteIcons.PRIORITY_DOWN_HOVER_ICONS : RouteIcons.PRIORITY_DOWN_ICONS;
+        ImageIcon[] up = hover ? PRIORITY_UP_HOVER_ICONS : PRIORITY_UP_ICONS;
+        ImageIcon[] down = hover ? PRIORITY_DOWN_HOVER_ICONS : PRIORITY_DOWN_ICONS;
         switch (tier) {
             case PREFER_1: return up[0];
             case PREFER_2: return up[1];
@@ -288,8 +300,8 @@ final class PanelWidgets {
             case AVOID_1: return down[0];
             case AVOID_2: return down[1];
             case AVOID_3: return down[2];
-            case EXCLUDED: return hover ? RouteIcons.CROSS_HOVER : RouteIcons.CROSS;
-            default: return hover ? RouteIcons.PRIORITY_NEUTRAL_HOVER : RouteIcons.PRIORITY_NEUTRAL;
+            case EXCLUDED: return hover ? CROSS_HOVER : CROSS;
+            default: return hover ? PRIORITY_NEUTRAL_HOVER : PRIORITY_NEUTRAL;
         }
     }
 
@@ -345,7 +357,7 @@ final class PanelWidgets {
      * exactly what is missing when it recorded one; the per-status wording is the fallback.
      */
     static JLabel statusMarker(ShortestPathPlugin plugin, MethodAvailability status, TeleportMethod method) {
-        var label = new JLabel(status == MethodAvailability.IN_BANK ? RouteIcons.IN_BANK : RouteIcons.LOCKED);
+        var label = new JLabel(status == MethodAvailability.IN_BANK ? IN_BANK : LOCKED);
         String detail = plugin.methodUnavailabilityDetail(method);
         if (detail == null) label.setToolTipText(statusReason(status));
         else
@@ -355,18 +367,6 @@ final class PanelWidgets {
 
     /** The generic reason wording per unavailability kind. */
     static String statusReason(MethodAvailability status) {
-        switch (status) {
-            case IN_BANK:
-                return "In your bank. Withdraw it before use.";
-            case MISSING_ITEM:
-                return "You don't have the required item";
-            case MISSING_LEVEL:
-                return "Your skill level is too low";
-            case MISSING_QUEST:
-                return "Requires an unfinished quest";
-            case LOCKED:
-            default:
-                return "Not unlocked yet (diary, minigame, purchase or setting)";
-        }
+        return TravelText.get("status." + status.name());
     }
 }
