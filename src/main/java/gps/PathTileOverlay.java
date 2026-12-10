@@ -498,17 +498,17 @@ public class PathTileOverlay extends GpsOverlay {
         // Check if this is a bank step and items need to be picked up. The SNAPSHOT (live
         // contents once a bank opens, the previous session's persisted state before that)
         // stands in for the live container so the hint works from login.
-        Set<Integer> bankLocations = plugin.getPathfinderConfig().getDestinations("bank");
-        if (bankLocations != null && plugin.getPathfinderConfig().getBankSnapshot() != null) {
+        var bankConfig = plugin.getPathfinderConfig();
+        if (bankConfig.bankAccessible(location) && bankConfig.getBankSnapshot() != null) {
             RouteOption route = plugin.getDisplayedRoute();
             List<String> bankPickupItems = List.of();
             if (route != null && !route.getRoundTripPickups().isEmpty()) {
                 if (currentStep.isBankVisited() && pathIndex == RouteItemCue.bankStep(route))
                     bankPickupItems = RouteDirections.pickupLines(plugin, route);
             }
-            else if ((route == null || !route.isOncePacked()) && bankLocations.contains(location)) {
-                bankPickupItems = BankPickupRequirements.compute(client, plugin.getPathfinderConfig().getBankSnapshot(),
-                    plugin.getPathfinderConfig(), plugin::transportsForEdge, bankLocations, path, pathIndex).phrases;
+            else if (route == null || !route.isOncePacked()) {
+                bankPickupItems = BankPickupRequirements.compute(client, bankConfig.getBankSnapshot(),
+                    bankConfig, plugin::transportsForEdge, Set.of(location), path, pathIndex).phrases;
             }
             if (!bankPickupItems.isEmpty()) {
                 String pickupText = "Pick up: " + String.join(", ", bankPickupItems);
