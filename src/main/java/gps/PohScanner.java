@@ -1,6 +1,8 @@
 package gps;
 
+import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.Sets;
+import static gps.transport.parser.TsvParser.resourceRows;
 import java.util.*;
 import static java.util.Collections.disjoint;
 import java.util.function.IntPredicate;
@@ -90,31 +92,35 @@ public final class PohScanner {
         }
     }
 
-    private static final Set<Integer> COMBINED_TREES = Set.of(
-        POH_SPIRIT_RING, XMAS20_POH_SPIRIT_RING, LEAGUE_5_POH_SPIRIT_RING);
-    private static final Set<Integer> SPIRIT_TREES = Sets.union(COMBINED_TREES, Set.of(
-        POH_SPIRIT_TREE, XMAS20_POH_SPIRIT_TREE, LEAGUE_5_POH_SPIRIT_TREE));
-    private static final Set<Integer> FAIRY_RINGS = Sets.union(COMBINED_TREES, Set.of(POH_FAIRY_RING));
-    private static final Set<Integer> NEXUS_IDS = Set.of(
-        POH_NEXUS_PORTAL_1, POH_NEXUS_PORTAL_2, POH_NEXUS_PORTAL_3, POH_NEXUS_PORTAL_LEAGUE_5);
-    private static final Set<Integer> OTHER_FURNITURE = Set.of(
-        POH_FAIRY_RING, POH_WILDERNESS_OBELISK,
-        POH_JEWELLERY_BOX_1, POH_JEWELLERY_BOX_2, POH_JEWELLERY_BOX_3);
+    private static final ImmutableSetMultimap<String, Integer> FURNITURE;
+    private static final Set<Integer> RECOGNISED;
+
+    static {
+        var variants = ImmutableSetMultimap.<String, Integer>builder();
+        for (String[] row : resourceRows("/poh/furniture.tsv")) {
+            int id = Integer.parseInt(row[0]);
+            for (String feature : row[1].split(" ")) variants.put(feature, id);
+        }
+        FURNITURE = variants.build();
+        RECOGNISED = Set.copyOf(FURNITURE.values());
+    }
+
+    static Set<Integer> variants(String feature) { return FURNITURE.get(feature); }
 
     /** The physical variants that perform a virtual house departure in the player's actual layout. */
     static IntPredicate exitObjects(Transport exit, int target, Map<Integer, String> portals) {
         if (target == POH_EXIT_PORTAL) return id -> id == target || id == POH_EXIT_PORTAL_WILDERNESS;
         switch (exit.getType()) {
             case TELEPORTATION_PORTAL_POH:
-                if (exit.getObjectInfo().contains("Portal Nexus")) return NEXUS_IDS::contains;
+                if (exit.getObjectInfo().contains("Portal Nexus")) return variants("NEXUS")::contains;
                 return id -> {
                     String name = portals.get(id);
                     return name != null && (exit.getOrigin() == HostedHouse.LANDING ? HostedHouse.PREFIX + name : name).equals(exit.getDisplayInfo());
                 };
             case SPIRIT_TREE:
-                return SPIRIT_TREES::contains;
+                return variants("SPIRIT_TREE")::contains;
             case FAIRY_RING:
-                return FAIRY_RINGS::contains;
+                return variants("FAIRY_RING")::contains;
             case TELEPORTATION_BOX:
                 PohMount mount = PohMount.fromObject(exit.getObjectInfo());
                 if (mount != null) return mount::matches;
@@ -133,16 +139,15 @@ public final class PohScanner {
      * also proof the loaded scene is a house.
      */
     public static boolean isRecognised(int objectId, Set<Integer> portalIds) {
-        return OTHER_FURNITURE.contains(objectId) || SPIRIT_TREES.contains(objectId)
-            || NEXUS_IDS.contains(objectId) || portalIds.contains(objectId) || PohMount.recognises(objectId);
+        return RECOGNISED.contains(objectId) || portalIds.contains(objectId);
     }
 
     public static Detected detect(Set<Integer> objectIds, Set<Integer> portalIds) {
         // Tiers are cumulative (each includes the ones below); pick the highest built.
         JewelleryBoxTier box = JewelleryBoxTier.NONE;
         for (var tier : JewelleryBoxTier.values()) if (objectIds.contains(tier.getSceneId())) box = tier;
-        return new Detected(!disjoint(objectIds, FAIRY_RINGS), !disjoint(objectIds, SPIRIT_TREES),
+        return new Detected(!disjoint(objectIds, variants("FAIRY_RING")), !disjoint(objectIds, variants("SPIRIT_TREE")),
             objectIds.contains(POH_WILDERNESS_OBELISK), box, Sets.intersection(objectIds, portalIds).immutableCopy(),
-            !disjoint(objectIds, NEXUS_IDS), PohMount.matching(mount -> mount.seenIn(objectIds)));
+            !disjoint(objectIds, variants("NEXUS")), PohMount.matching(mount -> mount.seenIn(objectIds)));
     }
 }

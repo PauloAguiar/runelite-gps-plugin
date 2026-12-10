@@ -1,6 +1,8 @@
 package gps;
 
+import java.util.HashSet;
 import java.util.Set;
+import static gps.transport.parser.TsvParser.resourceRows;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -9,6 +11,38 @@ import net.runelite.api.gameval.ObjectID;
 
 public class PohScannerTest
 {
+	@Test
+	public void furnitureTableMatchesGamevalConstantsAndScanResults() throws ReflectiveOperationException
+	{
+		Set<Integer> seen = new HashSet<>();
+		Set<String> features = new HashSet<>();
+		for (String[] row : resourceRows("/poh/furniture.tsv"))
+		{
+			int id = Integer.parseInt(row[0]);
+			assertTrue("Duplicate scene ID " + id, seen.add(id));
+			var constant = ObjectID.class.getField(row[2]);
+			// Some public gameval fields are inherited from package-private classes.
+			assertTrue(row[2], constant.trySetAccessible());
+			assertEquals(row[2], constant.getInt(null), id);
+			assertTrue(row[2], PohScanner.isRecognised(id, Set.of()));
+
+			Set<String> expected = Set.of(row[1].split(" "));
+			features.addAll(expected);
+			var detected = PohScanner.detect(Set.of(id), Set.of());
+			Set<String> actual = new HashSet<>();
+			if (detected.fairyRing) actual.add("FAIRY_RING");
+			if (detected.spiritTree) actual.add("SPIRIT_TREE");
+			if (detected.nexus) actual.add("NEXUS");
+			if (detected.obelisk) actual.add("OBELISK");
+			if (detected.jewelleryBox != JewelleryBoxTier.NONE) actual.add("JEWELLERY_BOX");
+			for (PohMount mount : detected.mounts) actual.add(mount.name());
+			assertEquals(row[2], expected, actual);
+		}
+		Set<String> required = new HashSet<>(Set.of("FAIRY_RING", "SPIRIT_TREE", "NEXUS", "OBELISK", "JEWELLERY_BOX"));
+		for (PohMount mount : PohMount.values()) required.add(mount.name());
+		assertEquals(required, features);
+	}
+
 	@Test
 	public void emptyHouseDetectsNothing()
 	{
