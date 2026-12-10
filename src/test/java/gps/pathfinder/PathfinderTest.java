@@ -1754,6 +1754,105 @@ public class PathfinderTest
 	}
 
 	@Test
+	public void eagleFlightsRequireTheQuestAndRopeAndConnectEveryNestViaThePeak()
+	{
+		TypeOverrides.only(TransportType.TRANSPORT, TransportType.EAGLE);
+		int[] departures = {WorldPointUtil.packWorldPoint(2019, 4958, 3), WorldPointUtil.packWorldPoint(2515, 9322, 0),
+			WorldPointUtil.packWorldPoint(2729, 10203, 0)};
+		int[] birds = {1487, 1488, 1489};
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY_AND_BANK, Map.of(2780, 40, 3088, 1, 3109, 3));
+		for (int i = 0; i < birds.length; i++)
+		{
+			assertFalse(eagleStep(departures[i], birds[i]));
+		}
+		Item rope = new Item(ItemID.ROPE, 1);
+		pathfinderConfig.setBankSnapshot(new Item[]{rope});
+		when(config.includeBankPath()).thenReturn(true);
+		pathfinderConfig.refresh();
+		assertFalse(eagleStep(departures[0], birds[0]));
+		assertTrue(transportsForStep(departures[0], true).stream().anyMatch(t -> Integer.valueOf(birds[0]).equals(t.objectId())));
+		setupInventory(rope);
+		setupConfig(QuestState.IN_PROGRESS, 99, TeleportationItem.INVENTORY, Map.of());
+		assertFalse(eagleStep(departures[0], birds[0]));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of(2780, 40, 3088, 1, 3109, 3));
+		for (int i = 0; i < birds.length; i++)
+		{
+			assertTrue(eagleStep(departures[i], birds[i]));
+		}
+
+		int peak = WorldPointUtil.packWorldPoint(2328, 3496, 0);
+		int[] outside = {WorldPointUtil.packWorldPoint(3405, 3159, 0), WorldPointUtil.packWorldPoint(2513, 2927, 0),
+			WorldPointUtil.packWorldPoint(2740, 3830, 1)};
+		for (int i = 0; i < outside.length; i++)
+		{
+			assertEagleJourney(peak, outside[i], birds[i]);
+			assertEagleJourney(outside[i], peak, birds[i]);
+		}
+		assertEagleJourney(outside[2], outside[1], 1489, 1488);
+	}
+
+	private void assertEagleJourney(int from, int to, Integer... expectedBirds)
+	{
+		Pathfinder trip = runPathfinder(from, to);
+		assertEquals(to, lastTile(trip));
+		List<Integer> birds = new ArrayList<>();
+		for (PathStep step : trip.getPath())
+		{
+			Integer id = step.getTransport() == null ? null : step.getTransport().objectId();
+			if (step.getTransport() != null && step.getTransport().getType() == TransportType.EAGLE)
+			{
+				assertTrue(step.getTransport().method().routeLabel().startsWith("Eagle to "));
+				assertFalse(step.getTransport().isConsumable());
+				birds.add(id);
+			}
+		}
+		assertEquals(Arrays.asList(expectedBirds), birds);
+	}
+
+	private boolean eagleStep(int from, int id)
+	{
+		return transportsForStep(from, false).stream().anyMatch(t -> Integer.valueOf(id).equals(t.objectId()));
+	}
+
+	@Test
+	public void eagleCaveAccessRespectsTheDirectionAndUnlockState()
+	{
+		int desert = WorldPointUtil.packWorldPoint(3405, 3159, 0);
+		int insideDesert = WorldPointUtil.packWorldPoint(3419, 9562, 0);
+		int jungle = WorldPointUtil.packWorldPoint(2513, 2927, 0);
+		int insideJungle = WorldPointUtil.packWorldPoint(2526, 9324, 0);
+		int foot = WorldPointUtil.packWorldPoint(2740, 3830, 1);
+		int top = WorldPointUtil.packWorldPoint(2744, 3830, 1);
+		setupInventory(new Item(ItemID.ROPE, 1));
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 34, TeleportationItem.INVENTORY, Map.of(3109, 2));
+		assertFalse(eagleStep(foot, 19846));
+		assertFalse(eagleStep(top, 19847));
+		assertFalse(eagleStep(desert, 19798));
+		assertFalse(eagleStep(insideDesert, 19791));
+		assertTrue("The diary flight can reach the nest before its surface exit opens",
+			eagleStep(WorldPointUtil.packWorldPoint(2019, 4958, 3), 1487));
+		assertFalse(eagleStep(jungle, 19988));
+		assertTrue(eagleStep(insideJungle, 19759));
+		when(client.getBoostedSkillLevel(Skill.AGILITY)).thenReturn(35);
+		when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(45);
+		pathfinderConfig.refresh();
+		assertTrue(eagleStep(foot, 19846));
+		assertTrue(eagleStep(top, 19847));
+		assertTrue(eagleStep(desert, 19798));
+		assertFalse(eagleStep(insideDesert, 19791));
+		when(client.getVarbitValue(3088)).thenReturn(1);
+		when(client.getVarbitValue(3109)).thenReturn(3);
+		when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertTrue(eagleStep(desert, 19798));
+		assertTrue(eagleStep(insideDesert, 19791));
+		assertTrue(eagleStep(jungle, 19988));
+	}
+
+	@Test
 	public void testTransportItems()
 	{
 		// Varrock Teleport

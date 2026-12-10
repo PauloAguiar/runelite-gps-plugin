@@ -17,6 +17,7 @@ import gps.*;
     SHIP(ShortestPathConfig::costShips),
     SAILING(ShortestPathConfig::useSailing, ShortestPathConfig::costSailing),
     FAIRY_RING(ShortestPathConfig::costFairyRings),
+    EAGLE(ShortestPathConfig::costTransports),
     GNOME_GLIDER(ShortestPathConfig::costGnomeGliders),
     HOT_AIR_BALLOON(ShortestPathConfig::useHotAirBalloons, ShortestPathConfig::costHotAirBalloons),
     MAGIC_CARPET(ShortestPathConfig::costMagicCarpets),

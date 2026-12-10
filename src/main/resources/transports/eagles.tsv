@@ -1,0 +1,12 @@
+# Origin	Destination	menuOption menuTarget objectID	Items	Quests	Duration	Display info
+# https://oldschool.runescape.wiki/w/Eagle_transport_system
+# Each flight uses the same rope. Eyries outside Eagles' Peak only return to the mountain.
+# Approximate Quick-travel time and walkable approach/landing tiles beside the mapped eagle spawns.
+2019 4958 3	3421 9571 0	Quick-travel Desert eagle 1487	ROPE=1	Eagles' Peak	10	Uzer
+3421 9571 0	2019 4958 3	Quick-travel Desert eagle 1487	ROPE=1	Eagles' Peak	10	Eagles' Peak (from Uzer)
+2022 4961 3	2515 9322 0	Quick-travel Jungle eagle 1488	ROPE=1	Eagles' Peak	10	Feldip Hills
+2515 9322 0	2022 4961 3	Quick-travel Jungle eagle 1488	ROPE=1	Eagles' Peak	10	Eagles' Peak (from Feldip Hills)
+2522 9317 0	2022 4961 3	Quick-travel Jungle eagle 1488	ROPE=1	Eagles' Peak	10	Eagles' Peak (from Feldip Hills)
+2025 4963 3	2729 10203 0	Quick-travel Polar eagle 1489	ROPE=1	Eagles' Peak	10	Rellekka Hunter area
+2729 10203 0	2025 4963 3	Quick-travel Polar eagle 1489	ROPE=1	Eagles' Peak	10	Eagles' Peak (from Rellekka)
+2726 10217 0	2025 4963 3	Quick-travel Polar eagle 1489	ROPE=1	Eagles' Peak	10	Eagles' Peak (from Rellekka)

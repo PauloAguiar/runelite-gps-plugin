@@ -8,6 +8,7 @@ CHARTER_SHIP	charter_ships.tsv	useCharterShips	costCharterShips		Boats & ships	C
 SHIP	ships.tsv	useShips	costShips		Boats & ships	Ship	Ships
 SAILING	sailing.tsv	useSailing	costSailing		Other
 FAIRY_RING	fairy_rings.tsv	useFairyRings	costFairyRings	6	Fairy rings		Fairy rings
+EAGLE	eagles.tsv	useEagles	costTransports		Eagles	Eagle		EAGLES_PEAK
 GNOME_GLIDER	gnome_gliders.tsv	useGnomeGliders	costGnomeGliders	6	Gnome gliders	Glider	Gnome gliders	THE_GRAND_TREE
 HOT_AIR_BALLOON	hot_air_balloons.tsv	useHotAirBalloons	costHotAirBalloons	7	Hot air balloons	Balloon	Hot air balloons
 MAGIC_CARPET	magic_carpets.tsv	useMagicCarpets	costMagicCarpets		Magic carpets	Magic carpet	Magic carpets
