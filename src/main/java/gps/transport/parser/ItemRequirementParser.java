@@ -81,8 +81,6 @@ import gps.transport.requirement.*;
             else {
                 // Try parsing as raw item ID
                 itemIdsList.add(new int[]{Integer.parseInt(itemName)});
-                stavesList.add(new int[0]);
-                offhandsList.add(new int[0]);
             }
         }
 

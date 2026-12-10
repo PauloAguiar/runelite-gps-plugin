@@ -31,10 +31,14 @@ public class TsvParser {
 
     /** Streams large registries so the caller only retains the parsed entries it needs. */
     public static void forEachResourceRow(String path, Consumer<String[]> visit) throws IOException {
+        forEachResourceRow(path, true, visit);
+    }
+
+    /** Some zone tables label their columns in a comment, so their first non-comment line is data. */
+    public static void forEachResourceRow(String path, boolean header, Consumer<String[]> visit) throws IOException {
         InputStream in = TsvParser.class.getResourceAsStream(path);
         if (in == null) throw new FileNotFoundException(path);
         try (var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            boolean header = true;
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank() || line.startsWith("#")) continue;
@@ -46,66 +50,32 @@ public class TsvParser {
 
     /** Transport and destination files name their columns in the first line, often behind '#'. */
     public static List<TransportRecord> resourceRecords(String path) {
-        try (var in = Objects.requireNonNull(TsvParser.class.getResourceAsStream(path), path)) {
-            return new TsvParser().parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-        }
-        catch (IOException e) {
-            throw new UncheckedIOException(path, e);
-        }
-    }
-
-    /**
-     * Parses TSV content into a list of TransportRecords.
-     * The first line must be a header line (optionally starting with #).
-     */
-    public List<TransportRecord> parse(String contents) {
-        List<TransportRecord> records = new ArrayList<>();
-        var scanner = new Scanner(contents);
-
-        if (!scanner.hasNextLine()) {
-            scanner.close();
+        var in = Objects.requireNonNull(TsvParser.class.getResourceAsStream(path), path);
+        try (var scanner = new Scanner(in, StandardCharsets.UTF_8)) {
+            var records = readRecords(scanner);
+            if (scanner.ioException() != null) throw new UncheckedIOException(path, scanner.ioException());
             return records;
         }
+    }
 
-        // Parse header line
-        String[] headers = parseHeaderLine(scanner.nextLine());
+    public List<TransportRecord> parse(String contents) {
+        try (var scanner = new Scanner(contents)) {
+            return readRecords(scanner);
+        }
+    }
 
-        // Parse data lines
+    private static List<TransportRecord> readRecords(Scanner scanner) {
+        List<TransportRecord> records = new ArrayList<>();
+        if (!scanner.hasNextLine()) return records;
+        String[] headers = scanner.nextLine().replaceFirst("^# ?", "").split(DELIM_COLUMN);
         while (scanner.hasNextLine()) {
             String line = scanner.nextLine();
-
             if (line.startsWith(PREFIX_COMMENT) || line.isBlank()) continue;
-
-            TransportRecord record = parseLine(line, headers);
-            records.add(record);
+            String[] cells = line.split(DELIM_COLUMN, -1);
+            Map<String, String> fields = new HashMap<>();
+            for (int i = 0; i < Math.min(headers.length, cells.length); i++) fields.put(headers[i], cells[i]);
+            records.add(new TransportRecord(fields));
         }
-
-        scanner.close();
         return records;
-    }
-
-    /**
-     * Parses the header line, stripping the comment prefix if present.
-     */
-    private String[] parseHeaderLine(String headerLine) {
-        String normalized = headerLine;
-        if (normalized.startsWith(PREFIX_COMMENT + " ")) normalized = normalized.substring(2);
-        else if (normalized.startsWith(PREFIX_COMMENT)) normalized = normalized.substring(1);
-        return normalized.split(DELIM_COLUMN);
-    }
-
-    /**
-     * Parses a single data line into a TransportRecord.
-     */
-    private TransportRecord parseLine(String line, String[] headers) {
-        // Use -1 limit to preserve trailing empty strings
-        String[] fields = line.split(DELIM_COLUMN, -1);
-        Map<String, String> fieldMap = new HashMap<>();
-
-        for (int i = 0; i < headers.length; i++) {
-            if (i < fields.length) fieldMap.put(headers[i], fields[i]);
-        }
-
-        return new TransportRecord(fieldMap);
     }
 }
