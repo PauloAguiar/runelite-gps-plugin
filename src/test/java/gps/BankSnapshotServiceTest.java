@@ -49,6 +49,17 @@ public class BankSnapshotServiceTest
 	private static final Item[] ITEMS = {new Item(995, 100), new Item(2434, 3)};
 
 	@Test
+	public void anEmptyContainerUpdateAfterClosingDoesNotReplaceKnownContents()
+	{
+		when(bank.getItems()).thenReturn(new Item[0]);
+		BankSnapshotService service = service();
+		assertFalse(service.bankOpened(bank, false));
+		assertFalse(service.isKnown());
+		assertTrue(service.bankOpened(bank, true));
+		assertTrue(service.isKnown());
+	}
+
+	@Test
 	public void theFirstSightIsReportedOnceAndTheStagedSaveWritesOnce()
 	{
 		when(bank.getItems()).thenReturn(ITEMS);
@@ -56,11 +67,11 @@ public class BankSnapshotServiceTest
 		when(pathfinderConfig.getBankSnapshot()).thenReturn(ITEMS);
 		BankSnapshotService service = service();
 
-		assertTrue(service.bankOpened(bank));
+		assertTrue(service.bankOpened(bank, true));
 		assertTrue(service.isKnown());
 		assertFalse(service.isRestored());
 		verify(pathfinderConfig).setBankSnapshot(ITEMS);
-		assertFalse("a deposit is not a first sight", service.bankOpened(bank));
+		assertFalse("a deposit is not a first sight", service.bankOpened(bank, true));
 
 		service.persist();
 		verify(configManager).setConfiguration(GROUP, PROFILE, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT, "995:100,2434:3");
@@ -75,7 +86,7 @@ public class BankSnapshotServiceTest
 		when(configManager.getRSProfileKey()).thenReturn(PROFILE);
 		when(pathfinderConfig.getBankSnapshot()).thenReturn(new Item[]{new Item(-1, 0)});
 		BankSnapshotService service = service();
-		service.bankOpened(bank);
+		service.bankOpened(bank, true);
 		service.persist();
 		verify(configManager).unsetConfiguration(GROUP, PROFILE, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT);
 	}
@@ -86,7 +97,7 @@ public class BankSnapshotServiceTest
 		rememberBank = false;
 		when(bank.getItems()).thenReturn(ITEMS);
 		BankSnapshotService service = service();
-		service.bankOpened(bank);
+		service.bankOpened(bank, true);
 		service.persist();
 		verify(configManager, never()).setConfiguration(anyString(), anyString(), anyString(), any());
 		verify(configManager, never()).getRSProfileKey();
@@ -104,7 +115,7 @@ public class BankSnapshotServiceTest
 
 		when(bank.getItems()).thenReturn(ITEMS);
 		when(configManager.getRSProfileKey()).thenReturn(PROFILE);
-		assertFalse("restored knowledge counts as known: not a first sight", service.bankOpened(bank));
+		assertTrue("the first live bank replaces restored contents and refreshes routes", service.bankOpened(bank, true));
 		assertFalse(service.isRestored());
 
 		service.restore();
@@ -128,7 +139,7 @@ public class BankSnapshotServiceTest
 		when(configManager.getRSProfileKey()).thenReturn(PROFILE);
 		when(pathfinderConfig.getBankSnapshot()).thenReturn(ITEMS);
 		BankSnapshotService service = service();
-		service.bankOpened(bank);
+		service.bankOpened(bank, true);
 		service.forget();
 		verify(configManager).setConfiguration(GROUP, PROFILE, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT, "995:100,2434:3");
 		verify(pathfinderConfig).clearBank();
@@ -149,7 +160,7 @@ public class BankSnapshotServiceTest
 
 		when(bank.getItems()).thenReturn(ITEMS);
 		when(configManager.getRSProfileKey()).thenReturn(PROFILE);
-		service.bankOpened(bank);
+		service.bankOpened(bank, true);
 		assertFalse("live knowledge stays", service.forgetStored());
 		assertTrue(service.isKnown());
 	}
@@ -162,7 +173,7 @@ public class BankSnapshotServiceTest
 		when(pathfinderConfig.getBankSnapshot()).thenReturn(ITEMS);
 		rememberBank = false;
 		BankSnapshotService service = service();
-		service.bankOpened(bank);
+		service.bankOpened(bank, true);
 		rememberBank = true;
 		service.rememberNow(true);
 		verify(configManager).setConfiguration(GROUP, PROFILE, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT, "995:100,2434:3");

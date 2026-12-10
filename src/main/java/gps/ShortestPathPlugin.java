@@ -158,7 +158,7 @@ public class ShortestPathPlugin extends Plugin {
         });
         // (Named API constant: POH_BUILDING_MODE is 1 while building.)
         houseFurniture = new PohFurnitureSettings(config, configManager);
-        pohDetection = new PohDetectionService(() -> PlayerOwnedHouse.scene(client.getTopLevelWorldView()),
+        pohDetection = new PohDetectionService(() -> PlayerOwnedHouse.scene(client.getTopLevelWorldView(), () -> PohNexus.differentOpenMenu(client)),
             () -> client.getVarbitValue(VarbitID.POH_BUILDING_MODE) == 1,
             () -> config.pohSmartDetect(), houseFurniture,
             configManager, CONFIG_GROUP, () -> {
@@ -209,7 +209,7 @@ public class ShortestPathPlugin extends Plugin {
         // whether the bank contents are already known this session.
         if (GameState.LOGGED_IN.equals(client.getGameState())) {
             clientThread.invokeLater(() -> {
-                bankSnapshots.adoptLive(client.getItemContainer(InventoryID.BANK));
+                bankSnapshots.adoptLive(client.getItemContainer(InventoryID.BANK), bankInterfaceOpen());
                 // Anything not visible live right now (bank, spirit trees, house furniture) falls
                 // back to the previous session's saved detections.
                 restoreDetectionsFromConfig();
@@ -468,6 +468,16 @@ public class ShortestPathPlugin extends Plugin {
         pendingTasks.add(new PendingTask(client.getTickCount() + 1, pathfinderConfig::refresh));
     }
 
+    @Subscribe public void onRuneScapeProfileChanged(RuneScapeProfileChanged event) {
+        if (pohDetection == null) return;
+        clientThread.invokeLater(() -> {
+            pohDetection.reset();
+            if (client.getGameState() == GameState.LOGGED_IN) pohDetection.restore();
+            applyPohPortalScan(client.getGameState() == GameState.LOGGED_IN);
+            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+        });
+    }
+
     @Subscribe public void onPluginMessage(PluginMessage event) {
         messages.receive(event);
     }
@@ -495,7 +505,7 @@ public class ShortestPathPlugin extends Plugin {
         if (localPlayer == null) return;
         pohDetection.onTick();
         if (!hasPathTargets()) return;
-        int currentLocation = fromLocalInstance(client, localPlayer);
+        int currentLocation = routingLocation(localPlayer);
         if (trackJourneyAndArrival(localPlayer, currentLocation)) return;
         trackOffRoute(currentLocation);
     }
@@ -567,7 +577,7 @@ public class ShortestPathPlugin extends Plugin {
             return;
         }
         if (event.getContainerId() != InventoryID.BANK) return;
-        if (bankSnapshots.bankOpened(event.getItemContainer())) {
+        if (bankSnapshots.bankOpened(event.getItemContainer(), bankInterfaceOpen())) {
             // First sight of the bank this session: regenerate so the availability map is rebuilt
             // with the bank contents — banked teleports classify IN_BANK (usable in Inv + bank
             // mode) and the catalog header count updates. Also clears the panel warning. NOT
@@ -576,6 +586,11 @@ public class ShortestPathPlugin extends Plugin {
             if (destination.isRoundTrip()) routes.refreshPanel(session.inFlight());
             else recomputeAlternatives();
         }
+    }
+
+    private boolean bankInterfaceOpen() {
+        var bankWidget = client.getWidget(InterfaceID.Bankmain.UNIVERSE);
+        return bankWidget != null && !bankWidget.isHidden();
     }
 
     @Subscribe public void onWidgetLoaded(WidgetLoaded event) {
@@ -822,7 +837,13 @@ public class ShortestPathPlugin extends Plugin {
 
     public int getPlayerLocation() {
         Player local = client.getLocalPlayer();
-        return local == null ? WorldPointUtil.UNDEFINED : fromLocalInstance(client, local);
+        return local == null ? WorldPointUtil.UNDEFINED : routingLocation(local);
+    }
+
+    private int routingLocation(Player player) {
+        if (pohDetection != null && pohDetection.isConfirmedHere() && PlayerOwnedHouse.isHouseScene(player.getWorldView()))
+            return PlayerOwnedHouse.LANDING;
+        return fromLocalInstance(client, player);
     }
 
     // --- Alternative-routes feature (driven by ShortestPathPanel) ---
@@ -978,7 +999,7 @@ public class ShortestPathPlugin extends Plugin {
     private void applyPohPortalScan(boolean changed) {
         if (pathfinderConfig == null || pohDetection == null) return;
         nexusDestinations = pohDetection.hasNexus() && client.getGameState() == GameState.LOGGED_IN ? PohNexus.destinations(client) : null;
-        pathfinderConfig.setPohPortalScan(pohDetection.isScanned() ? pohDetection.builtPortals() : null, pohDetection.hasNexus());
+        pathfinderConfig.setPohPortalScan(pohDetection.isConfirmed() ? pohDetection.builtPortals() : null, pohDetection.hasNexus());
         if (changed) {
             pathfinderConfig.refresh();
             routes.recompute();
@@ -1131,7 +1152,7 @@ public class ShortestPathPlugin extends Plugin {
      */
     int altStart() {
         Player localPlayer = client.getLocalPlayer();
-        if (localPlayer != null) return fromLocalInstance(client, localPlayer);
+        if (localPlayer != null) return routingLocation(localPlayer);
         return destination.start();
     }
 

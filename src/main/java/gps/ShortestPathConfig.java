@@ -51,7 +51,7 @@ public interface ShortestPathConfig extends Config {
     default boolean spiritTreeSmartMode() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Auto-detect furniture", position = 155, section = sectionSettings,
-        description = "Detect furniture during visits until you confirm your own house. Rescan my house updates this character’s furniture and mounted teleports.")
+        description = "Preview furniture during visits. Rescan my house saves this character’s furniture. Turn this off to use earlier manual choices.")
     default boolean pohSmartDetect() { return true; }
 
     @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners", position = 157, section = sectionSettings,

@@ -124,7 +124,7 @@ import static gps.PanelWidgets.wrappedLabel;
 
         body.add(iconRow("house_portal", 0, toggle("usePoh", 0, true)));
 
-        // Smart detection: while inside your house GPS auto-fills the furniture it can recognise.
+        // Passive visits preview furniture. An explicit rescan saves the character's choices.
         body.add(iconRow("house_portal", 18, toggle("pohSmartDetect", 0, true)));
         JButton rescan = new JButton(plugin.isPohRescanPending() ? "Rescanning house…" : "Rescan my house");
         rescan.setEnabled(!plugin.isPohRescanPending());
@@ -141,12 +141,12 @@ import static gps.PanelWidgets.wrappedLabel;
             if (!plugin.isPohScanned()) body.add(warningBanner("Enter your house once to auto-detect its furniture."));
             else if (detected.isEmpty())
                 body.add(note("No auto-detectable furniture found in your house.", ColorScheme.MEDIUM_GRAY_COLOR));
-            else body.add(note("Detected: " + String.join(", ", detected), ColorScheme.LIGHT_GRAY_COLOR));
+            else body.add(note((plugin.hasConfirmedHouse() ? "Saved furniture: " : "Seen during house visits: ") + String.join(", ", detected), ColorScheme.LIGHT_GRAY_COLOR));
         }
 
         List<String> nexus = plugin.nexusDestinations();
         if (nexus != null) body.add(note(nexus.isEmpty() ? "No destinations installed in your nexus."
-            : "Your nexus (" + nexus.size() + ") • " + String.join(", ", nexus), ColorScheme.LIGHT_GRAY_COLOR));
+            : "Your nexus (" + nexus.size() + ")<br>" + PanelWidgets.escapeHtml(String.join(", ", nexus)), ColorScheme.LIGHT_GRAY_COLOR));
 
         ConfigItem tier = item("pohJewelleryBoxTier");
         var tierInner = new JPanel(new BorderLayout(5, 0));

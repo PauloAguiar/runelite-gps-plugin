@@ -18,7 +18,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +42,8 @@ public class PohDetectionServiceTest
 		boolean house;
 		boolean instance;
 		boolean entranceLoaded = true;
+		boolean roomsLoaded = true;
+		boolean guestNexus;
 		final Set<Integer> ids = new HashSet<>();
 		int walks;
 
@@ -51,6 +52,10 @@ public class PohDetectionServiceTest
 		{
 			return house;
 		}
+
+		@Override public boolean roomsLoaded() { return roomsLoaded; }
+
+		@Override public boolean guestNexus() { return guestNexus; }
 
 		@Override
 		public boolean isInstance()
@@ -85,30 +90,6 @@ public class PohDetectionServiceTest
 		JewelleryBoxTier tier = JewelleryBoxTier.NONE;
 		final List<String> raised = new ArrayList<>();
 		final java.util.Map<String, Boolean> mounts = new java.util.HashMap<>();
-
-		@Override
-		public boolean fairyRing()
-		{
-			return fairyRing;
-		}
-
-		@Override
-		public boolean spiritTree()
-		{
-			return spiritTree;
-		}
-
-		@Override
-		public boolean obelisk()
-		{
-			return obelisk;
-		}
-
-		@Override
-		public JewelleryBoxTier jewelleryBoxTier()
-		{
-			return tier;
-		}
 
 		/** Records the raise and applies it, as the real config does for the next scan. */
 		@Override
@@ -156,6 +137,25 @@ public class PohDetectionServiceTest
 	{
 		return new PohDetectionService(() -> scene, () -> building, () -> smartDetect, declarations,
 			configManager, GROUP, changes::incrementAndGet, () -> portalNames);
+	}
+
+	@Test
+	public void aMissingRoomOrKnownGuestNexusCannotEraseConfirmedFurniture()
+	{
+		scene.house = true;
+		scene.ids.add(13523);
+		PohDetectionService service = service();
+		service.requestRescan();
+		for (int i = 0; i < 3; i++) service.onTick();
+		scene.ids.clear();
+		scene.roomsLoaded = false;
+		service.requestRescan();
+		for (int i = 0; i < 15; i++) service.onTick();
+		assertEquals(Boolean.TRUE, declarations.mounts.get("pohMountGlory"));
+		scene.roomsLoaded = true;
+		scene.guestNexus = true;
+		assertFalse(service.requestRescan());
+		assertEquals(List.of("Mounted amulet of glory"), service.detectedNames());
 	}
 
 	@Test
@@ -264,14 +264,20 @@ public class PohDetectionServiceTest
 		scene.ids.add(33408);
 		assertTrue(service.requestRescan());
 		for (int i = 0; i < 3; i++) service.onTick();
+		assertEquals(Boolean.FALSE, declarations.mounts.get("pohMountDigsite"));
+		declarations.set("pohMountDigsite", true);
+		assertTrue(service.isConfirmedHere());
 		scene.house = false;
 		service.onSceneLoading();
+		assertFalse(service.isConfirmedHere());
 		service.onTick();
 		scene.house = true;
 		scene.ids.addAll(Set.of(13523, ObjectID.POH_WILDERNESS_OBELISK));
 		service.furnitureSpawned(ObjectID.POH_WILDERNESS_OBELISK);
 		service.onTick();
 		assertFalse(declarations.obelisk);
+		assertEquals(Boolean.TRUE, declarations.mounts.get("pohMountDigsite"));
+		assertEquals(Boolean.FALSE, declarations.mounts.get("pohMountGlory"));
 		assertEquals(List.of("Portal nexus"), service.detectedNames());
 	}
 
@@ -455,7 +461,7 @@ public class PohDetectionServiceTest
 	}
 
 	@Test
-	public void insideAHouseTheFirstFindRaisesDeclarationsPersistsAndStopsRescanning()
+	public void aFirstVisitPreviewsFurnitureWithoutChangingOwnership()
 	{
 		PohDetectionService service = service();
 		scene.house = true;
@@ -466,9 +472,10 @@ public class PohDetectionServiceTest
 		service.onTick();
 		assertTrue(service.isScanned());
 		assertEquals(List.of("Fancy jewellery box", "Fairy ring"), service.detectedNames());
-		assertEquals("only what was off or lower is raised", List.of("usePohFairyRing=true", "pohJewelleryBoxTier=Fancy"),
-			declarations.raised);
-		verify(configManager).setRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE, "FANCY,fairyRing");
+		assertTrue(declarations.raised.isEmpty());
+		assertEquals(JewelleryBoxTier.BASIC, declarations.tier);
+		verify(configManager, never()).setRSProfileConfiguration(org.mockito.ArgumentMatchers.eq(GROUP),
+			org.mockito.ArgumentMatchers.eq(PohDetectionService.CONFIG_KEY_POH_FURNITURE), org.mockito.ArgumentMatchers.anyString());
 		assertEquals(1, changes.get());
 
 		service.onTick();
@@ -488,7 +495,7 @@ public class PohDetectionServiceTest
 		assertEquals(PohDetectionService.MAX_ATTEMPTS, scene.walks);
 		assertTrue("scanned, with nothing", service.isScanned());
 		assertTrue(service.detectedNames().isEmpty());
-		assertEquals("persisted once (the empty result), then unchanged", 1, changes.get());
+		assertEquals("the panel refreshed once for the empty preview", 1, changes.get());
 	}
 
 	@Test
@@ -500,11 +507,11 @@ public class PohDetectionServiceTest
 		service.onTick();
 		assertTrue("the scene was not judged a house, the spawn was proof enough", service.isScanned());
 		assertEquals(List.of("Spirit tree"), service.detectedNames());
-		assertEquals(List.of("usePohSpiritTree=true"), declarations.raised);
+		assertTrue(declarations.raised.isEmpty());
 	}
 
 	@Test
-	public void leavingBuildingModeReArmsTheScanAndOnlyChangesPersist()
+	public void leavingBuildingModeReArmsThePreviewWithoutSavingIt()
 	{
 		PohDetectionService service = service();
 		scene.house = true;
@@ -521,8 +528,8 @@ public class PohDetectionServiceTest
 		building = false;
 		service.onTick();
 		assertEquals(2, scene.walks);
-		assertEquals(List.of("usePohFairyRing=true", "usePohSpiritTree=true"), declarations.raised);
-		verify(configManager, times(2)).setRSProfileConfiguration(org.mockito.ArgumentMatchers.eq(GROUP),
+		assertTrue(declarations.raised.isEmpty());
+		verify(configManager, never()).setRSProfileConfiguration(org.mockito.ArgumentMatchers.eq(GROUP),
 			org.mockito.ArgumentMatchers.eq(PohDetectionService.CONFIG_KEY_POH_FURNITURE), org.mockito.ArgumentMatchers.anyString());
 
 		// Out of the house and back in: a fresh visit scans again; nothing changed, so no persist.
@@ -531,7 +538,7 @@ public class PohDetectionServiceTest
 		scene.house = true;
 		service.onTick();
 		assertEquals(3, scene.walks);
-		verify(configManager, times(2)).setRSProfileConfiguration(org.mockito.ArgumentMatchers.eq(GROUP),
+		verify(configManager, never()).setRSProfileConfiguration(org.mockito.ArgumentMatchers.eq(GROUP),
 			org.mockito.ArgumentMatchers.eq(PohDetectionService.CONFIG_KEY_POH_FURNITURE), org.mockito.ArgumentMatchers.anyString());
 	}
 

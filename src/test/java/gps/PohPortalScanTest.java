@@ -24,15 +24,13 @@ import static org.junit.Assert.assertNull;
 /**
  * "Teleport portals & nexus" was a blanket switch: on, every portal chamber portal was offered
  * whatever stood in the house (a player with an empty chamber was routed through a Trollheim
- * portal, 2026-10-11). The house scan now reads the built portals by object id: once scanned,
- * a portal row stays only when its portal was seen. Before the first scan no chamber portal is
- * offered (a chamber holds three of some forty), unless "Auto-detect furniture" is off, which
- * never scans and so keeps every portal.
+ * portal, 2026-10-11). A chamber route requires its object id in the character's confirmed
+ * house scan. The player can explicitly rescan their own house with passive detection on or off.
  * <p>
  * The portal nexus keeps its unlocked teleports in 45 slot varbits (POH_NEXUS_TELE_1..45,
  * each holding a teleport's key from the nexus enum: Trollheim is 32), with the left-click
  * teleport in POH_NEXUS_LEFT_CLICK (client script 2671, 2026-10-13). Its rows are gated on
- * those, and on a nexus standing in the house once it has been scanned.
+ * the installed slots, and on the physical nexus once the house has been confirmed.
  */
 public class PohPortalScanTest
 {
@@ -40,7 +38,7 @@ public class PohPortalScanTest
 	private static final int TROLLHEIM = 32;
 	private static final String NOT_BUILT = "Not built in your house (House section)";
 	private static final String NO_NEXUS = "No portal nexus in your house (House section)";
-	private static final String NOT_SCANNED = "Enter your house once to detect its portals";
+	private static final String NOT_SCANNED = "Rescan your house to confirm its portals";
 
 	@Test
 	public void inventoryRoutesSeparateTheLassarTabletChamberAndPersonalNexusSlots()
@@ -106,11 +104,14 @@ public class PohPortalScanTest
 	}
 
 	@Test
-	public void withoutAutoDetectAnUnscannedHouseKeepsEveryPortal()
+	public void turningOffPassiveDetectionDoesNotUnlockUnbuiltChamberPortals()
 	{
 		PathfinderConfig config = live(Map.of(), false).copyForPlanning();
+		config.setPlanningMode(false);
+		config.setBypassItemPossession(false);
 		config.refresh();
-		assertEquals(MethodAvailability.AVAILABLE, availability(config, "Trollheim Portal"));
+		assertEquals(MethodAvailability.LOCKED, availability(config, "Trollheim Portal"));
+		assertEquals(NOT_SCANNED, detail(config, "Trollheim Portal"));
 	}
 
 	@Test

@@ -5,6 +5,7 @@ import java.util.List;
 import net.runelite.api.Client;
 import net.runelite.api.EnumComposition;
 import net.runelite.api.StructComposition;
+import net.runelite.api.gameval.InterfaceID;
 import static net.runelite.api.gameval.VarbitID.*;
 
 /** The personal slot order and destination names used by the game's nexus menu. */
@@ -21,6 +22,33 @@ final class PohNexus {
         POH_NEXUS_TELE_31, POH_NEXUS_TELE_32, POH_NEXUS_TELE_33, POH_NEXUS_TELE_34, POH_NEXUS_TELE_35,
         POH_NEXUS_TELE_36, POH_NEXUS_TELE_37, POH_NEXUS_TELE_38, POH_NEXUS_TELE_39, POH_NEXUS_TELE_40,
         POH_NEXUS_TELE_41, POH_NEXUS_TELE_42, POH_NEXUS_TELE_43, POH_NEXUS_TELE_44, POH_NEXUS_TELE_45};
+
+    private static final int[] MENU_SLOTS = {
+        POH_NEXUS_TELE_1_TEMP, POH_NEXUS_TELE_2_TEMP, POH_NEXUS_TELE_3_TEMP, POH_NEXUS_TELE_4_TEMP,
+        POH_NEXUS_TELE_5_TEMP, POH_NEXUS_TELE_6_TEMP, POH_NEXUS_TELE_7_TEMP, POH_NEXUS_TELE_8_TEMP,
+        POH_NEXUS_TELE_9_TEMP, POH_NEXUS_TELE_10_TEMP, POH_NEXUS_TELE_11_TEMP, POH_NEXUS_TELE_12_TEMP,
+        POH_NEXUS_TELE_13_TEMP, POH_NEXUS_TELE_14_TEMP, POH_NEXUS_TELE_15_TEMP, POH_NEXUS_TELE_16_TEMP,
+        POH_NEXUS_TELE_17_TEMP, POH_NEXUS_TELE_18_TEMP, POH_NEXUS_TELE_19_TEMP, POH_NEXUS_TELE_20_TEMP,
+        POH_NEXUS_TELE_21_TEMP, POH_NEXUS_TELE_22_TEMP, POH_NEXUS_TELE_23_TEMP, POH_NEXUS_TELE_24_TEMP,
+        POH_NEXUS_TELE_25_TEMP, POH_NEXUS_TELE_26_TEMP, POH_NEXUS_TELE_27_TEMP, POH_NEXUS_TELE_28_TEMP,
+        POH_NEXUS_TELE_29_TEMP, POH_NEXUS_TELE_30_TEMP, POH_NEXUS_TELE_31_TEMP, POH_NEXUS_TELE_32_TEMP,
+        POH_NEXUS_TELE_33_TEMP, POH_NEXUS_TELE_34_TEMP, POH_NEXUS_TELE_35_TEMP, POH_NEXUS_TELE_36_TEMP,
+        POH_NEXUS_TELE_37_TEMP, POH_NEXUS_TELE_38_TEMP, POH_NEXUS_TELE_39_TEMP, POH_NEXUS_TELE_40_TEMP,
+        POH_NEXUS_TELE_41_TEMP, POH_NEXUS_TELE_42_TEMP, POH_NEXUS_TELE_43_TEMP, POH_NEXUS_TELE_44_TEMP,
+        POH_NEXUS_TELE_45_TEMP};
+
+    static boolean menuOpen(Client client) {
+        var menu = client.getWidget(InterfaceID.TelenexusTeleport.UNIVERSE);
+        return menu != null && !menu.isHidden();
+    }
+
+    /** A different open teleport menu is positive evidence of a guest house. Closed menus can retain stale values. */
+    static boolean differentOpenMenu(Client client) {
+        if (!menuOpen(client)) return false;
+        for (int i = 0; i < SLOTS.length; i++)
+            if (client.getVarbitValue(SLOTS[i]) != client.getVarbitValue(MENU_SLOTS[i])) return true;
+        return false;
+    }
 
     static List<String> destinations(Client client) {
         EnumComposition entries = client.getEnum(DESTINATION_STRUCTS);

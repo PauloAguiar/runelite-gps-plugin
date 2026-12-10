@@ -10,7 +10,7 @@ import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.config.*;
 
 /**
- * Passive visits add evidence until the character confirms their own house. An explicit rescan
+ * Passive visits preview furniture until the character confirms their own house. An explicit rescan
  * replaces the snapshot and reconciles the character's furniture settings. Being inside a house is judged by two
  * independent signals (single-signal attempts failed in the field): the instance's template
  * regions are house regions, or recognised house furniture spawned in this scene. The scan
@@ -38,6 +38,10 @@ import net.runelite.client.config.*;
     interface Scene {
         boolean isHouse();
 
+        boolean roomsLoaded();
+
+        boolean guestNexus();
+
         boolean isInstance();
 
         String describeChunks();
@@ -45,16 +49,8 @@ import net.runelite.client.config.*;
         Set<Integer> objectIds();
     }
 
-    /** Passive scans can raise features. Only an explicit scan reconciles every declaration. */
+    /** Only the explicitly confirmed house can change the character's furniture choices. */
     interface Declarations {
-        boolean fairyRing();
-
-        boolean spiritTree();
-
-        boolean obelisk();
-
-        JewelleryBoxTier jewelleryBoxTier();
-
         void set(String key, Object value);
     }
 
@@ -83,6 +79,7 @@ import net.runelite.client.config.*;
     private boolean building;
     private volatile boolean rescanPending;
     private volatile boolean confirmed;
+    private boolean confirmedHere;
     private volatile String rescanMessage;
     private int rescanTicks;
     private PohScanner.Detected rescanCandidate;
@@ -91,7 +88,12 @@ import net.runelite.client.config.*;
 
     /** Request a replacement scan; the next ticks must see a stable house scene. */
     boolean requestRescan() {
-        if (!scene.get().isHouse() || buildingMode.getAsBoolean()) {
+        Scene current = scene.get();
+        if (current.guestNexus()) {
+            finishRescan("This nexus differs from your personal slots. Rescan in your own house.");
+            return false;
+        }
+        if (!current.isHouse() || buildingMode.getAsBoolean()) {
             finishRescan("Enter your own house with building mode off, then rescan.");
             return false;
         }
@@ -109,6 +111,8 @@ import net.runelite.client.config.*;
     String rescanMessage() { return rescanMessage; }
 
     boolean isConfirmed() { return confirmed; }
+
+    boolean isConfirmedHere() { return confirmedHere; }
 
     void settingsChanged() { refreshPending = true; }
 
@@ -165,6 +169,7 @@ import net.runelite.client.config.*;
 
     /** A scene rebuild: the spawn evidence belonged to the old scene; the chunk-dump log re-arms. */
     void onSceneLoading() {
+        confirmedHere = false;
         spawned.clear();
         chunksLogged = false;
         if (rescanPending) finishRescan("The scene changed. When your house finishes loading, rescan again.");
@@ -177,6 +182,7 @@ import net.runelite.client.config.*;
         scanned = false;
         detected = null;
         confirmed = false;
+        confirmedHere = false;
         rescanMessage = null;
         foundThisVisit = false;
         attempts = 0;
@@ -256,11 +262,15 @@ import net.runelite.client.config.*;
             }
             // A replacement scan uses the tile walk alone: spawn evidence from an earlier
             // scene must never keep removed furniture alive.
-            Set<Integer> ids = current.objectIds();
+            if (current.guestNexus()) {
+                finishRescan("This nexus differs from your personal slots. Rescan in your own house.");
+                return;
+            }
             if (++rescanTicks > MAX_RESCAN_TICKS) {
                 finishRescan("The house did not finish loading. Move near your exit portal and rescan.");
                 return;
             }
+            Set<Integer> ids = current.roomsLoaded() ? current.objectIds() : Set.of();
             if (!ids.contains(ObjectID.POH_EXIT_PORTAL) && !ids.contains(ObjectID.POH_EXIT_PORTAL_WILDERNESS)) {
                 rescanMatches = 0;
                 rescanCandidate = null;
@@ -302,26 +312,17 @@ import net.runelite.client.config.*;
         if (!changed && !replaceDeclarations) {
             return; // nothing new this scan: do not churn the config or the panel
         }
-        boolean persist = changed || (replaceDeclarations && !confirmed);
         if (replaceDeclarations) {
-            // Pin every setting for this character, even when it matches the legacy profile default.
+            // Pin every setting for this character, even when it matches a legacy manual choice.
             declarations.set("usePohFairyRing", found.fairyRing);
             declarations.set("usePohSpiritTree", found.spiritTree);
             declarations.set("usePohObelisk", found.obelisk);
             declarations.set("pohJewelleryBoxTier", found.jewelleryBox);
             for (PohMount mount : PohMount.values()) declarations.set(mount.key, found.mounts.contains(mount));
+            configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE, PohScanner.encode(found) + CONFIRMED_SUFFIX);
+            confirmed = true;
+            confirmedHere = true;
         }
-        else {
-            // Routine scans may only raise declarations: a partial load cannot clear furniture.
-            if (found.fairyRing && !declarations.fairyRing()) declarations.set("usePohFairyRing", true);
-            if (found.spiritTree && !declarations.spiritTree()) declarations.set("usePohSpiritTree", true);
-            if (found.obelisk && !declarations.obelisk()) declarations.set("usePohObelisk", true);
-            if (found.jewelleryBox.ordinal() > declarations.jewelleryBoxTier().ordinal())
-                declarations.set("pohJewelleryBoxTier", found.jewelleryBox);
-        }
-        if (persist) configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE,
-            PohScanner.encode(snapshot) + (replaceDeclarations ? CONFIRMED_SUFFIX : ""));
-        if (replaceDeclarations) confirmed = true;
         refreshPending = true;
     }
 }

@@ -469,7 +469,7 @@ import static gps.transport.TransportType.*;
      * when the contents are guaranteed present.
      */
     public void setBankSnapshot(Item[] items) {
-        if (items != null && items.length > 0) this.bankSnapshot = items.clone();
+        if (items != null) this.bankSnapshot = items.clone();
     }
 
     /** The captured bank snapshot, for persisting it across sessions. Null if never seen. */
@@ -1213,7 +1213,7 @@ import static gps.transport.TransportType.*;
     }
 
     static void remapPohDestinations(Map<Integer, Set<Transport>> transports) {
-        int pohLanding = WorldPointUtil.packWorldPoint(1923, 5709, 0);
+        int pohLanding = PlayerOwnedHouse.LANDING;
         for (var transportSet : transports.values()) {
             for (var transport : transportSet) {
                 int destination = transport.getDestination();
@@ -1349,7 +1349,7 @@ import static gps.transport.TransportType.*;
                 : travelOptionName(type) + " are off (Travel options)";
         }
         if (TELEPORTATION_PORTAL_POH.equals(type) && !pohPortalBuilt(transport))
-            return pohBuiltPortals == null ? "Enter your house once to detect its portals"
+            return pohBuiltPortals == null ? "Rescan your house to confirm its portals"
                 : isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
         boolean inHouse = PlayerOwnedHouse.isInside(unpackWorldX(transport.getOrigin()), unpackWorldY(transport.getOrigin()))
             || PlayerOwnedHouse.isInside(unpackWorldX(transport.getDestination()),
@@ -1503,11 +1503,11 @@ import static gps.transport.TransportType.*;
      * The house scan's verdict on a house portal row: a chamber portal is built when its object was
      * seen, a nexus row needs the nexus seen (its teleports are the row's own varbits). Before the
      * first scan a chamber holds three of some forty portals, so none is assumed; the nexus rows
-     * keep their varbits, and with auto-detect off (no scan ever runs) every row stays.
+     * use their own slot varbits until a personal scan confirms the furniture.
      */
     private boolean pohPortalBuilt(Transport transport) {
         if (pohBuiltPortals == null)
-            return isNexusRow(transport) || !ConfigOverrides.override("pohSmartDetect", config.pohSmartDetect());
+            return isNexusRow(transport);
         if (isNexusRow(transport)) return pohNexus;
         Integer id = objectIdOf(transport);
         return id != null && pohBuiltPortals.contains(id);
@@ -1567,14 +1567,10 @@ import static gps.transport.TransportType.*;
         if (objectInfo == null) return false;
 
         // Check if this is a mounted item (glory, xeric's, digsite, mythical cape)
-        boolean isMountedGlory = objectInfo.contains("Amulet of Glory");
-        boolean isMountedItem = isMountedGlory || objectInfo.contains("Xeric's Talisman") || objectInfo.contains("Digsite") ||
+        boolean isMountedItem = objectInfo.contains("Amulet of Glory") || objectInfo.contains("Xeric's Talisman") || objectInfo.contains("Digsite") ||
             objectInfo.contains("Mythical cape");
 
         if (isMountedItem) {
-            // If mounted glory and ornate jewellery box is enabled, skip the glory
-            // because the ornate box already covers all 4 destinations with correct prefixes
-            if (isMountedGlory && JewelleryBoxTier.ORNATE.equals(pohJewelleryBoxTier)) return false;
             // Per-mount choice is an UNLOCK, not structure: the row stays in the catalog with a
             // lock (see mountBuilt), so nothing vanishes when a mount is unticked.
             return usePohMountedItems;

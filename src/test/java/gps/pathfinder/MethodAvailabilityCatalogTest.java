@@ -109,6 +109,18 @@ public class MethodAvailabilityCatalogTest
 	}
 
 	@Test
+	public void anEmptyLiveBankReplacesAStoredTeleportItem()
+	{
+		PathfinderConfig base = new TestPathfinderConfig(client, config);
+		base.setBankSnapshot(new Item[]{new Item(COWBELL_AMULET, 1)});
+		PathfinderConfig routes = refreshedPlanningCopy(base);
+		base.setBankSnapshot(new Item[0]);
+		routes.refresh();
+		Map<TeleportMethod, MethodAvailability> catalog = routes.getMethodAvailability();
+		assertEquals(MethodAvailability.MISSING_ITEM, catalog.get(cowbellMethod(catalog)));
+	}
+
+	@Test
 	public void itemNowhereClassifiesMissingItem()
 	{
 		Map<TeleportMethod, MethodAvailability> catalog =

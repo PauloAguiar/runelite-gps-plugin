@@ -63,9 +63,13 @@ import net.runelite.client.*;
         snapshot.put("bankRestored", plugin.isBankRestored());
         // Smart-detection state, for diagnosing "GPS didn't notice my house/trees" reports.
         snapshot.put("pohSceneLoaded", PlayerOwnedHouse.isHouseScene(client.getTopLevelWorldView()));
+        snapshot.put("pohMappedRoomsLoaded", PlayerOwnedHouse.houseChunksLoaded(client.getTopLevelWorldView()));
         snapshot.put("pohScanned", plugin.isPohScanned());
         snapshot.put("pohNexusDestinations", plugin.nexusDestinations());
+        snapshot.put("pohNexusMenuOpen", PohNexus.menuOpen(client));
         snapshot.put("pohRescanConfirmed", plugin.pohDetection().isConfirmed());
+        snapshot.put("pohRescannedThisVisit", plugin.pohDetection().isConfirmedHere());
+        snapshot.put("pohRescanMessage", plugin.pohDetection().rescanMessage());
         snapshot.put("pohObeliskEnabled", plugin.configValue("usePohObelisk", Boolean.class));
         Map<String, Boolean> mounts = new LinkedHashMap<>();
         for (PohMount mount : PohMount.values()) mounts.put(mount.label, plugin.configValue(mount.key, Boolean.class));

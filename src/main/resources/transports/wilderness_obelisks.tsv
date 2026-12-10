@@ -1,4 +1,4 @@
-# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Duration	Display info
+# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Duration	Display info	Varbits
 # Level 13 Wilderness - South-east of Ferox Enclave							
 3155 3619 0		Activate Obelisk 14829					
 3155 3620 0		Activate Obelisk 14829					
@@ -60,21 +60,21 @@
 3308 3916 0		Activate Obelisk 14831					
 3308 3917 0		Activate Obelisk 14831					
 # Player Owned House							
-1888 5717 0		Activate Obelisk 31554	80 Construction			3	
+1888 5717 0		Activate Obelisk 31554				3
 # Level 13 Wilderness - South-east of Ferox Enclave							
-	3156 3620 0					3	1: Level 13 Wilderness
+	3156 3620 0					3	1: Level 13 Wilderness	4509=1
 							
 # Level 19 Wilderness - East of Graveyard of Shadows							
-	3227 3667 0					3	2: Level 19 Wilderness
+	3227 3667 0					3	2: Level 19 Wilderness	4509=1
 							
 # Level 27 Wilderness -  North of Bandit Camp							
-	3035 3732 0					3	3: Level 27 Wilderness
+	3035 3732 0					3	3: Level 27 Wilderness	4509=1
 							
 # Level 35 Wilderness -  South of Lava Maze							
-	3106 3794 0					3	4: Level 35 Wilderness
+	3106 3794 0					3	4: Level 35 Wilderness	4509=1
 							
 # Level 44 Wilderness -  West of Lava Maze							
-	2980 3866 0					3	5: Level 44 Wilderness
+	2980 3866 0					3	5: Level 44 Wilderness	4509=1
 							
 # Level 50 Wilderness - South-east of Rogues' Castle							
-	3307 3916 0					3	6: Level 50 Wilderness
+	3307 3916 0					3	6: Level 50 Wilderness	4509=1

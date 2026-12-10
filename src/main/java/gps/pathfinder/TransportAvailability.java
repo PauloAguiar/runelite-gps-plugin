@@ -145,7 +145,7 @@ public final class TransportAvailability {
         }
 
         void remapPohTransports() {
-            int pohLanding = WorldPointUtil.packWorldPoint(1923, 5709, 0);
+            int pohLanding = PlayerOwnedHouse.LANDING;
             List<Transport> pohTransports = new ArrayList<>();
 
             for (int origin : transportsByOrigin.keys()) {

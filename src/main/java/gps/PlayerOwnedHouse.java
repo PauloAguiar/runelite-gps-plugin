@@ -16,6 +16,8 @@ import static gps.transport.TransportType.*;
  * the exit-transport label for a route that ends inside, and the live scene scanned for furniture.
  */
 public final class PlayerOwnedHouse {
+    /** The virtual tile from which the route graph offers the house's confirmed exits. */
+    public static final int LANDING = WorldPointUtil.packWorldPoint(1923, 5709, 0);
     // The POH model area (the transport data's y 5696 band) route tiles use. MIN_X is 1856 to
     // exclude the Daddy's Home miniquest area.
     private static final int MIN_X = 1856;
@@ -88,7 +90,8 @@ public final class PlayerOwnedHouse {
             if (objInfo != null && objInfo.contains("Digsite")) return "Digsite Pendant: " + exitInfo;
             return "Jewelry Box: " + exitInfo;
         }
-        if (TELEPORTATION_PORTAL_POH.equals(exitType)) return "Nexus: " + exitInfo;
+        // The transport label already identifies a chamber portal or a specific nexus destination.
+        if (TELEPORTATION_PORTAL_POH.equals(exitType)) return exitInfo;
         if (FAIRY_RING.equals(exitType)) return "Fairy Ring " + exitInfo;
         if (SPIRIT_TREE.equals(exitType)) return "Spirit Tree: " + exitInfo;
         if (WILDERNESS_OBELISK.equals(exitType)) return "Obelisk: " + exitInfo;
@@ -96,11 +99,15 @@ public final class PlayerOwnedHouse {
     }
 
     /** What the furniture detection reads from a loaded scene. */
-    static PohDetectionService.Scene scene(WorldView worldView) {
+    static PohDetectionService.Scene scene(WorldView worldView, BooleanSupplier guestNexus) {
         return new PohDetectionService.Scene() {
             @Override public boolean isHouse() {
                 return isHouseScene(worldView);
             }
+
+            @Override public boolean roomsLoaded() { return houseChunksLoaded(worldView); }
+
+            @Override public boolean guestNexus() { return guestNexus.getAsBoolean(); }
 
             @Override public boolean isInstance() {
                 return worldView != null && worldView.isInstance();
@@ -114,6 +121,42 @@ public final class PlayerOwnedHouse {
                 return sceneObjectIds(worldView);
             }
         };
+    }
+
+    /** A mapped house chunk with no scene tiles is still loading, even if the entrance is already visible. */
+    static boolean houseChunksLoaded(WorldView view) {
+        if (view == null || view.getScene() == null) return false;
+        int[][][] chunks = view.getInstanceTemplateChunks();
+        Tile[][][] tiles = view.getScene().getTiles();
+        if (chunks == null || tiles == null) return false;
+        boolean found = false;
+        for (int floor = 0; floor < chunks.length; floor++) {
+            if (chunks[floor] == null) continue;
+            for (int x = 0; x < chunks[floor].length; x++) {
+                int[] column = chunks[floor][x];
+                if (column == null) continue;
+                for (int y = 0; y < column.length; y++) {
+                    int chunk = column[y];
+                    if (chunk == -1) continue;
+                    int region = (WorldPointUtil.unpackChunkTemplateX(chunk) >> 6) * 256 + (WorldPointUtil.unpackChunkTemplateY(chunk) >> 6);
+                    if (!TEMPLATE_REGIONS.contains(region)) continue;
+                    found = true;
+                    if (floor >= tiles.length || !chunkHasTiles(tiles[floor], x * Constants.CHUNK_SIZE, y * Constants.CHUNK_SIZE)) return false;
+                }
+            }
+        }
+        return found;
+    }
+
+    private static boolean chunkHasTiles(Tile[][] floor, int startX, int startY) {
+        if (floor == null) return false;
+        for (int x = startX; x < startX + Constants.CHUNK_SIZE && x < floor.length; x++) {
+            Tile[] column = floor[x];
+            if (column == null) continue;
+            for (int y = startY; y < startY + Constants.CHUNK_SIZE && y < column.length; y++)
+                if (column[y] != null) return true;
+        }
+        return false;
     }
 
     /** The tile walk includes mounted wall decorations and floor-standing cape hangers. */

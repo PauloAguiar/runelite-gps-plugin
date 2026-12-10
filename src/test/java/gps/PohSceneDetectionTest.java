@@ -32,6 +32,22 @@ public class PohSceneDetectionTest
 	}
 
 	@Test
+	public void aMappedRoomWithoutAnyTilesMakesTheHouseIncomplete()
+	{
+		WorldView view = instanceWithRegions(7534);
+		Scene scene = Mockito.mock(Scene.class);
+		Mockito.when(view.getScene()).thenReturn(scene);
+		int room = (29 * 8 << 14) | (110 * 8 << 3);
+		Mockito.when(view.getInstanceTemplateChunks()).thenReturn(new int[][][]{{{room, room, -1}}});
+		Tile[][][] tiles = new Tile[1][8][16];
+		tiles[0][2][2] = Mockito.mock(Tile.class);
+		Mockito.when(scene.getTiles()).thenReturn(tiles);
+		assertFalse(PlayerOwnedHouse.houseChunksLoaded(view));
+		tiles[0][2][9] = Mockito.mock(Tile.class);
+		assertTrue(PlayerOwnedHouse.houseChunksLoaded(view));
+	}
+
+	@Test
 	public void wallFurnitureIsReadEvenOnTilesWithoutGameObjects()
 	{
 		WorldView view = instanceWithRegions(7534);
@@ -45,7 +61,7 @@ public class PohSceneDetectionTest
 		Mockito.when(tile.getWallObject()).thenReturn(wall);
 		Mockito.when(decoration.getId()).thenReturn(13523);
 		Mockito.when(wall.getId()).thenReturn(33420);
-		assertEquals(Set.of(13523, 33420), PlayerOwnedHouse.scene(view).objectIds());
+		assertEquals(Set.of(13523, 33420), PlayerOwnedHouse.scene(view, () -> false).objectIds());
 	}
 
 	@Test

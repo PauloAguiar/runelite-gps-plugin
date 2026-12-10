@@ -20,6 +20,20 @@ import static org.mockito.Mockito.when;
 public class PohFurnitureSettingsTest
 {
 	@Test
+	public void automaticModeRequiresCharacterEvidenceBeforeAdvertisingLegacyDefaults()
+	{
+		ShortestPathConfig config = mock(ShortestPathConfig.class);
+		when(config.pohSmartDetect()).thenReturn(true);
+		when(config.usePohObelisk()).thenReturn(true);
+		when(config.pohMountGlory()).thenReturn(true);
+		when(config.pohJewelleryBoxTier()).thenReturn(JewelleryBoxTier.ORNATE);
+		PohFurnitureSettings furniture = new PohFurnitureSettings(config, mock(ConfigManager.class));
+		assertFalse(furniture.obelisk());
+		assertFalse(furniture.mounted(PohMount.GLORY));
+		assertEquals(JewelleryBoxTier.NONE, furniture.jewelleryBoxTier());
+	}
+
+	@Test
 	public void characterChoicesShadowLegacySettingsOnlyForTheCharacterWhoSetThem()
 	{
 		ShortestPathConfig old = mock(ShortestPathConfig.class);

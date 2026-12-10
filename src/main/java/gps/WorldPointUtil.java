@@ -264,9 +264,9 @@ public class WorldPointUtil {
 
     private static int unpackChunkRotation(int chunkData) { return chunkData >> 1 & 0x3; }
 
-    private static int unpackChunkTemplateY(int chunkData) { return (chunkData >> 3 & 0x7FF) * CHUNK_SIZE; }
+    static int unpackChunkTemplateY(int chunkData) { return (chunkData >> 3 & 0x7FF) * CHUNK_SIZE; }
 
-    private static int unpackChunkTemplateX(int chunkData) { return (chunkData >> 14 & 0x3FF) * CHUNK_SIZE; }
+    static int unpackChunkTemplateX(int chunkData) { return (chunkData >> 14 & 0x3FF) * CHUNK_SIZE; }
 
     private static int unpackChunkTemplatePlane(int chunkData) { return chunkData >> 24 & 0x3; }
 

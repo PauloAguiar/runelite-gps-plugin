@@ -45,7 +45,7 @@ public class PohMountSelectionTest
 		when(config.useTeleportationItems()).thenReturn(TeleportationItem.NONE);
 		when(config.usePoh()).thenReturn(true);
 		when(config.usePohMountedItems()).thenReturn(true);
-		// Below Ornate, so the mounted glory is not folded into the box.
+		// Use a basic box for the independent mount tests.
 		when(config.pohJewelleryBoxTier()).thenReturn(JewelleryBoxTier.BASIC);
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(client.getClientThread()).thenAnswer(i -> Thread.currentThread());
@@ -73,6 +73,14 @@ public class PohMountSelectionTest
 			}
 		}
 		return null;
+	}
+
+	@Test
+	public void anOrnateBoxDoesNotHideAGloryThatIsAlsoMounted()
+	{
+		when(config.pohJewelleryBoxTier()).thenReturn(JewelleryBoxTier.ORNATE);
+		Map<TeleportMethod, MethodAvailability> availability = planning(true, false, false, false).getMethodAvailability();
+		assertEquals(MethodAvailability.AVAILABLE, availability.get(mount(availability, "Amulet of glory")));
 	}
 
 	@Test

@@ -39,8 +39,8 @@ import net.runelite.client.config.*;
     boolean isRestored() { return restored; }
 
     /** Plugin start with the bank already populated this session: adopt it, nothing to stage. */
-    void adoptLive(ItemContainer liveBank) {
-        if (liveBank != null && liveBank.getItems().length > 0) {
+    void adoptLive(ItemContainer liveBank, boolean interfaceOpen) {
+        if (liveBank != null && (interfaceOpen || liveBank.getItems().length > 0)) {
             pathfinderConfig.bank = liveBank;
             pathfinderConfig.setBankSnapshot(liveBank.getItems());
             known = true;
@@ -52,10 +52,13 @@ import net.runelite.client.config.*;
      * live container once the interface closes) and stages the cross-session save with the
      * profile key of the moment. True on the first sight of the bank this session.
      */
-    boolean bankOpened(ItemContainer bank) {
+    boolean bankOpened(ItemContainer bank, boolean interfaceOpen) {
+        Item[] items = bank.getItems();
+        // The client may clear the live container after the interface closes.
+        if (items == null || (items.length == 0 && !interfaceOpen)) return false;
         pathfinderConfig.bank = bank;
-        pathfinderConfig.setBankSnapshot(bank.getItems());
-        boolean firstSight = !known;
+        pathfinderConfig.setBankSnapshot(items);
+        boolean firstSight = !known || restored;
         known = true;
         restored = false;
         if (rememberBank.getAsBoolean()) {
