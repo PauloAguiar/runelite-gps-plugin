@@ -15,13 +15,13 @@ final class BankDetour {
     /** A replaced destination: its targets, label, round-trip flag and world-map pin. */
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE) static final class Route {
         final Set<Integer> targets;
-        final String source;
+        final String source, placeName;
         final boolean roundTrip;
         final int marker;
 
         /** The route for a destination, or null when none is set. */
-        static Route of(Set<Integer> targets, String source, boolean roundTrip, int marker) {
-            return targets == null || targets.isEmpty() ? null : new Route(Set.copyOf(targets), source, roundTrip, marker);
+        static Route of(Set<Integer> targets, String source, String placeName, boolean roundTrip, int marker) {
+            return targets == null || targets.isEmpty() ? null : new Route(Set.copyOf(targets), source, placeName, roundTrip, marker);
         }
     }
 
@@ -61,12 +61,14 @@ final class BankDetour {
         return "nearest bank".equals(source) || "nearest bank (and back)".equals(source);
     }
 
-    static String headerLine(String source, Route pending, boolean roundTrip) {
+    static String headerLine(String source, String placeName, Route pending, boolean roundTrip) {
         if (pending != null) {
-            String then = pending.source != null ? "the route set by " + pending.source : "your route";
+            String then = pending.placeName;
+            if (then == null) then = pending.source == null ? "your route" : "the route set by " + pending.source;
             if (!isBankSource(source)) return "Stop at " + source + ", then " + then;
             return (roundTrip ? "Bank and back, then " : "Bank stop, then ") + then;
         }
+        if (placeName != null) return "To " + placeName;
         return source == null ? null : "Destination set by " + source;
     }
 

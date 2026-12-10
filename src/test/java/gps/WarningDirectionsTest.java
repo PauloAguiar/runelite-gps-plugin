@@ -186,8 +186,8 @@ public class WarningDirectionsTest
 			assertEquals(name, 1, portal.size());
 			if (i == 1) assertEquals(Set.of(tile(2953, 3224)), portal);
 		}
-		BankDetour.Route prior = BankDetour.Route.of(Set.of(tile(3212, 3424)), "map pin", false, WorldPointUtil.UNDEFINED);
-		assertEquals("Stop at balloon station, then the route set by map pin", BankDetour.headerLine("balloon station", prior, false));
+		BankDetour.Route prior = BankDetour.Route.of(Set.of(tile(3212, 3424)), "map pin", null, false, WorldPointUtil.UNDEFINED);
+		assertEquals("Stop at balloon station, then the route set by map pin", BankDetour.headerLine("balloon station", null, prior, false));
 	}
 
 	private static int tile(int x, int y)

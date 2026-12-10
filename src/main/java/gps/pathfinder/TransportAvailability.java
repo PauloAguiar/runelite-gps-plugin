@@ -29,6 +29,20 @@ import gps.transport.*;
         return kept.length == usableTeleports.length ? this : new TransportAvailability(transportsPacked, displayTransports, kept);
     }
 
+    /** Tests the exact transport row, including origin-specific unlocks and spellbook variants. */
+    public boolean contains(int origin, Transport row) {
+        Transport[] candidates = row.getOrigin() == Transport.UNDEFINED_ORIGIN ? usableTeleports
+            : transportsPacked.getOrDefault(origin, EMPTY_TRANSPORTS);
+        for (var candidate : candidates) {
+            if (candidate == row) return true;
+            // Sailing legs to custom map pins are synthesized separately for each search mode.
+            if (row.isType(TransportType.SAILING) && candidate.isType(TransportType.SAILING)
+                && row.getDestination() == candidate.getDestination() && row.getDuration() == candidate.getDuration()
+                && Objects.equals(row.getDisplayInfo(), candidate.getDisplayInfo())) return true;
+        }
+        return false;
+    }
+
     /**
      * The transports that start at the given origin tile in the display view, or an empty array.
      */

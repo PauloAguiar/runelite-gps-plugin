@@ -37,15 +37,11 @@ final class NoticesView extends JPanel {
         return fullWidth(help);
     }
 
-    private static JButton actionButton(String label, Runnable action) {
-        JButton button = subtleButton(new JButton(label));
-        button.addActionListener(event -> action.run());
-        return button;
-    }
+    static JPanel warning(String key, Runnable action) { return warning(key, action, null); }
 
-    static JPanel warning(String key, Runnable action) {
+    private static JPanel warning(String key, Runnable action, JComponent sideControl) {
         String[] row = TEXT.get(key);
-        JPanel panel = banner(Glyph.BANNER_WARNING.icon, row[1], row[2], BANNER_WARN_ACCENT);
+        JPanel panel = banner(Glyph.BANNER_WARNING.icon, sidebarText("warningText", escapeHtml(row[1]), row[2]), BANNER_WARN_ACCENT, sideControl);
         if (action != null) panel.add(actionButton(row[3], action), BorderLayout.SOUTH);
         return fullWidth(panel);
     }
@@ -129,7 +125,7 @@ final class NoticesView extends JPanel {
             plugin.getUnreachableCause() == AlternativeRoutesService.UnreachableCause.MISSING_UNLOCKS,
             hasTarget, showingArrival, arrivalImmediate,
             plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING);
-        if (status != null) add(banner(status.kind.icon, status.text, status.kind.accent));
+        if (status != null) add(banner(status.kind.icon, status.text, status.kind.accent, null));
 
         // The sync hints (house, spirit trees, balloon logs) live here at the top: inside their
         // (collapsed) sections they were easy to miss.
@@ -138,7 +134,7 @@ final class NoticesView extends JPanel {
         // Path plugin" option is on; with it off, quest steps silently never arrive. Dismissable
         // (the x persists via config) for users who prefer it that way.
         if (plugin.isQuestHelperPathingOff() && !plugin.getGpsConfig().questHelperBannerDismissed()) {
-            warnings.add(withDismiss(warning("quest", null), "questHelperBannerDismissed"));
+            warnings.add(warning("quest", null, dismissButton("questHelperBannerDismissed")));
         }
         if (plugin.isShortestPathConflict()) warnings.add(warning("conflict", null));
         if (!calculating && hasTarget && plugin.isRouteListStale()) warnings.add(warning("refresh", plugin::recomputeAlternatives));
@@ -188,23 +184,12 @@ final class NoticesView extends JPanel {
      * Adds a small persistent-dismiss x to a banner's right edge: clicking writes the given
      * boolean config key and the next render drops the banner for good.
      */
-    private JPanel withDismiss(JPanel banner, String dismissedConfigKey) {
+    private JButton dismissButton(String dismissedConfigKey) {
         var close = subtleButton(new JButton(Glyph.CROSS_DIM.icon));
-        close.setBorder(new EmptyBorder(0, 4, 0, 2));
+        pad(close, 0, 4, 0, 2);
         close.setToolTipText("Dismiss permanently");
         close.getAccessibleContext().setAccessibleName("Dismiss permanently");
         close.addActionListener(e -> plugin.setPanelConfig(dismissedConfigKey, true));
-        // The x eats ~18px of the CENTER label's fixed HTML width: renarrow the text or its last
-        // word clips under the button (screenshot report: 'plugin' became 'plu').
-        for (var comp : banner.getComponents()) {
-            if (comp instanceof JLabel && ((JLabel) comp).getText() != null && ((JLabel) comp).getText().startsWith("<html>")) {
-                JLabel text = (JLabel) comp;
-                text.setText(text.getText().replace("width:" + BANNER_TEXT_WIDTH + "px", "width:" + (BANNER_TEXT_WIDTH - 18) + "px"));
-            }
-        }
-        banner.add(verticallyCentered(close), BorderLayout.EAST);
-        // The narrower text may wrap one line further: recompute the height cap.
-        banner.setMaximumSize(new Dimension(Integer.MAX_VALUE, banner.getPreferredSize().height));
-        return banner;
+        return close;
     }
 }

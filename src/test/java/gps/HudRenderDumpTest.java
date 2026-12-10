@@ -33,8 +33,9 @@ public class HudRenderDumpTest
 		RouteDirectionsOverlay overlay = new RouteDirectionsOverlay(Mockito.mock(Client.class), plugin);
 		// Plain, an ordinary destination line, and a bank trip that will resume a route.
 		String[][] cases = {{"plain", null}, {"source", "Destination set by Slayer gear advisor"},
-			{"detour", BankDetour.headerLine("nearest bank",
-				BankDetour.Route.of(java.util.Set.of(1), "map pin", false, WorldPointUtil.UNDEFINED), false)}};
+			{"place", BankDetour.headerLine("search", "Dwarven Mine", null, false)},
+			{"detour", BankDetour.headerLine("nearest bank", null,
+				BankDetour.Route.of(java.util.Set.of(1), "map pin", null, false, WorldPointUtil.UNDEFINED), false)}};
 		for (String[] variant : cases)
 		{
 			Mockito.when(plugin.getDestinationLine()).thenReturn(variant[1]);

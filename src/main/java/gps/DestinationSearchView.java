@@ -462,10 +462,7 @@ final class DestinationSearchView extends JPanel {
     private void selectEntry(Entry entry) {
         Entry resolved = withTiles(entry);
         if (resolved.nearest != null) plugin.goToNearest(resolved.nearest);
-        else if (resolved.tiles.size() > 1)
-            // A named amenity (Falador Bank: every booth): the nearest of its tiles, like "nearest X".
-            plugin.setNearestCategory(resolved.tiles, resolved.name);
-        else plugin.setDestination(entry.packedPosition, "search");
+        else plugin.routeToPlace(resolved);
         if (entry.nearest == null) plugin.recordSearchSelection(entry);
         // Clearing the text re-renders the popup with the recent list; a selection should end the
         // interaction instead.

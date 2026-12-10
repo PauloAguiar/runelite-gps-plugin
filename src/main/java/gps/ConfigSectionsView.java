@@ -204,12 +204,6 @@ import static net.runelite.client.ui.ColorScheme.*;
         return found;
     }
 
-    private static JButton actionButton(String label, Runnable action) {
-        var button = subtleButton(new JButton(label));
-        button.addActionListener(e -> action.run());
-        return fullWidth(button);
-    }
-
     private static JButton scanButton(String label, boolean pending, String tip, Runnable action) {
         var scan = actionButton(pending ? "Scanning house..." : label, action);
         scan.setIcon(pending ? Glyph.BANNER_BUSY.icon : Glyph.HOUSE.icon);

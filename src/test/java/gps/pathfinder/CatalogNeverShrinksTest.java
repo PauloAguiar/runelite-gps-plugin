@@ -93,7 +93,13 @@ public class CatalogNeverShrinksTest
 		TeleportMethod box = first(availability, TransportType.TELEPORTATION_BOX, null);
 		assertTrue("a house method is still listed", box != null);
 		assertEquals(MethodAvailability.LOCKED, availability.get(box));
-		assertEquals("House is off (House section)", off.getMethodAvailabilityDetail().get(box));
+		availability.forEach((method, status) -> {
+			if (method.getType() == TransportType.TELEPORTATION_BOX)
+			{
+				assertEquals(method.label(), MethodAvailability.LOCKED, status);
+				assertEquals(method.label(), "House is off (House section)", off.getMethodAvailabilityDetail().get(method));
+			}
+		});
 	}
 
 	@Test

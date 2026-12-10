@@ -1,12 +1,9 @@
 package gps;
 
-import com.google.gson.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import net.runelite.client.config.*;
 
 /**
  * The ranking preferences (plan step L14, out of the plugin class): per-method tiers (see
@@ -15,15 +12,15 @@ import net.runelite.client.config.*;
  * not a tier here: it lives in the plugin's exclusion set (it affects the search) and reads back
  * as EXCLUDED, a mask over the stored tier so re-including restores the user's tuning.
  */
-@Slf4j @RequiredArgsConstructor final class RoutePreferences {
+@RequiredArgsConstructor final class RoutePreferences {
     static final String CONFIG_KEY_PRIORITIES = "methodPriorities";
     static final String CONFIG_KEY_WALK_PREFERENCE = "walkPreferenceSeconds";
     static final String CONFIG_KEY_BANK_PREFERENCE = "bankPreferenceSeconds";
 
     /** One serialized priority entry (method identity + tier), for the config JSON. */
-    private static final class PriorityEntry {
-        TeleportMethod method;
-        MethodPriority priority;
+    @RequiredArgsConstructor private static final class PriorityEntry {
+        final TeleportMethod method;
+        final MethodPriority priority;
     }
 
     // Method -> ranking-bias tier. EXCLUDED and NORMAL never appear here.
@@ -31,10 +28,7 @@ import net.runelite.client.config.*;
     // The plugin's live exclusion set, read for the EXCLUDED mask.
     private final Set<TeleportMethod> exclusions;
     private final BooleanSupplier keepSailingFirst;
-    // Suppliers: the plugin's injected services arrive after its fields initialise.
-    private final Supplier<ConfigManager> configManager;
-    private final Supplier<Gson> gson;
-    private final String configGroup;
+    private final ChoiceStore store;
 
     private volatile int walkPreferenceSeconds;
     private volatile int bankPreferenceSeconds;
@@ -57,7 +51,7 @@ import net.runelite.client.config.*;
     int walkPreferenceSeconds() { return walkPreferenceSeconds; }
 
     void setWalkPreferenceSeconds(int seconds) {
-        configManager.get().setConfiguration(configGroup, CONFIG_KEY_WALK_PREFERENCE, seconds);
+        store.saveSeconds(CONFIG_KEY_WALK_PREFERENCE, seconds);
         walkPreferenceSeconds = seconds;
     }
 
@@ -65,7 +59,7 @@ import net.runelite.client.config.*;
     int bankPreferenceSeconds() { return bankPreferenceSeconds; }
 
     void setBankPreferenceSeconds(int seconds) {
-        configManager.get().setConfiguration(configGroup, CONFIG_KEY_BANK_PREFERENCE, seconds);
+        store.saveSeconds(CONFIG_KEY_BANK_PREFERENCE, seconds);
         bankPreferenceSeconds = seconds;
     }
 
@@ -85,7 +79,8 @@ import net.runelite.client.config.*;
 
     /** Keep the fastest usable recommendation first. Apply arrival and preference ordering to the remaining options. */
     private Comparator<RouteOption> effectiveOrder() {
-        return Comparator.comparing(RouteOption::isUsableNow).reversed()
+        return Comparator.comparing(RouteOption::isRecommended).reversed()
+            .thenComparing(r -> !r.isUsableNow())
             .thenComparingInt(r -> r.isReached() ? 0 : 1)
             // At the helm, routes that STAY ON THE WATER outrank disembark-and-teleport chains
             // (capture 20260829-204334: every offer abandoned the boat at the nearest mooring
@@ -103,46 +98,20 @@ import net.runelite.client.config.*;
     }
 
     private void save() {
-        try {
-            List<PriorityEntry> entries = new ArrayList<>();
-            for (var e : priorities.entrySet()) {
-                var entry = new PriorityEntry();
-                entry.method = e.getKey();
-                entry.priority = e.getValue();
-                entries.add(entry);
-            }
-            configManager.get().setConfiguration(configGroup, CONFIG_KEY_PRIORITIES, gson.get().toJson(entries));
-        }
-        catch (Exception e) {
-            log.warn("Failed to save method priorities", e);
-        }
+        List<PriorityEntry> entries = new ArrayList<>();
+        priorities.forEach((method, tier) -> entries.add(new PriorityEntry(method, tier)));
+        store.saveJson(CONFIG_KEY_PRIORITIES, entries);
     }
 
-    /** Loads the persisted tiers and biases (plugin start). */
+    /** Loads the persisted tiers and biases at plugin start or profile change. */
     void load() {
-        ConfigManager manager = configManager.get();
         priorities.clear();
-        try {
-            String json = manager.getConfiguration(configGroup, CONFIG_KEY_PRIORITIES);
-            if (json != null && !json.isEmpty()) {
-                PriorityEntry[] saved = gson.get().fromJson(json, PriorityEntry[].class);
-                if (saved != null) {
-                    for (var entry : saved) {
-                        if (entry != null && entry.method != null && entry.method.getType() != null
-                            && entry.priority != null && entry.priority != MethodPriority.NORMAL
-                            && entry.priority != MethodPriority.EXCLUDED) {
-                            priorities.put(entry.method, entry.priority);
-                        }
-                    }
-                }
-            }
+        for (var entry : store.loadList(CONFIG_KEY_PRIORITIES, PriorityEntry[].class)) {
+            if (entry != null && entry.method != null && entry.method.getType() != null && entry.priority != null
+                && entry.priority != MethodPriority.NORMAL && entry.priority != MethodPriority.EXCLUDED)
+                priorities.put(entry.method, entry.priority);
         }
-        catch (Exception e) {
-            log.warn("Failed to load method priorities", e);
-        }
-        Integer walk = manager.getConfiguration(configGroup, CONFIG_KEY_WALK_PREFERENCE, Integer.class);
-        walkPreferenceSeconds = walk != null ? walk : 0;
-        Integer bank = manager.getConfiguration(configGroup, CONFIG_KEY_BANK_PREFERENCE, Integer.class);
-        bankPreferenceSeconds = bank != null ? bank : 0;
+        walkPreferenceSeconds = store.seconds(CONFIG_KEY_WALK_PREFERENCE);
+        bankPreferenceSeconds = store.seconds(CONFIG_KEY_BANK_PREFERENCE);
     }
 }

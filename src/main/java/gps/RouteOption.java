@@ -124,6 +124,7 @@ import gps.pathfinder.*;
 
     public List<Transport> getBankTransports() { return bankTransports == null ? List.of() : bankTransports; }
 
+    private boolean recommended;
     private boolean usableNow;
     private boolean oncePacked;
     @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
@@ -135,26 +136,28 @@ import gps.pathfinder.*;
 
     boolean needsHost() { return methods.contains(HostedHouse.BOARD_ENTRY); }
 
-    // Set once on the owned-items search's result, before publishing it to listeners.
+    void markRecommended() { recommended = true; markUsableNow(); }
+
+    int etaSeconds() { return (int) Math.ceil(totalCost * CostUnits.SECONDS_PER_UNIT); }
+
     void markUsableNow() { usableNow = true; }
 
     void markOncePacked() { oncePacked = true; }
 
-    List<RouteOption> aheadOf(List<RouteOption> alternatives) {
-        List<RouteOption> page = new ArrayList<>();
-        page.add(this);
-        for (var route : alternatives) {
-            if (!sameJourney(route)) page.add(route);
-        }
-        return page;
+    boolean sameJourney(RouteOption other) {
+        return methods.equals(other.methods) && sameItinerary(other);
     }
 
-    private boolean sameJourney(RouteOption other) {
-        if (totalCost != other.totalCost || rawCost != other.rawCost || turnaroundIndex != other.turnaroundIndex || !methods.equals(other.methods)
-            || !methodEdgeIndexes.equals(other.methodEdgeIndexes) || path.size() != other.path.size()) return false;
+    /** Compares every leg except the method identities, which each caller matches separately. */
+    boolean sameItinerary(RouteOption other) {
+        if (totalCost != other.totalCost || rawCost != other.rawCost || reached != other.reached
+            || turnaroundIndex != other.turnaroundIndex || !methodEdgeIndexes.equals(other.methodEdgeIndexes)
+            || !methodDurations.equals(other.methodDurations) || path.size() != other.path.size()) return false;
         for (int i = 0; i < path.size(); i++) {
             PathStep a = path.get(i), b = other.path.get(i);
-            if (a.getPackedPosition() != b.getPackedPosition() || a.getCost() != b.getCost() || a.isBankVisited() != b.isBankVisited()) return false;
+            if (a.getPackedPosition() != b.getPackedPosition() || a.getCost() != b.getCost()
+                || a.isBankVisited() != b.isBankVisited() || a.isWalking() != b.isWalking() || a.getWaitTicks() != b.getWaitTicks()
+                || (a.getTransport() != b.getTransport() && !methodEdgeIndexes.contains(i))) return false;
         }
         return true;
     }

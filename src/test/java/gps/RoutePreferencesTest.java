@@ -59,7 +59,7 @@ public class RoutePreferencesTest
 	private RoutePreferences preferences(Map<TeleportMethod, MethodPriority> priorities, int walkPreferenceSeconds)
 	{
 		RoutePreferences preferences = new RoutePreferences(exclusions, () -> keepSailing,
-			() -> configManager, Gson::new, GROUP);
+			new ChoiceStore(() -> configManager, Gson::new, GROUP));
 		priorities.forEach(preferences::setTier);
 		preferences.setWalkPreferenceSeconds(walkPreferenceSeconds);
 		return preferences;
@@ -213,6 +213,26 @@ public class RoutePreferencesTest
 	}
 
 	@Test
+	public void dwarvenMineShowsOneFasterOwnedShortcutBelowTheReadyJewelleryBox()
+	{
+		RoutePreferences preferences = preferences(Map.of(), 0);
+		RouteOption box = route(80); // 24s to Dwarven Mine
+		box.markRecommended();
+		RouteOption ready = route(140); // 42s via another built fixture
+		ready.markUsableNow();
+		RouteOption lassar = route(70, new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Lassar tablet", 1));
+		lassar.markOncePacked(); // 21s after packing
+		RouteOption otherPacked = route(75);
+		otherPacked.markOncePacked();
+		RouteOption unowned = route(40);
+		RouteOption stopsShort = route(35);
+		stopsShort.markOncePacked();
+		var routes = preferences.sorted(List.of(unowned, otherPacked, ready, stopsShort, lassar, box));
+		OwnedRoutes.showFasterPackedShortcut(routes, r -> r != stopsShort);
+		assertEquals(List.of(box, lassar, ready), routes.subList(0, 3));
+	}
+
+	@Test
 	public void atTheHelmPureSailRanksFirstDespiteCost()
 	{
 		TeleportMethod sail = new TeleportMethod(TransportType.SAILING,
@@ -291,7 +311,7 @@ public class RoutePreferencesTest
 		when(configManager.getConfiguration(GROUP, RoutePreferences.CONFIG_KEY_PRIORITIES)).thenReturn(json.getValue());
 		when(configManager.getConfiguration(GROUP, RoutePreferences.CONFIG_KEY_WALK_PREFERENCE, Integer.class)).thenReturn(15);
 		when(configManager.getConfiguration(GROUP, RoutePreferences.CONFIG_KEY_BANK_PREFERENCE, Integer.class)).thenReturn(-5);
-		RoutePreferences loaded = new RoutePreferences(exclusions, () -> keepSailing, () -> configManager, Gson::new, GROUP);
+		RoutePreferences loaded = new RoutePreferences(exclusions, () -> keepSailing, new ChoiceStore(() -> configManager, Gson::new, GROUP));
 		loaded.load();
 		assertEquals(MethodPriority.PREFER_1, loaded.priorityOf(tab));
 		assertEquals("the removed tier did not persist", MethodPriority.NORMAL, loaded.priorityOf(fairy));

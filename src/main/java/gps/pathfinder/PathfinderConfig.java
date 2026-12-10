@@ -84,8 +84,6 @@ import static gps.transport.TransportType.*;
     /**
      * Bank tiles the player may use for path banking state (requirements satisfied). Rebuilt in {@link #refresh()}.
      */
-    private Set<Integer> accessibleBankTiles = Set.of();
-    // The same tiles keyed by primitive int for the per-expanded-tile hot-path check.
     private PrimitiveIntHashMap<Boolean> accessibleBankIndex = new PrimitiveIntHashMap<>(16);
     /**
      * Which transports are available for the current user configuration in the
@@ -93,8 +91,8 @@ import static gps.transport.TransportType.*;
      * - transportAvailabilityWithoutBank answers the question, which transport can a player take right now?
      * - transportAvailabilityWithBank answers the question, which transports can a player take if they visit a bank?
      */
-    private TransportAvailability transportAvailabilityWithoutBank;
-    private TransportAvailability transportAvailabilityWithBank;
+    private TransportAvailability transportAvailabilityWithoutBank = emptyAvailability();
+    private TransportAvailability transportAvailabilityWithBank = emptyAvailability();
     /**
      * Planning copies only: the availability built by the last client-thread {@link #refresh()}
      * with no exclusions and no extras. Since alt-routes exclusions only ever REMOVE entries, a
@@ -255,7 +253,7 @@ import static gps.transport.TransportType.*;
         // The toggle plus the spell's real requirements; the "All" family needs no term
         // here — the gate is possession-class and bypassItemPossession covers it there.
         assumeSummonBoat = config.sailingAssumeSummon() && boostedSkillLevelsAndMore[Skill.MAGIC.ordinal()] >= 56
-            && QuestState.FINISHED.equals(getQuestState(Quest.PANDEMONIUM));
+            && questFinished(Quest.PANDEMONIUM);
     }
 
     /**
@@ -356,8 +354,6 @@ import static gps.transport.TransportType.*;
         Map<Integer, Set<Transport>> loadedTransports = TransportLoader.loadAllFromResources();
         remapPohDestinations(loadedTransports);
         this.allTransports = flatten(loadedTransports);
-        this.transportAvailabilityWithoutBank = new TransportAvailability.Builder(allTransports.length).build();
-        this.transportAvailabilityWithBank = new TransportAvailability.Builder(allTransports.length).build();
         indexTransportOrigins();
         this.allDestinations = Destination.loadAllFromResources();
         this.filteredDestinations = filterDestinations(allDestinations);
@@ -376,8 +372,6 @@ import static gps.transport.TransportType.*;
         this.map = ThreadLocal.withInitial(() -> new CollisionMap(this.mapData));
         this.allTransports = flatten(allTransports);
         indexTransportOrigins();
-        this.transportAvailabilityWithoutBank = new TransportAvailability.Builder(this.allTransports.length).build();
-        this.transportAvailabilityWithBank = new TransportAvailability.Builder(this.allTransports.length).build();
         this.allDestinations = allDestinations;
         this.filteredDestinations = filteredDestinations;
         this.destinations = allDestinations;
@@ -395,22 +389,15 @@ import static gps.transport.TransportType.*;
         this.client = source.client;
         this.config = source.config;
         this.houseFurniture = source.houseFurniture;
-        this.checkedCharges = source.checkedCharges;
-        balloonStoredLogs = source.balloonStoredLogs;
+        copyDiscoveries(source);
         balloonSmartMode = source.balloonSmartMode;
-        fossilUnlocks = source.fossilUnlocks;
         this.transportTypeConfig = new TransportTypeConfig(source.transportTypeConfig);
         this.mapData = source.mapData;
         this.map = ThreadLocal.withInitial(() -> new CollisionMap(this.mapData));
         this.allTransports = source.allTransports;
-        this.pohBuiltPortals = source.pohBuiltPortals;
-        this.pohNexus = source.pohNexus;
-        this.hosted = source.hosted;
         this.pohPortalNames = source.pohPortalNames;
         this.housePortals.putAll(source.housePortals);
         this.transportOriginTiles.addAll(source.transportOriginTiles);
-        this.transportAvailabilityWithoutBank = new TransportAvailability.Builder(this.allTransports.length).build();
-        this.transportAvailabilityWithBank = new TransportAvailability.Builder(this.allTransports.length).build();
         this.allDestinations = source.allDestinations;
         this.filteredDestinations = source.filteredDestinations;
         this.destinations = source.allDestinations;
@@ -467,7 +454,6 @@ import static gps.transport.TransportType.*;
         copy.useSailing = useSailing;
         copy.isOnSailingBoat = isOnSailingBoat;
         copy.includeBankPath = includeBankPath;
-        copy.accessibleBankTiles = accessibleBankTiles;
         copy.accessibleBankIndex = accessibleBankIndex;
         copy.destinations = destinations;
         copy.leagueModeState = leagueModeState;
@@ -647,6 +633,8 @@ import static gps.transport.TransportType.*;
      */
     public Set<TeleportMethod> getMethodCatalog() { return new LinkedHashSet<>(methodAvailability.keySet()); }
 
+    private static TransportAvailability emptyAvailability() { return new TransportAvailability.Builder(0).build(); }
+
     public TransportAvailability getTransportAvailability(boolean bankVisited) {
         return bankVisited ? transportAvailabilityWithBank : transportAvailabilityWithoutBank;
     }
@@ -662,17 +650,18 @@ import static gps.transport.TransportType.*;
      */
     public boolean bankAccessible(int packedPosition) { return accessibleBankIndex.get(packedPosition) != null; }
 
+    /** House visits and item confirmations can arrive after the planning copy is created. */
+    private void copyDiscoveries(PathfinderConfig source) {
+        checkedCharges = source.checkedCharges;
+        balloonStoredLogs = source.balloonStoredLogs;
+        fossilUnlocks = source.fossilUnlocks;
+        pohBuiltPortals = source.pohBuiltPortals;
+        pohNexus = source.pohNexus;
+        hosted = source.hosted;
+    }
+
     public void refresh() {
-        // The house scan lands on the live config, restored at login or rescanned, after the
-        // route service's planning copy was made at startup: each refresh takes the current one.
-        if (planningSource != null) {
-            checkedCharges = planningSource.checkedCharges;
-            balloonStoredLogs = planningSource.balloonStoredLogs;
-            fossilUnlocks = planningSource.fossilUnlocks;
-            pohBuiltPortals = planningSource.pohBuiltPortals;
-            pohNexus = planningSource.pohNexus;
-            hosted = planningSource.hosted;
-        }
+        if (planningSource != null) copyDiscoveries(planningSource);
         calculationCutoffMillis = (long) config.calculationCutoff() * Constants.GAME_TICK_LENGTH;
         avoidWilderness = override("avoidWilderness", config.avoidWilderness());
         usePoh = override("usePoh", config.usePoh());
@@ -710,24 +699,15 @@ import static gps.transport.TransportType.*;
         // inventory + equipment only, or additionally the bank (routing through a bank to pick items
         // up). The "All" family bypasses possession via bypassItemPossession/planningMode instead.
         if (planningCopy && !bypassItemPossession) {
-            if (considerBank) {
-                // Bank items are resolved at read time (resolveBankItems): live container when it has
-                // contents, else the snapshot captured while the bank was open (own or the main
-                // config's) — the client can empty the live container once the interface closes.
-                includeBankPath = true;
-                transportTypeConfig.setTeleportationItemSetting(TeleportationItem.INVENTORY_AND_BANK);
-            }
-            else {
-                includeBankPath = false;
-                transportTypeConfig.setTeleportationItemSetting(TeleportationItem.INVENTORY);
-            }
+            includeBankPath = considerBank;
+            transportTypeConfig.setTeleportationItemSetting(considerBank ? TeleportationItem.INVENTORY_AND_BANK : TeleportationItem.INVENTORY);
         }
 
         if (GameState.LOGGED_IN.equals(client.getGameState())) {
             isOnSailingBoat = client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT) != 0;
 
             int farePercent = 100;
-            if (QuestState.FINISHED.equals(getQuestState(Quest.CABIN_FEVER))) farePercent /= 2;
+            if (questFinished(Quest.CABIN_FEVER)) farePercent /= 2;
             ItemContainer worn = client.getItemContainer(InventoryID.WORN);
             if (worn != null && worn.contains(ItemID.RING_OF_CHAROS_UNLOCKED)) farePercent /= 2;
             charterFarePercent = farePercent;
@@ -753,30 +733,13 @@ import static gps.transport.TransportType.*;
     private void refreshDestinations() { destinations = avoidWilderness ? filteredDestinations : allDestinations; }
 
     private void rebuildAccessibleBankTiles() {
-        Set<Integer> bankLocs = destinations.get("bank");
-        if (bankLocs == null) {
-            accessibleBankTiles = Set.of();
-            accessibleBankIndex = indexOf(accessibleBankTiles);
-            return;
-        }
-        if (!GameState.LOGGED_IN.equals(client.getGameState())) {
-            accessibleBankTiles = Set.copyOf(bankLocs);
-            accessibleBankIndex = indexOf(accessibleBankTiles);
-            return;
-        }
-        Set<Integer> acc = new HashSet<>(bankLocs.size());
-        for (var p : bankLocs) {
-            DestinationRequirements req = bankRequirements.getOrDefault(p, DestinationRequirements.EMPTY);
-            if (satisfiesBankDestinationRequirements(req)) acc.add(p);
-        }
-        accessibleBankTiles = Collections.unmodifiableSet(acc);
-        accessibleBankIndex = indexOf(accessibleBankTiles);
-    }
-
-    private static PrimitiveIntHashMap<Boolean> indexOf(Set<Integer> tiles) {
+        Set<Integer> tiles = destinations.getOrDefault("bank", Set.of());
         var index = new PrimitiveIntHashMap<Boolean>(Math.max(16, tiles.size() * 2));
-        for (int tile : tiles) index.put(tile, Boolean.TRUE);
-        return index;
+        boolean loggedIn = GameState.LOGGED_IN.equals(client.getGameState());
+        for (int tile : tiles) {
+            if (!loggedIn || satisfiesBankDestinationRequirements(bankRequirements.get(tile))) index.put(tile, true);
+        }
+        accessibleBankIndex = index;
     }
 
     /**
@@ -790,7 +753,7 @@ import static gps.transport.TransportType.*;
             if (boostedSkillLevelsAndMore[i] < need) return false;
         }
         for (var quest : dr.getQuests()) {
-            if (!QuestState.FINISHED.equals(getQuestState(quest))) return false;
+            if (!questFinished(quest)) return false;
         }
         for (var req : dr.getVarbits()) {
             if (!req.checkWith(client::getVarbitValue)) return false;
@@ -879,9 +842,10 @@ import static gps.transport.TransportType.*;
         int[] staves = BankPickupRequirements.fairyRingStaves(client);
         ringStaff = staves.length == 0 ? null : new TransportItems(new int[][]{null}, new int[][]{staves}, new int[][]{null}, new int[]{1});
         transportTypeConfig.disableUnless(FAIRY_RING, varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) > 39);
-        transportTypeConfig.disableUnless(GNOME_GLIDER, QuestState.FINISHED.equals(getQuestState(Quest.THE_GRAND_TREE)));
-        transportTypeConfig.disableUnless(MAGIC_MUSHTREE, QuestState.FINISHED.equals(getQuestState(Quest.BONE_VOYAGE)));
-        transportTypeConfig.disableUnless(SPIRIT_TREE, QuestState.FINISHED.equals(getQuestState(Quest.TREE_GNOME_VILLAGE)));
+        for (TransportType type : TransportType.values()) {
+            Quest gate = TransportTypePresentation.gateQuestOf(type);
+            if (gate != null) transportTypeConfig.disableUnless(type, questFinished(gate));
+        }
 
         var withoutBank = new TransportAvailability.Builder(allTransports.length);
         var withBank = new TransportAvailability.Builder(allTransports.length);
@@ -935,8 +899,8 @@ import static gps.transport.TransportType.*;
 
             if (!useTransport(transport)) continue;
 
-            boolean usableWithoutBank = bypassItemPossession || hasRequiredItems(transport, true, true, false, true);
-            boolean usableWithBank = bypassItemPossession || hasRequiredItems(transport, true, true, includeBankPath, true);
+            boolean usableWithoutBank = bypassItemPossession || hasRequiredItems(transport, false);
+            boolean usableWithBank = bypassItemPossession || hasRequiredItems(transport, includeBankPath);
             // Commutative mix of (row index, resolved destination) per admitted row and bank state.
             long rowKey = ((long) index << 32) ^ (transport.getDestination() & 0xffffffffL);
             if (usableWithoutBank) {
@@ -981,11 +945,11 @@ import static gps.transport.TransportType.*;
                 return (status == MethodAvailability.IN_BANK ? "In your bank: " : "Missing item: ") + items;
             }
             case LOCKED:
+                String structural = HostedHouse.isRoute(transport) ? null : structuralLockDetail(transport);
+                if (structural != null) return structural;
                 if (fossilLocked(transport)) return transport.getType() == MAGIC_MUSHTREE
                     ? "Use this mushtree on Fossil Island to confirm the destination" : "Confirm the Fossil Island pendant teleport in game";
-                String charge = chargeDetail(transport);
-                if (charge != null) return charge;
-                return structuralLockDetail(transport);
+                return chargeDetail(transport);
             default:
                 return null;
         }
@@ -1012,12 +976,12 @@ import static gps.transport.TransportType.*;
         // The type-level network gates (see classifyAvailability) come first: they block the whole
         // network even when the transport carries no quest requirement of its own.
         Quest typeQuest = TransportTypePresentation.gateQuestOf(transport.getType());
-        if (typeQuest != null && !QuestState.FINISHED.equals(getQuestState(typeQuest)))
+        if (typeQuest != null && !questFinished(typeQuest))
             missing.add(typeQuest.getName());
         if (FAIRY_RING.equals(transport.getType()) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
             missing.add("Fairy Tale II (partial)");
         for (var quest : transport.getQuests()) {
-            if (!QuestState.FINISHED.equals(getQuestState(quest)) && !missing.contains(quest.getName()))
+            if (!questFinished(quest) && !missing.contains(quest.getName()))
                 missing.add(quest.getName());
         }
         return missing.isEmpty() ? null : "Requires quest: " + String.join(", ", missing);
@@ -1085,13 +1049,13 @@ import static gps.transport.TransportType.*;
         // report 2026-08-23: the Civitas charter, crew member in reach, Charter ships off). The
         // teleport-item/box "types" are governed by the teleportation-item setting, which this
         // classification deliberately ignores (see the javadoc).
-        if (!host && !TELEPORTATION_ITEM.equals(type) && !TELEPORTATION_BOX.equals(type) && !transportTypeConfig.isEnabledInConfig(type))
+        if (!host && typeSwitchedOff(type))
             return MethodAvailability.LOCKED;
 
         // Type-level unlock gates: these networks are gated by a quest at the transport-type level
         // (via disableUnless above), not by per-transport requirements, so classify them explicitly.
         Quest typeGate = TransportTypePresentation.gateQuestOf(type);
-        if (typeGate != null && !QuestState.FINISHED.equals(getQuestState(typeGate)))
+        if (typeGate != null && !questFinished(typeGate))
             return MethodAvailability.MISSING_QUEST;
         if (FAIRY_RING.equals(type) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
             return MethodAvailability.MISSING_QUEST;
@@ -1108,9 +1072,7 @@ import static gps.transport.TransportType.*;
         if (FAIRY_RING.equals(type) && ringStaff != null) return classifyItems(ringStaff, 100);
         // Balloon flights payable from the log storage are available without carrying logs; a canoe
         // with an axe stored at the stations likewise.
-        if (HOT_AIR_BALLOON.equals(type) && balloonStorageCovers(transport.getItemRequirements()))
-            return MethodAvailability.AVAILABLE;
-        if (CANOE.equals(type) && canoeAxeStored) return MethodAvailability.AVAILABLE;
+        if (usesStoredSupplies(transport)) return MethodAvailability.AVAILABLE;
         MethodAvailability items = classifyItems(transport.getItemRequirements(), farePercent(transport));
         if (items == MethodAvailability.MISSING_ITEM && chargeDetail(transport) != null) return MethodAvailability.LOCKED;
         return items;
@@ -1123,7 +1085,7 @@ import static gps.transport.TransportType.*;
     private String chargeDetail(Transport row) {
         boolean whistle = row.getType() == QUETZAL_WHISTLE;
         if ((!whistle && !"Chronicle".equals(row.getDisplayInfo())) || row.getItemRequirements() == null) return null;
-        var owned = itemSnapshot(true, true, true, false, true);
+        var owned = itemSnapshot(ItemSource.BANK_WITHOUT_POUCH);
         for (int id : row.getItemRequirements().getRequirements().get(0).getItemIds()) {
             if (!owned.containsKey(id) || !chargeUnconfirmed(id)) continue;
             if (checkedCharges.getOrDefault(id, -1) == 0) return whistle
@@ -1133,7 +1095,10 @@ import static gps.transport.TransportType.*;
         return null;
     }
 
-    /** Whether an axe is stored at the canoe stations, so a canoe step asks the bank for none. */
+    private boolean usesStoredSupplies(Transport transport) {
+        return (transport.getType() == HOT_AIR_BALLOON && balloonStorageCovers(transport.getItemRequirements()))
+            || (transport.getType() == CANOE && canoeAxeStored);
+    }
 
     /**
      * Whether every item requirement of a balloon flight is covered by the balloon log storage
@@ -1155,9 +1120,8 @@ import static gps.transport.TransportType.*;
      * on the teleportation-item setting) so a banked item is reported the same way in every mode.
      */
     private MethodAvailability classifyItems(TransportItems items, int coinPercent) {
-        if (items == null) return MethodAvailability.AVAILABLE;
-        if (hasRequiredItems(items, true, true, false, true, false, coinPercent)) return MethodAvailability.AVAILABLE;
-        if (hasRequiredItems(items, true, true, true, true, true, coinPercent)) return MethodAvailability.IN_BANK;
+        if (hasRequiredItems(items, ItemSource.CARRIED, coinPercent)) return MethodAvailability.AVAILABLE;
+        if (hasRequiredItems(items, ItemSource.BANK, coinPercent)) return MethodAvailability.IN_BANK;
         return MethodAvailability.MISSING_ITEM;
     }
 
@@ -1289,6 +1253,8 @@ import static gps.transport.TransportType.*;
         return state;
     }
 
+    private boolean questFinished(Quest quest) { return QuestState.FINISHED.equals(getQuestState(quest)); }
+
     private boolean completedQuests(Transport transport) {
         for (var quest : transport.getQuests()) {
             if (!QuestState.FINISHED.equals(questStates.getOrDefault(quest, QuestState.NOT_STARTED))) return false;
@@ -1386,80 +1352,57 @@ import static gps.transport.TransportType.*;
         return isTransportRegionAllowed(transport);
     }
 
+    private boolean typeSwitchedOff(TransportType type) {
+        return type != TELEPORTATION_ITEM && type != TELEPORTATION_BOX && !transportTypeConfig.isEnabledInConfig(type);
+    }
+
     /** Why a structurally gated method is locked — the rule, in the words of the panel section that owns it. */
     private String structuralLockDetail(Transport transport) {
         TransportType type = transport.getType();
-        if (transport.getDisplayInfo() != null && transport.getDisplayInfo().startsWith("Teleport to Boat")) {
+        if (boatTeleportLocked(transport)) {
             return !useSailing ? "Sailing is off (Travel options)"
                 : !boatSeen ? "No boat seen yet (Sailing section)" : "Your boat isn't moored at this port";
         }
-        if (!TELEPORTATION_ITEM.equals(type) && !TELEPORTATION_BOX.equals(type) && !transportTypeConfig.isEnabledInConfig(type)) {
+        if (typeSwitchedOff(type)) {
             return TELEPORTATION_PORTAL_POH.equals(type) ? "Teleport portals & nexus are off (House section)"
                 : TransportTypePresentation.travelOptionOf(type) + " are off (Travel options)";
         }
-        if (TELEPORTATION_PORTAL_POH.equals(type) && !pohPortalBuilt(transport))
+        String furniture = houseLock(transport);
+        if (furniture != null) return furniture;
+        if (!mountBuilt(transport)) return "Not built in your house (House section)";
+        if (type == SPIRIT_TREE && !checkPlantedSpiritTrees(transport))
+            return "Planted spirit tree not detected (Planted spirit trees section)";
+        return null;
+    }
+
+    /** House settings used both by the route graph and by the catalog's explanation. */
+    private String houseLock(Transport transport) {
+        TransportType type = transport.getType();
+        if (type == TELEPORTATION_PORTAL_POH && !pohPortalBuilt(transport))
             return pohBuiltPortals == null ? "Scan your house to confirm its portals"
                 : isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
-        boolean inHouse = PlayerOwnedHouse.touches(transport);
-        if (inHouse && !usePoh) return "House is off (House section)";
-        if (inHouse && !checkPohVariant(transport, type)) {
-            return (FAIRY_RING.equals(type) ? "Fairy ring"
-                : SPIRIT_TREE.equals(type) ? "Spirit tree" : "Wilderness obelisk") + " is off in the House section";
+        if (PlayerOwnedHouse.touches(transport)) {
+            if (!usePoh) return "House is off (House section)";
+            if (type == FAIRY_RING && !usePohFairyRing) return "Fairy ring is off in the House section";
+            if (type == SPIRIT_TREE && !usePohSpiritTree) return "Spirit tree is off in the House section";
+            if (type == WILDERNESS_OBELISK && !usePohObelisk) return "Wilderness obelisk is off in the House section";
         }
-        if (TELEPORTATION_BOX.equals(type) && !checkJewelleryBoxTier(transport)) {
+        if (type == TELEPORTATION_BOX && !checkJewelleryBoxTier(transport))
             return PohMount.fromObject(transport.getObjectInfo()) != null ? "Mounted items are off (House section)" : "Not built at your jewellery box tier (House section)";
-        }
-        if (SPIRIT_TREE.equals(type) && !checkPlantedSpiritTrees(transport))
-            return "Planted spirit tree not detected (Planted spirit trees section)";
-        if (!mountBuilt(transport)) return "Not built in your house (House section)";
         return null;
     }
 
     private boolean passesStructuralGates(Transport transport) {
         TransportType type = transport.getType();
+        if (!passesCatalogGates(transport) || houseLock(transport) != null || (type == SAILING && !useSailing)) return false;
+        // Boat boarding can be planned hypothetically; a teleport to a berth needs the boat there in every mode.
+        if (boatTeleportLocked(transport)) return false;
+        return (type != SPIRIT_TREE && type != SEASONAL_TRANSPORTS) || checkPlantedSpiritTrees(transport);
+    }
 
-        // Master sailing gate: sailing is a structural world switch (own Travel options
-        // section), not a catalog method — with it off, sailing edges must not exist in ANY
-        // mode, planning included, or "every method excluded" would still sail to islands.
-        if (!useSailing && type == SAILING) return false;
-
-        // (The boat-location gate for BOARDING legs lives in useTransport's possession
-        // block, not here: boat ownership is a possession, so the "All" family bypasses
-        // it while Owned modes and the main path honor it.)
-
-        // Teleport to Boat rows exist for every port; only the live berth's row is real —
-        // no boat seen (or sailing off entirely) means none are.
-        if (transport.getDisplayInfo() != null && transport.getDisplayInfo().startsWith("Teleport to Boat")
-            && (!useSailing || !boatSeen || !boatMoorings.contains(transport.getDestination()))) {
-            return false;
-        }
-
-        // Master POH gate - if POH is disabled, reject all POH transports.
-        if (!usePoh && PlayerOwnedHouse.touches(transport)) return false;
-
-        // League region gate: in seasonal mode, drop transports that touch the always-blocked region or
-        // a region the player has not unlocked.
-        if (!isTransportRegionAllowed(transport)) return false;
-
-        // POH variants (fairy ring / spirit tree / obelisk inside the POH) depend on POH sub-settings.
-        if (!checkPohVariant(transport, type)) return false;
-
-        if (TELEPORTATION_PORTAL_POH.equals(type) && !pohPortalBuilt(transport)) return false;
-
-        // The jewellery-box tier and mounted-item toggle describe what furniture EXISTS in the
-        // player's house — structural facts like the POH variants above, not character unlocks —
-        // so they apply in every mode, including the "All" family.
-        if (TELEPORTATION_BOX.equals(type) && !checkJewelleryBoxTier(transport)) return false;
-
-        // Seasonal (Leagues) transports are hidden entirely unless the master toggle is on: gating
-        // here (a structural rule that applies in EVERY mode, including the catalog pass and the
-        // "All" family) keeps them out of routes, the method catalog and captures alike. They only
-        // function in a seasonal world, so off-by-default is right for the common case.
-        if (SEASONAL_TRANSPORTS.equals(type))
-            return transportTypeConfig.isEnabled(SEASONAL_TRANSPORTS) && checkPlantedSpiritTrees(transport);
-        if (SPIRIT_TREE.equals(type)) return checkPlantedSpiritTrees(transport);
-
-        return true;
+    private boolean boatTeleportLocked(Transport transport) {
+        return transport.getDisplayInfo() != null && transport.getDisplayInfo().startsWith("Teleport to Boat")
+            && (!useSailing || !boatSeen || !boatMoorings.contains(transport.getDestination()));
     }
 
     private boolean fossilLocked(Transport transport) {
@@ -1480,31 +1423,12 @@ import static gps.transport.TransportType.*;
         return patch == null || (available != null && available.contains(patch));
     }
 
-    /**
-     * Checks POH-specific transport variants (fairy ring, spirit tree, obelisk inside POH).
-     * Returns false if the transport is a POH variant and that variant is disabled.
-     */
-    private boolean checkPohVariant(Transport transport, TransportType type) {
-        if (!PlayerOwnedHouse.touches(transport)) return true;
-
-        // POH fairy ring
-        if (FAIRY_RING.equals(type)) return usePohFairyRing;
-        // POH spirit tree
-        if (SPIRIT_TREE.equals(type)) return usePohSpiritTree;
-        // POH obelisk
-        if (WILDERNESS_OBELISK.equals(type)) return usePohObelisk;
-
-        return true;
+    private static boolean usesTeleportItemSetting(TransportType type) {
+        return type == TELEPORTATION_ITEM || type == SEASONAL_TRANSPORTS || type == QUETZAL_WHISTLE;
     }
 
-    /**
-     * Checks teleportation item rules (consumable vs non-consumable, inventory settings).
-     * Returns false if the transport should be filtered out based on teleportation item settings.
-     */
     private boolean checkTeleportationItemRules(Transport transport, TransportType type) {
-        if (!TELEPORTATION_ITEM.equals(type) && !SEASONAL_TRANSPORTS.equals(type) && !QUETZAL_WHISTLE.equals(type)) {
-            return true; // Not a teleportation item type
-        }
+        if (!usesTeleportItemSetting(type)) return true;
 
         switch (transportTypeConfig.getTeleportationItemSetting()) {
             case ALL:
@@ -1623,17 +1547,11 @@ import static gps.transport.TransportType.*;
     /**
      * Checks if the player has all the required equipment and inventory items for the transport
      */
-    private boolean hasRequiredItems(Transport transport, boolean checkInventory, boolean checkEquipment, boolean checkBank,
-        boolean checkRunePouch) {
-        // Balloon flights may pay from the balloon log storage instead of carried logs; a canoe
-        // with an axe stored at the stations needs none on the player.
-        if (HOT_AIR_BALLOON.equals(transport.getType()) && balloonStorageCovers(transport.getItemRequirements()))
-            return true;
-        if (CANOE.equals(transport.getType()) && canoeAxeStored) return true;
-
-        if (TELEPORTATION_ITEM.equals(transport.getType()) || SEASONAL_TRANSPORTS.equals(transport.getType()) ||
-            QUETZAL_WHISTLE.equals(transport.getType())) {
-            switch (transportTypeConfig.getTeleportationItemSetting()) {
+    private boolean hasRequiredItems(Transport transport, boolean checkBank) {
+        if (usesStoredSupplies(transport)) return true;
+        TeleportationItem setting = transportTypeConfig.getTeleportationItemSetting();
+        if (usesTeleportItemSetting(transport.getType())) {
+            switch (setting) {
                 case ALL:
                 case ALL_NON_CONSUMABLE:
                 case UNLOCKED:
@@ -1646,74 +1564,32 @@ import static gps.transport.TransportType.*;
             }
         }
 
-        // Fairy rings require Dramen/Lunar staff unless Lumbridge Elite diary is complete
-        if (FAIRY_RING.equals(transport.getType()) && ringStaff != null
-            && !hasRequiredItems(ringStaff, checkInventory, checkEquipment, checkBank, checkRunePouch)) return false;
-
-        return hasRequiredItems(transport.getItemRequirements(),
-            checkInventory, checkEquipment, checkBank, checkRunePouch, false, farePercent(transport));
+        ItemSource source = checkBank && (setting == TeleportationItem.INVENTORY_AND_BANK || setting == TeleportationItem.INVENTORY_AND_BANK_NON_CONSUMABLE)
+            ? ItemSource.BANK : ItemSource.CARRIED;
+        if (transport.getType() == FAIRY_RING && !hasRequiredItems(ringStaff, source, 100)) return false;
+        return hasRequiredItems(transport.getItemRequirements(), source, farePercent(transport));
     }
 
-    private boolean hasRequiredItems(TransportItems transportItems, boolean checkInventory, boolean checkEquipment, boolean checkBank,
-        boolean checkRunePouch) {
-        return hasRequiredItems(transportItems, checkInventory, checkEquipment, checkBank, checkRunePouch, false);
-    }
-
-    /**
-     * Checks if the player has all the required equipment and inventory items for the transport.
-     *
-     * @param forceBank when true the bank is consulted regardless of the teleportation-item setting
-     *                  (the normal routing checks only read the bank in an "inventory + bank" setting).
-     *                  Used by availability classification to detect banked items in any mode.
-     */
-    /**
-     * The player's items as one id->quantity map for a given container selection. Built ONCE
-     * per selection per refresh pass (see itemSnapshot): this used to run inside
-     * hasRequiredItems, i.e. ~56,000 times per pass (four calls per item-bearing transport
-     * row, each clearing a 1,024-slot map and re-inserting up to 816 bank items) - most of
-     * the ~200 ms the refresh cost the client thread.
-     */
-    private Map<Integer, Integer> buildItemSnapshot(boolean checkInventory, boolean checkEquipment,
-        boolean checkBank, boolean checkRunePouch, boolean forceBank) {
-        TeleportationItem setting = transportTypeConfig.getTeleportationItemSetting();
-        boolean useBank = checkBank && (forceBank || setting == TeleportationItem.INVENTORY_AND_BANK
-            || setting == TeleportationItem.INVENTORY_AND_BANK_NON_CONSUMABLE);
-        return BankPickupRequirements.collectItems(client, checkInventory, checkEquipment, useBank ? resolveBankItems() : null, checkRunePouch);
-    }
-
-    // Snapshots keyed by container selection, valid for the duration of one refresh pass.
-    private final Map<Integer, Map<Integer, Integer>> itemSnapshots = new HashMap<>();
+    /** Charge checks need the physical item counts. Route possession checks also count runes in a pouch. */
+    private enum ItemSource { CARRIED, BANK, BANK_WITHOUT_POUCH }
+    private final Map<ItemSource, Map<Integer, Integer>> itemSnapshots = new EnumMap<>(ItemSource.class);
     private boolean refreshPassActive;
 
-    private Map<Integer, Integer> itemSnapshot(boolean checkInventory, boolean checkEquipment,
-        boolean checkBank, boolean checkRunePouch, boolean forceBank) {
-        if (!refreshPassActive)
-            // Outside a pass the containers may have changed since: read them live, as before.
-            return buildItemSnapshot(checkInventory, checkEquipment, checkBank, checkRunePouch, forceBank);
-        int key = (checkInventory ? 1 : 0) | (checkEquipment ? 2 : 0) | (checkBank ? 4 : 0)
-            | (checkRunePouch ? 8 : 0) | (forceBank ? 16 : 0);
-        Map<Integer, Integer> snapshot = itemSnapshots.get(key);
-        if (snapshot == null) {
-            snapshot = buildItemSnapshot(checkInventory, checkEquipment, checkBank, checkRunePouch, forceBank);
-            itemSnapshots.put(key, snapshot);
+    /** Read each selection once per refresh. Between passes, read the current containers. */
+    private Map<Integer, Integer> itemSnapshot(ItemSource source) {
+        if (refreshPassActive) {
+            var cached = itemSnapshots.get(source);
+            if (cached != null) return cached;
         }
-        return snapshot;
+        Item[] bank = source == ItemSource.CARRIED ? null : resolveBankItems();
+        var items = BankPickupRequirements.collectItems(client, true, true, bank, source != ItemSource.BANK_WITHOUT_POUCH);
+        if (refreshPassActive) itemSnapshots.put(source, items);
+        return items;
     }
 
-    private boolean hasRequiredItems(TransportItems transportItems, boolean checkInventory, boolean checkEquipment, boolean checkBank,
-        boolean checkRunePouch,
-        boolean forceBank) {
-        return hasRequiredItems(transportItems, checkInventory, checkEquipment, checkBank, checkRunePouch, forceBank, 100);
-    }
-
-    /** The core possession check; {@code coinPercent} discounts coin requirements (charter fares). */
-    private boolean hasRequiredItems(TransportItems transportItems, boolean checkInventory, boolean checkEquipment, boolean checkBank,
-        boolean checkRunePouch,
-        boolean forceBank,
-        int coinPercent) {
+    private boolean hasRequiredItems(TransportItems transportItems, ItemSource source, int coinPercent) {
         if (transportItems == null) return true;
-        Map<Integer, Integer> items = itemSnapshot(checkInventory, checkEquipment, checkBank, checkRunePouch, forceBank);
-
+        Map<Integer, Integer> items = itemSnapshot(source);
         List<ItemRequirement> equipmentNeeds = null;
         for (var req : transportItems.getRequirements()) {
             boolean missing = true;

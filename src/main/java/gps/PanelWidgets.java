@@ -4,6 +4,7 @@ import gps.transport.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.util.*;
+import java.util.function.Consumer;
 import java.awt.image.*;
 import javax.swing.*;
 import javax.swing.border.*;
@@ -145,6 +146,12 @@ final class PanelWidgets {
         return subtleButton(button, 8);
     }
 
+    static JButton actionButton(String label, Runnable action) {
+        var button = subtleButton(new JButton(label));
+        button.addActionListener(e -> action.run());
+        return fullWidth(button);
+    }
+
     static JButton subtleButton(JButton button, int horizontalPadding) {
         button.setFont(getRunescapeSmallFont());
         button.setForeground(Color.WHITE);
@@ -282,7 +289,7 @@ final class PanelWidgets {
      * A message banner: a coloured left accent bar, an icon, and wrapped text; used for status
      * and warnings instead of loose labels.
      */
-    static JPanel banner(Icon icon, String innerHtml, Color accent) {
+    static JPanel banner(Icon icon, String innerHtml, Color accent, JComponent sideControl) {
         var banner = panel(new BorderLayout(7, 0), DARKER_GRAY_COLOR);
         banner.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, accent),
             new EmptyBorder(5, 7, 5, 6)));
@@ -290,20 +297,12 @@ final class PanelWidgets {
         // The icon sits vertically centred against the (possibly multi-line) text.
         banner.add(verticallyCentered(new JLabel(icon)), BorderLayout.WEST);
 
-        var text = smallLabel(wrapHtml(innerHtml, BANNER_TEXT_WIDTH), LIGHT_GRAY_COLOR);
+        int width = BANNER_TEXT_WIDTH - (sideControl == null ? 0 : CONTROL_SIZE);
+        var text = smallLabel(wrapHtml(innerHtml, width), LIGHT_GRAY_COLOR);
         banner.add(text, BorderLayout.CENTER);
+        if (sideControl != null) banner.add(verticallyCentered(sideControl), BorderLayout.EAST);
 
         return fullWidth(banner);
-    }
-
-    /**
-     * A titled banner: a bold white title on the first line, the description beneath it. For
-     * warnings and notices that read better as heading plus body than one run.
-     */
-    static JPanel banner(Icon icon, String title, String body, Color accent) {
-        String html = "<font color='#FFFFFF'><b>" + escapeHtml(title) + "</b></font>";
-        if (body != null && !body.isEmpty()) html += "<br>" + body;
-        return banner(icon, html, accent);
     }
 
     /**
@@ -361,17 +360,19 @@ final class PanelWidgets {
         return sidebarText("priorityHelp", escapeHtml(label), state);
     }
 
-    /** The hover text of a method: its category, label and arrival tile. */
-    static String methodTooltip(TeleportMethod method) { return "<html>" + methodTooltipBody(method) + "</html>"; }
+    /** The same method menu is available from a ranked route and the travel catalog. */
+    static IconActionLabel priorityControl(TeleportMethod method, MethodPriority tier, boolean quiet, Consumer<IconActionLabel> open) {
+        ImageIcon icon = quiet && tier == MethodPriority.NORMAL ? PRIORITY_NEUTRAL_DIM.icon : priorityIcon(tier, false);
+        return new IconActionLabel(icon, priorityIcon(tier, true), priorityTooltip(method.label(), tier), open);
+    }
 
-    /** The tooltip's inner HTML, for callers that prepend their own line (the route cards). */
-    static String methodTooltipBody(TeleportMethod method) {
+    /** The hover text of a method: its category, label and arrival tile. */
+    static String methodTooltip(TeleportMethod method, int approachTiles) {
         int destination = method.getDestination();
-        int x = WorldPointUtil.unpackWorldX(destination);
-        int y = WorldPointUtil.unpackWorldY(destination);
         int plane = WorldPointUtil.unpackWorldPlane(destination);
-        return "<b>" + escapeHtml(method.category()) + "</b><br>" + escapeHtml(method.label()) + "<br>"
-            + "Arrives at " + x + ", " + y + (plane > 0 ? " (plane " + plane + ")" : "");
+        return sidebarText("methodTip", approachTiles > 0 ? sidebarText("walkToMethod", approachTiles) : "",
+            escapeHtml(method.category()), escapeHtml(method.label()), WorldPointUtil.unpackWorldX(destination),
+            WorldPointUtil.unpackWorldY(destination), plane > 0 ? " (plane " + plane + ")" : "");
     }
 
     /**

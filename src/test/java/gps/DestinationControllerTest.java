@@ -205,6 +205,27 @@ public class DestinationControllerTest
 	}
 
 	@Test
+	public void aNamedSearchKeepsItsPlaceThroughABankStopAndClearsOnANewPin()
+	{
+		when(plugin.getClient()).thenReturn(client);
+		destination.routeToPlace(new Destinations.Entry("place", "Dwarven Mine", THERE));
+		assertEquals(Set.of(THERE), destination.targets());
+		assertEquals("search", destination.source());
+		assertEquals("To Dwarven Mine", destination.headerLine());
+		destination.visitStop(Set.of(BANK), "nearest bank", false);
+		assertEquals("Bank stop, then Dwarven Mine", destination.headerLine());
+		destination.arrived();
+		assertEquals("To Dwarven Mine", destination.headerLine());
+		destination.routeToPlace(new Destinations.Entry("bank", "Falador Bank", BANK, Set.of(BANK, THERE), null));
+		assertEquals("To Falador Bank", destination.headerLine());
+		assertEquals(Set.of(BANK, THERE), destination.targets());
+		destination.pin(HERE);
+		assertEquals("Destination set by map pin", destination.headerLine());
+		destination.clear();
+		assertNull(destination.headerLine());
+	}
+
+	@Test
 	public void balloonSetupStopResumesTheOriginalPin()
 	{
 		when(plugin.getClient()).thenReturn(client);

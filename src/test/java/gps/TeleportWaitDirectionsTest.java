@@ -93,7 +93,7 @@ public class TeleportWaitDirectionsTest
 			card.show(List.of(route), route, false, true, Map.of());
 			assertTrue(labelContains(card, "Wait 12s"));
 			assertTrue(labelContains(card, "Castle Wars"));
-			assertEquals(26, RouteListView.routeEtaSeconds(route));
+			assertEquals(26, route.etaSeconds());
 			var noEdge = new RouteOption(List.of(), route.getMethods(), List.of(), List.of(), 0, 0, true,
 				Set.of(), List.of(), 0);
 			card.show(List.of(noEdge), noEdge, false, true, Map.of());

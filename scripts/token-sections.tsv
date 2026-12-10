@@ -62,6 +62,7 @@ Alternative routes engine	gps/AlternativeRoutesService.java
 Alternative routes engine	gps/AlternativeRoutesMode.java
 Alternative routes engine	gps/RouteAcceptance.java
 Alternative routes engine	gps/RouteOption.java
+Alternative routes engine	gps/OwnedRoutes.java
 Alternative routes engine	gps/RouteSession.java
 Alternative routes engine	gps/RouteController.java
 Alternative routes engine	gps/RoutePreferences.java
@@ -98,6 +99,7 @@ Directions and in-game overlays	gps/OverlaySettings.java
 Directions and in-game overlays	gps/MapMenu.java
 Swing side panel	gps/ShortestPathPanel.java
 Swing side panel	gps/RouteListView.java
+Swing side panel	gps/RouteCardGroup.java
 Swing side panel	gps/MethodCatalogView.java
 Swing side panel	gps/PanelWidgets.java
 Swing side panel	gps/PanelHeaderView.java

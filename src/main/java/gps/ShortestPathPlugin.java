@@ -614,7 +614,7 @@ public class ShortestPathPlugin extends Plugin {
         journey.tick(currentLocation, localPlayer.getAnimation() != -1, System.currentTimeMillis());
         if (!hasArrived(currentLocation)) return false;
         long elapsed = journey.elapsedMillis(System.currentTimeMillis());
-        if (routeDirectionsOverlay != null) routeDirectionsOverlay.markArrived(destination.source(), elapsed);
+        if (routeDirectionsOverlay != null) routeDirectionsOverlay.markArrived(getDestinationLine(), elapsed);
         if (altPanel != null) altPanel.markArrived(elapsed);
         // Clears the target; a completed bank trip resumes the destination it replaced.
         destination.arrived();
@@ -885,6 +885,8 @@ public class ShortestPathPlugin extends Plugin {
     /** A searched place or amenity from the panel search box, attributed to {@code source}. */
     public void setDestination(int packedPosition, String source) { destination.setSearched(packedPosition, source); }
 
+    void routeToPlace(Destinations.Entry place) { destination.routeToPlace(place); }
+
     /** Routes to the nearest of an amenity category (see DestinationController.setNearestCategory). */
     public void setNearestCategory(Set<Integer> tiles, String source) {
         destination.setNearestCategory(tiles, source, false);
@@ -951,7 +953,7 @@ public class ShortestPathPlugin extends Plugin {
 
     /** The directions header's destination line (see BankDetour.headerLine); null with nothing to say. */
     public String getDestinationLine() {
-        return BankDetour.headerLine(destination.source(), destination.pendingResume(), destination.isRoundTrip());
+        return destination.headerLine();
     }
 
     /** Whether the destination is a bank trip that will resume a replaced route (the header draws a bank). */
@@ -1051,8 +1053,7 @@ public class ShortestPathPlugin extends Plugin {
 
     // Suppliers: the plugin's injected services arrive after field initialisation, and tests
     // drive the effective order on a bare plugin.
-    private final RoutePreferences preferences = new RoutePreferences(exclusions.live(), this::keepSailingFirst,
-        () -> configManager, () -> gson, CONFIG_GROUP);
+    private final RoutePreferences preferences = new RoutePreferences(exclusions.live(), this::keepSailingFirst, choices);
 
     /** The method's tier: EXCLUDED when in the exclusion set, else its stored tier or NORMAL. */
     public MethodPriority getMethodPriority(TeleportMethod method) { return preferences.priorityOf(method); }
@@ -1113,7 +1114,9 @@ public class ShortestPathPlugin extends Plugin {
     /** Apply the same recommendation rule to new results and to a change in sidebar preferences. */
     List<RouteOption> sortByEffectiveOrder(List<RouteOption> options) {
         List<RouteOption> sorted = preferences.sorted(options);
-        if (getRoutesMode() == AlternativeRoutesMode.OWNED_WITH_BANK) {
+        AlternativeRoutesMode mode = getRoutesMode();
+        if (mode != null && mode.showsPlanningRoutes()) OwnedRoutes.showFasterPackedShortcut(sorted, this::routeReachesTarget);
+        else if (mode == AlternativeRoutesMode.OWNED_WITH_BANK) {
             RouteOption first = RouteOption.fastestUsable(sorted, this::routeReachesTarget);
             if (first != null && first != sorted.get(0)) {
                 sorted.remove(first);

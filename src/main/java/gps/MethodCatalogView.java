@@ -28,19 +28,13 @@ import static gps.RouteIcons.Glyph.*;
 final class MethodCatalogView {
     /** The funnel-filter options. */
     @RequiredArgsConstructor enum Filter {
-        ALL("Show all methods", null, false),
-        DISABLED("Disabled (excluded)", null, true),
-        MISSING_ITEM("Missing an item", MethodAvailability.MISSING_ITEM, false),
-        IN_BANK("Item in the bank", MethodAvailability.IN_BANK, false),
-        MISSING_LEVEL("Missing a skill level", MethodAvailability.MISSING_LEVEL, false),
-        MISSING_QUEST("Missing a quest", MethodAvailability.MISSING_QUEST, false),
-        LOCKED("Not unlocked yet", MethodAvailability.LOCKED, false);
+        ALL(null), DISABLED(null),
+        MISSING_ITEM(MethodAvailability.MISSING_ITEM), IN_BANK(MethodAvailability.IN_BANK),
+        MISSING_LEVEL(MethodAvailability.MISSING_LEVEL), MISSING_QUEST(MethodAvailability.MISSING_QUEST), LOCKED(MethodAvailability.LOCKED);
 
-        final String label;
+        final String label = sidebarText("filter." + name());
         // The availability kind this filter keeps (null when it does not filter by availability).
         final MethodAvailability availability;
-        // True for the "disabled" filter, which keeps user-excluded methods regardless of availability.
-        final boolean disabled;
 
         boolean isActive() { return this != ALL; }
     }
@@ -163,7 +157,7 @@ final class MethodCatalogView {
      */
     static boolean matches(TeleportMethod method, Filter filter, String text,
         Set<TeleportMethod> exclusions, Map<TeleportMethod, MethodAvailability> unavailable) {
-        if (filter.disabled && !exclusions.contains(method)) return false;
+        if (filter == Filter.DISABLED && !exclusions.contains(method)) return false;
         if (filter.availability != null && unavailable.get(method) != filter.availability) return false;
         String needle = text.trim().toLowerCase(Locale.ROOT);
         return needle.isEmpty() || method.category().toLowerCase(Locale.ROOT).contains(needle)
@@ -323,10 +317,7 @@ final class MethodCatalogView {
     }
 
     private JPanel categoryHeader(String category, List<TeleportMethod> items, boolean open) {
-        int excludedCount = 0;
-        for (var method : items) {
-            if (exclusions.contains(method)) excludedCount++;
-        }
+        int excludedCount = (int) items.stream().filter(exclusions::contains).count();
         boolean allIncluded = excludedCount == 0;
         boolean allExcluded = excludedCount == items.size();
 
@@ -371,8 +362,7 @@ final class MethodCatalogView {
         // tier (check = normal, stacked arrows = prefer/avoid, cross = excluded) and clicking
         // opens the tier menu (exclude is its bottom entry).
         MethodPriority tier = plugin.getMethodPriority(item);
-        var toggle = new IconActionLabel(priorityIcon(tier, false), priorityIcon(tier, true), priorityTooltip(item.label(), tier),
-            anchor -> showPriorityMenu(anchor, item));
+        var toggle = priorityControl(item, tier, false, anchor -> showPriorityMenu(anchor, item));
         // The status marker (lock/bank) stays by the name; the toggle sits at the row's right edge,
         // aligned with the category toggles, away from where users click to expand.
         MethodAvailability status = unavailable.get(item);
@@ -383,7 +373,7 @@ final class MethodCatalogView {
         }
 
         JLabel text = wrappedLabel(escapeHtml(item.label()));
-        text.setToolTipText(methodTooltip(item));
+        text.setToolTipText(methodTooltip(item, 0));
         if (excluded) text.setForeground(LIGHT_GRAY_COLOR.darker());
         // Centre the label at its preferred height instead of letting BorderLayout stretch it: a
         // stretched html JLabel top-anchors its text (the html view claims the full height), which

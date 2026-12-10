@@ -1,6 +1,5 @@
 package gps;
 
-import gps.pathfinder.CostUnits;
 import gps.pathfinder.PathStep;
 import gps.pathfinder.PathfinderConfig;
 import gps.pathfinder.TestPathfinderConfig;
@@ -47,7 +46,7 @@ public class EtaConsistencyTest
 
 	private static int cardSeconds(RouteOption route)
 	{
-		return (int) Math.ceil(RouteListView.routeEtaUnits(route) * CostUnits.SECONDS_PER_UNIT);
+		return route.etaSeconds();
 	}
 
 	private static int overlaySeconds(double ticks)

@@ -30,13 +30,7 @@ final class RouteVerdicts {
      * reachable only by a teleport is not misreported.
      */
     static boolean reachesTarget(RouteOption route, Set<Integer> targets, int tolerance) {
-        if (route == null) return false;
-        if (route.isReached()) return true;
-        List<PathStep> path = route.getPath();
-        if (path == null || path.isEmpty() || targets.isEmpty()) {
-            return true; // not enough information to declare it unreachable
-        }
-        return closestTargetDistance(route, targets) <= tolerance;
+        return route != null && !endTooFar(route, targets, tolerance);
     }
 
     private static int closestTargetDistance(RouteOption route, Set<Integer> targets) {

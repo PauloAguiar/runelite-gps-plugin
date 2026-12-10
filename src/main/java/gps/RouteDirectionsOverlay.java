@@ -107,7 +107,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     // Snapshots for the arrival panel — the plugin clears the target (and its source) the moment the
     // destination is reached, so they must be captured while the route is still alive. The journey
     // start itself is owned by the plugin (movement-based), read via getJourneyStartMillis.
-    private String arrivalSource;
+    private String arrivalDestination;
     private long arrivalElapsedMillis;
 
     private static final Color ARRIVED = new Color(0x3CC86A);
@@ -170,8 +170,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
         // content is neither wrapped nor needlessly clipped; only lines beyond MAX_WIDTH truncate.
-        List<Line> lines = destinationLines(plugin.getDestinationLine());
-        arrivalSource = plugin.getTargetSource();
+        arrivalDestination = plugin.getDestinationLine();
+        List<Line> lines = destinationLines(arrivalDestination);
         // "Destination set by ...", or during a bank trip what resumes after it (BankDetour.headerLine).
         // The compact overlay shows the steps only, without their times.
         boolean compact = plugin.display().compactOverlay;
@@ -530,7 +530,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     }
 
     private Dimension renderArrival(Graphics2D graphics) {
-        List<Line> lines = destinationLines(arrivalSource == null ? null : "Destination set by " + arrivalSource);
+        List<Line> lines = destinationLines(arrivalDestination);
         lines.add(new Line("Arrived!", fontCurrent, ARRIVED, null, true));
         lines.add(new Line("in " + RouteDirections.formatDuration((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, true));
         lines.add(new Line("(click to dismiss)", fontOther, DONE, null, true));
@@ -565,8 +565,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * so arrival is shown even when the near-end proximity stamp never happened — e.g. a destination
      * set while already at it, which the plugin clears on the very next tick before the route renders.
      */
-    public void markArrived(String source, long elapsedMillis) {
-        arrivalSource = source;
+    public void markArrived(String destinationLine, long elapsedMillis) {
+        arrivalDestination = destinationLine;
         startArrival(System.currentTimeMillis(), elapsedMillis);
     }
 

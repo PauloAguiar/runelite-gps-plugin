@@ -2,7 +2,9 @@ package gps;
 
 import gps.pathfinder.TestPathfinderConfig;
 import gps.transport.TransportType;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -14,6 +16,7 @@ import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.callback.ClientThread;
 import org.junit.After;
 import org.junit.Before;
@@ -37,6 +40,7 @@ public class AllBankRecommendationTest
 	private final ShortestPathConfig config = spy(new ShortestPathConfig() { });
 	private AlternativeRoutesService service;
 	private TestPathfinderConfig live;
+	private Map<TeleportMethod, MethodAvailability> lastAvailability;
 
 	@Before
 	public void setUp()
@@ -169,6 +173,86 @@ public class AllBankRecommendationTest
 	}
 
 	@Test
+	public void fromTheHouseGrandExchangeKeepsTheReadyJewelleryBoxAboveTiedPackedTeleports() throws Exception
+	{
+		int target = WorldPointUtil.packWorldPoint(3165, 3487, 0);
+		when(client.getVarbitValue(VarbitID.VARROCK_MEDIUM_REWARD)).thenReturn(1);
+		when(client.getVarbitValue(VarbitID.VARROCK_DIARY_MEDIUM_COMPLETE)).thenReturn(1);
+		TypeOverrides.only(TransportType.TELEPORTATION_BOX, TransportType.TELEPORTATION_PORTAL_POH,
+			TransportType.TELEPORTATION_ITEM, TransportType.TELEPORTATION_SPELL);
+		live.setBankSnapshot(new Item[]{TABLET, new Item(556, 3), new Item(554, 1), new Item(563, 1)});
+		List<RouteOption> page = routes(PlayerOwnedHouse.LANDING, target, OWNED_PREPARED);
+		RouteOption nexus = page.get(0);
+		assertTrue(uses(nexus, "Portal Nexus: Grand Exchange"));
+		RouteOption box = page.stream().filter(r -> uses(r, "L: Grand Exchange")).findFirst().orElseThrow();
+		assertTrue(box.isUsableNow());
+		for (String method : List.of("Varrock tablet: GE", "Varrock Teleport: GE"))
+		{
+			RouteOption preview = page.stream().filter(r -> uses(r, method)).findFirst().orElseThrow();
+			assertTrue(preview.isOncePacked());
+			assertFalse(preview.isUsableNow());
+			assertEquals(nexus.etaSeconds(), preview.etaSeconds());
+			assertTrue(page.indexOf(box) < page.indexOf(preview));
+		}
+		assertEquals(1, page.stream().filter(r -> r.getMethods().equals(nexus.getMethods())).count());
+		var cards = RouteCardGroup.of(page, lastAvailability, r -> 0);
+		var shared = cards.stream().filter(card -> "Varrock teleport to GE".equals(card.label())).findFirst().orElseThrow();
+		assertEquals(Set.of("Varrock tablet: GE", "Varrock Teleport: GE"), Set.of(
+			page.get(shared.firstIndex()).getMethods().get(0).getDisplayInfo(),
+			page.get(shared.alternateIndex()).getMethods().get(0).getDisplayInfo()));
+	}
+
+	@Test
+	public void fromTheHouseToDwarvenMineShowsTheFasterBankedLassarTabletSecond() throws Exception
+	{
+		int mine = WorldPointUtil.packWorldPoint(3016, 3441, 0);
+		Set<Integer> entrance = Destinations.walkableTargets(live.getMap(), mine, live::isTransportOrigin);
+		TypeOverrides.only(TransportType.TELEPORTATION_BOX, TransportType.TELEPORTATION_PORTAL_POH, TransportType.TELEPORTATION_ITEM);
+		live.setBankSnapshot(new Item[]{new Item(12780, 1)});
+		List<RouteOption> page = routes(PlayerOwnedHouse.LANDING, entrance, OWNED_PREPARED);
+		RouteOption first = page.get(0), shortcut = page.get(1);
+		assertTrue(first.isUsableNow());
+		assertTrue(uses(first, "C: Edgeville Monastery"));
+		assertEquals(24, first.etaSeconds());
+		assertTrue(uses(shortcut, "Lassar tablet"));
+		assertEquals(21, shortcut.etaSeconds());
+		assertTrue(shortcut.isOncePacked());
+		assertFalse(shortcut.isViaBank());
+		assertTrue(shortcut.etaSeconds() < first.etaSeconds());
+		assertTrue(page.stream().skip(2).anyMatch(RouteOption::isUsableNow));
+	}
+
+	@Test
+	public void everythingOnlyCertifiesTheHomeTeleportWithItsWaitIncluded() throws Exception
+	{
+		TypeOverrides.only(TransportType.TELEPORTATION_SPELL);
+		int lumbridge = WorldPointUtil.packWorldPoint(3221, 3218, 0);
+		Set<TeleportMethod> excluded = new HashSet<>();
+		for (var row : live.getAllTransports())
+		{
+			if (!"Lumbridge Home Teleport".equals(row.getDisplayInfo())) excluded.add(row.method());
+		}
+		// With other exits excluded, the house cannot be left on foot. Everything may still
+		// find a faster Home animation inaccessible to this character. Only the real one is usable.
+		int previousWait = 0;
+		for (int minutesLeft : List.of(2, 15, 29))
+		{
+			int lastUse = (int) (System.currentTimeMillis() / 60000) - 30 + minutesLeft;
+			when(client.getVarpValue(VarPlayerID.AIDE_TELE_TIMER)).thenReturn(lastUse);
+			var page = routes(PlayerOwnedHouse.LANDING, Set.of(lumbridge), ALL_EVERYTHING, excluded);
+			RouteOption home = page.get(0);
+			assertTrue(home.isUsableNow());
+			assertTrue(uses(home, "Lumbridge Home Teleport"));
+			assertEquals(List.of(23), home.getMethodDurations());
+			int wait = home.getPath().stream().mapToInt(gps.pathfinder.PathStep::getWaitTicks).sum();
+			assertTrue(wait > previousWait);
+			previousWait = wait;
+			assertTrue(home.getTotalCost() >= 2 * (23 + wait));
+			assertTrue(page.stream().filter(RouteOption::isUsableNow).allMatch(r -> r.getMethodDurations().equals(List.of(23))));
+		}
+	}
+
+	@Test
 	public void anUnconfirmedPublicHostCannotReplaceTheRouteYouCanTakeNow() throws Exception
 	{
 		when(client.getWorld()).thenReturn(330);
@@ -197,10 +281,24 @@ public class AllBankRecommendationTest
 
 	private List<RouteOption> routes(int start, int target, AlternativeRoutesMode mode) throws Exception
 	{
+		return routes(start, Set.of(target), mode);
+	}
+
+	private List<RouteOption> routes(int start, Set<Integer> targets, AlternativeRoutesMode mode) throws Exception
+	{
+		return routes(start, targets, mode, Set.of());
+	}
+
+	private List<RouteOption> routes(int start, Set<Integer> targets, AlternativeRoutesMode mode, Set<TeleportMethod> excluded) throws Exception
+	{
 		CompletableFuture<List<RouteOption>> result = new CompletableFuture<>();
-		service.generate(start, Set.of(target), Set.of(), mode, 10, 3, false, 2,
+		service.generate(start, targets, excluded, mode, 10, 3, false, 2,
 			(page, catalog, unavailable, done) -> {
-				if (done) result.complete(page);
+				if (done)
+				{
+					lastAvailability = unavailable;
+					result.complete(page);
+				}
 			});
 		return result.get(45, TimeUnit.SECONDS);
 	}

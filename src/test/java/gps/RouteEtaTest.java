@@ -26,10 +26,10 @@ public class RouteEtaTest
 	public void etaIsTheFullConfiguredCostIncludingModifiers()
 	{
 		// rawCost 84 with a +30 surcharge (bank pickup or charged-item modifier): the ETA shows
-		// the full 114 — the surcharge is never hidden from the number the user compares.
-		assertEquals(114, RouteListView.routeEtaUnits(route(114, 84, true)));
+		// the full 114 units, rounded up to 35 seconds.
+		assertEquals(35, route(114, 84, true).etaSeconds());
 		// No modifiers: ETA == raw travel cost.
-		assertEquals(104, RouteListView.routeEtaUnits(route(104, 104, false)));
+		assertEquals(32, route(104, 104, false).etaSeconds());
 	}
 
 	/**

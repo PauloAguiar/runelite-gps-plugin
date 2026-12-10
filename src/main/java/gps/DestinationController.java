@@ -29,6 +29,7 @@ import net.runelite.api.*;
     // Where the destination came from, for the GPS header: "map pin" for manual targets, the
     // sender's self-declared source for plugin messages (else "another plugin"), null when unset.
     private volatile String source;
+    private volatile String placeName;
     // Whether the destination is a round trip (out and back, "nearest bank (and back)"): set by
     // the round-trip entry point after the targets, carried into every generation for this
     // destination (refresh, show more), cleared when a new target is set.
@@ -45,25 +46,43 @@ import net.runelite.api.*;
     String source() { return source; }
 
     /** Attributes the destination for the GPS header: the sender's source, "map pin", or null. */
-    void setSource(String source) { this.source = source; }
+    void setSource(String source) {
+        this.source = source;
+        placeName = null;
+    }
+
+    String headerLine() { return BankDetour.headerLine(source, placeName, bankTrip.pending(), roundTrip); }
+
+    void routeToPlace(Destinations.Entry place) {
+        plugin.getClientThread().invokeLater(() -> {
+            if (plugin.getPlayerLocation() == WorldPointUtil.UNDEFINED) return;
+            source = "search";
+            placeName = place.name;
+            if (place.tiles.size() > 1) {
+                setTargets(new HashSet<>(place.tiles), false);
+                routes.recompute();
+            }
+            else setTarget(place.packedPosition, false);
+        });
+    }
 
     boolean isRoundTrip() { return roundTrip; }
 
     /** "Set GPS Target" from the map menu: the pick is attributed to the map pin. Client thread. */
     void pin(int packed) {
-        source = "map pin";
+        setSource("map pin");
         setTarget(packed, false);
     }
 
     /** "Find closest" from a world-map icon: every destination of that kind, the nearest wins. */
     void findClosest(String destinationType) {
-        source = "map pin";
+        setSource("map pin");
         setTargets(plugin.getPathfinderConfig().getDestinations(destinationType), true);
     }
 
     /** Clears the destination and its attribution, on the client thread (a tick, a hotkey, a clear request). */
     void clear() {
-        source = null;
+        setSource(null);
         setTarget(WorldPointUtil.UNDEFINED, false);
     }
 
@@ -80,6 +99,7 @@ import net.runelite.api.*;
         clear();
         if (resume == null) return;
         source = resume.source;
+        placeName = resume.placeName;
         if (resume.marker != WorldPointUtil.UNDEFINED) marker.pinNextAt(resume.marker);
         setTargets(new HashSet<>(resume.targets), false);
         // After setTargets: it resets the round-trip flag for ordinary destinations.
@@ -104,10 +124,8 @@ import net.runelite.api.*;
      */
     void setSearched(int packedPosition, String source) {
         plugin.getClientThread().invokeLater(() -> {
-            this.source = source;
-            Set<Integer> expanded = new HashSet<>(walkable(packedPosition));
-            if (expanded.size() > 1) marker.pinNextAt(packedPosition);
-            setTargets(expanded, false);
+            setSource(source);
+            setTarget(packedPosition, false);
         });
     }
 
@@ -121,7 +139,7 @@ import net.runelite.api.*;
     void setNearestCategory(Set<Integer> tiles, String source, boolean roundTrip) {
         if (tiles == null || tiles.isEmpty()) return;
         plugin.getClientThread().invokeLater(() -> {
-            this.source = source;
+            setSource(source);
             setTargets(new HashSet<>(tiles), false);
             // After setTargets: it resets the round-trip flag for ordinary destinations.
             this.roundTrip = roundTrip;
@@ -160,8 +178,8 @@ import net.runelite.api.*;
                 // Logged out: setTargets would change nothing, so no trip may start either.
                 return;
             // Read before the destination changes: setting it forgets any trip under way.
-            BankDetour.Route replaced = bankTrip.replacing(BankDetour.Route.of(targets, source, roundTrip, marker.pinnedTile()));
-            source = label;
+            BankDetour.Route replaced = bankTrip.replacing(BankDetour.Route.of(targets, source, placeName, roundTrip, marker.pinnedTile()));
+            setSource(label);
             setTargets(new HashSet<>(tiles), false);
             // After setTargets: it resets the round-trip flag and forgets the trip.
             roundTrip = trip;
