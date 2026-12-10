@@ -2,11 +2,15 @@ package gps;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Rectangle;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
@@ -17,6 +21,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.ui.ColorScheme;
@@ -182,6 +187,59 @@ public class ConfigSectionsViewTest
 			assertNull(label(house, "Kourend Castle"));
 			assertNotNull("Scan feedback stays visible when both lists are closed", label(house, "did not finish loading"));
 		});
+	}
+
+	@Test
+	public void expandedTravelOptionsScrollWithinAShortSidebarAndLeaveRoomForRoutes() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			ShortestPathPanel panel = new ShortestPathPanel(plugin);
+			panel.setSize(242, 400);
+			RouteOption walk = new RouteOption(List.of(), List.of(), List.of(), List.of(), 20, 20, true, Set.of(), List.of(), 20);
+			panel.displayRoutes(Collections.nCopies(8, walk), List.of(), Map.of(), Set.of(), false, true);
+			press(label(panel, "Travel options").getParent());
+			press(label(panel, "Player-owned house").getParent());
+			press(label(panel, "Wilderness").getParent());
+			press(label(panel, "Planted spirit trees").getParent());
+			layoutTree(panel);
+			JLabel trees = label(panel, "Planted spirit trees");
+			JScrollPane options = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, trees);
+			assertNotNull("Expanded options need a scrolling viewport", options);
+			assertTrue(options.getVerticalScrollBar().isVisible());
+			assertFalse("Section changes must trigger layout of the sibling route list", options.isValidateRoot());
+			assertFalse(options.getHorizontalScrollBar().isVisible());
+			assertEquals(options.getViewport().getWidth(), options.getViewport().getView().getWidth());
+			options.dispatchEvent(new MouseWheelEvent(options, MouseEvent.MOUSE_WHEEL, 0, 0, 10, 10, 0, false,
+				MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1));
+			assertTrue("The wheel scrolls the options", options.getVerticalScrollBar().getValue() > 0);
+			trees.scrollRectToVisible(new Rectangle(trees.getSize()));
+			assertEquals(trees.getHeight(), trees.getVisibleRect().height);
+			JLabel search = label(panel, "Go to a place");
+			search.scrollRectToVisible(new Rectangle(search.getSize()));
+			assertEquals(search.getHeight(), search.getVisibleRect().height);
+			RouteListView routes = find(panel, RouteListView.class, view -> true);
+			assertTrue("The route cards remain visible", find(routes, JScrollPane.class, pane -> true).getHeight() > 0);
+			assertEquals(100, panel.getMinimumSize().height);
+			int shortHeight = options.getHeight();
+			panel.setSize(220, 680);
+			layoutTree(panel);
+			assertTrue("The pane grows with the window", options.getHeight() > shortHeight);
+			press(label(panel, "Travel options").getParent());
+			layoutTree(panel);
+			assertFalse("Collapsed controls fit without a scrollbar", options.getVerticalScrollBar().isVisible());
+		});
+	}
+
+	private static void layoutTree(Container parent)
+	{
+		parent.doLayout();
+		for (Component child : parent.getComponents())
+			if (child instanceof Container) layoutTree((Container) child);
 	}
 
 	private static void press(Component header)

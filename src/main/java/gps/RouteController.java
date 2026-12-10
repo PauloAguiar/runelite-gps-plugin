@@ -38,7 +38,7 @@ import net.runelite.api.*;
 
     /** Startup, before the panel exists: the saved mode, the generator, the page budget. */
     void start(AlternativeRoutesService generator) {
-        mode = Objects.requireNonNullElse(choices.loadRoutesMode(), DEFAULT_MODE);
+        mode = savedMode();
         service = generator;
         session.setLimit(defaultLimit());
     }
@@ -61,12 +61,18 @@ import net.runelite.api.*;
 
     /** Panel (EDT) entry point: routing state is client-thread owned, so hop over (invoke runs inline when already there). */
     void setMode(AlternativeRoutesMode newMode) {
-        plugin.getClientThread().invoke(() -> {
-            if (newMode == null || mode == newMode) return;
-            mode = newMode;
-            choices.saveRoutesMode(newMode);
-            trigger(session.lastStart(), session.lastTargetsCopy());
-        });
+        plugin.getClientThread().invoke(() -> changeMode(newMode, true));
+    }
+
+    void restoreMode() { changeMode(savedMode(), false); }
+
+    private AlternativeRoutesMode savedMode() { return Objects.requireNonNullElse(choices.loadRoutesMode(), DEFAULT_MODE); }
+
+    private void changeMode(AlternativeRoutesMode newMode, boolean save) {
+        if (newMode == null || mode == newMode) return;
+        mode = newMode;
+        if (save) choices.saveRoutesMode(newMode);
+        trigger(session.lastStart(), session.lastTargetsCopy());
     }
 
     /**

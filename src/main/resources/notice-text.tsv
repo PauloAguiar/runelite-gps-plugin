@@ -7,7 +7,8 @@ houseHere	House furniture not detected	In your own house, turn building mode off
 trees	Planted spirit trees not synced	After Tree Gnome Village, open a spirit tree’s <b>Travel</b> menu to save your planted trees.	Route to the GE spirit tree
 balloon	Balloon log storage not synced	At a balloon station, right-click <b>Log storage</b> and choose <b>Check</b>.	Route to a balloon station
 logs	Log storage low	Bring the logs shown and deposit enough to reach your warning threshold.	Route to a balloon station
-bank	Bank contents unknown	Open a bank to let GPS see which teleports you can withdraw.	Route to a bank
+bank	Bank items not fully synced	Open your bank and enter your PIN if asked so GPS can check all your bank items.	Route to a bank
+bankSaved	Using saved bank items	Your bank may have changed. Open it and enter your PIN if asked to refresh your items.	Route to a bank
 locked	Not reachable with what you have.	Select <b>+ Bank</b> and turn on <b>Show planning routes</b> to see other options. GPS marks the closest reachable point.
 lockedAll	Not reachable with what you have.	Check the missing requirements on the route card or choose a nearby entrance.
 unreachable	No known route to this destination.	Choose a walkable tile beside the entrance or across the obstruction. GPS marks the closest reachable point.

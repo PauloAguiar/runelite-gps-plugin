@@ -82,6 +82,7 @@ import net.runelite.client.*;
         snapshot.put("pohMountedTeleportsEnabled", plugin.getGpsConfig().usePohMountedItems());
         snapshot.put("pohDetectedFurniture", PohScanner.encode(plugin.pohDetection().detected()));
         snapshot.put("spiritTreesSynced", plugin.isSpiritTreeSynced());
+        if (plugin.isSpiritTreeSynced()) snapshot.put("plantedSpiritTrees", plugin.getAvailablePlantedSpiritTrees());
         snapshot.put("spiritTreesParsedLive", plugin.spiritTreesParsedLive());
 
         // includeBankPath and useTeleportationItems are omitted: the Owned/All mode forces them

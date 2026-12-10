@@ -128,8 +128,7 @@ import static gps.transport.TransportType.*;
     private Map<String, Set<Integer>> destinations;
     @Getter private long calculationCutoffMillis;
     @Getter private boolean avoidWilderness;
-    // When off, farmable spirit trees are never routed (only the permanent ones); when on, the
-    // travel-menu-detected planted set gates them (see isPlantedSpiritTreeBlocked).
+    // When on, the travel menu gates farmable trees. When off, all five patches are assumed grown.
     private boolean spiritTreeSmartMode;
     // POH-specific settings (not tied to a single TransportType)
     private boolean usePohFairyRing, usePohSpiritTree, usePohMountedItems,
@@ -1410,17 +1409,17 @@ import static gps.transport.TransportType.*;
     }
 
     private boolean checkPlantedSpiritTrees(Transport transport) {
-        int originX = unpackWorldX(transport.getOrigin());
-        int originY = unpackWorldY(transport.getOrigin());
+        if (!spiritTreeSmartMode) return true;
+        // Menu updates belong to the live character config, including for nested planning probes.
+        PathfinderConfig source = this;
+        while (source.planningSource != null) source = source.planningSource;
+        Set<String> available = source.availableSpiritTrees;
+        return treeAvailable(transport.getOrigin(), available) && treeAvailable(transport.getDestination(), available);
+    }
 
-        // Check planted spirit tree origins (travel FROM a planted tree)
-        if (isPlantedSpiritTreeBlocked(originX, originY)) return false;
-
-        // Check planted spirit tree destinations (travel TO a planted tree)
-        int destX = unpackWorldX(transport.getDestination());
-        int destY = unpackWorldY(transport.getDestination());
-
-        return !isPlantedSpiritTreeBlocked(destX, destY);
+    private static boolean treeAvailable(int tile, Set<String> available) {
+        String patch = getPlantedSpiritTreeName(unpackWorldX(tile), unpackWorldY(tile));
+        return patch == null || (available != null && available.contains(patch));
     }
 
     /**
@@ -1774,24 +1773,4 @@ import static gps.transport.TransportType.*;
         return computeCombatLevel(attack, strength, defence, hitpoints, magic, ranged, prayer);
     }
 
-    /**
-     * Whether a farmable spirit-tree endpoint must be treated as NOT grown. Conservative until the
-     * spirit-tree travel widget has been seen once ({@code availableSpiritTrees} null): a tree GPS
-     * cannot confirm is excluded rather than assumed, so routes never depend on an unplanted tree.
-     */
-    private boolean isPlantedSpiritTreeBlocked(int x, int y) {
-        String treeName = getPlantedSpiritTreeName(x, y);
-        if (treeName == null) {
-            return false; // not a farmable spirit-tree location: nothing to block
-        }
-        // Smart tracking off: assume every farmable tree is grown; the Spirit trees catalog toggle
-        // is then the only gate (mirrors how the All modes assume balloon flights are available).
-        if (!spiritTreeSmartMode) return false;
-        // Smart on: only the trees the travel menu confirmed are grown. The parsed set lives on the
-        // main config; planning copies read it through their source (mirrors resolveBankItems), so
-        // widget updates reach the search engine. Until the menu is seen (null), stay conservative.
-        Set<String> available = (planningSource != null) ? planningSource.availableSpiritTrees : availableSpiritTrees;
-        if (available == null) return true;
-        return !available.contains(treeName);
-    }
 }

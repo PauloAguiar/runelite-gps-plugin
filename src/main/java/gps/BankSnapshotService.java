@@ -4,6 +4,7 @@ import gps.pathfinder.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.client.config.*;
 
 /**
@@ -38,25 +39,25 @@ import net.runelite.client.config.*;
 
     boolean isRestored() { return restored; }
 
-    /** Plugin start with the bank already populated this session: adopt it, nothing to stage. */
-    void adoptLive(ItemContainer liveBank, boolean interfaceOpen) {
-        if (liveBank != null && (interfaceOpen || liveBank.getItems().length > 0)) {
-            pathfinderConfig.bank = liveBank;
-            pathfinderConfig.setBankSnapshot(liveBank.getItems());
-            known = true;
-        }
+    static boolean isOpen(Client client) {
+        var bank = client.getWidget(InterfaceID.Bankmain.UNIVERSE);
+        var pin = client.getWidget(InterfaceID.BankpinKeypad.UNIVERSE);
+        return bank != null && !bank.isHidden() && (pin == null || pin.isHidden());
     }
 
-    /**
-     * The bank container changed while open. Snapshots the items now (the client may empty the
-     * live container once the interface closes) and stages the cross-session save with the
-     * profile key of the moment. True on the first sight of the bank this session.
-     */
+    /** A full bank confirms its contents. Outside the bank the client may retain only some slots. */
     boolean bankOpened(ItemContainer bank, boolean interfaceOpen) {
+        if (bank == null) return false;
         Item[] items = bank.getItems();
-        // The client may clear the live container after the interface closes.
-        if (items == null || (items.length == 0 && !interfaceOpen)) return false;
-        pathfinderConfig.bank = bank;
+        if (items == null) return false;
+        if (!interfaceOpen) {
+            // Allow cached items as a fallback until a full bank or a saved snapshot is available.
+            // An empty or partial update after close must never replace a complete copy.
+            if (!known && items.length > 0 && pathfinderConfig.getBankSnapshot() == null)
+                pathfinderConfig.setBankSnapshot(items);
+            return false;
+        }
+        // Keep a copy, since the client can mutate the same container after the bank closes.
         pathfinderConfig.setBankSnapshot(items);
         boolean firstSight = !known || restored;
         known = true;

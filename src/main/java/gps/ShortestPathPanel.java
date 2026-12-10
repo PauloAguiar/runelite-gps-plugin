@@ -45,10 +45,7 @@ public class ShortestPathPanel extends PluginPanel {
         notices = new NoticesView(plugin, this::render, travelOptions::balloonLowBanner);
         routeList = new RouteListView(plugin, travelOptions::showPriorityMenu);
 
-        // Fixed top area: the header, the Travel options slot (the catalog scrolls inside its own
-        // bounded box instead of pushing the route list down), the destination search, the
-        // notices. Only the routes scroll in the main area below.
-        var top = new JPanel(new BorderLayout());
+        var top = new ScrollableBox(new BorderLayout());
         top.setBackground(ColorScheme.DARK_GRAY_COLOR);
         top.add(header, BorderLayout.NORTH);
         var belowHeader = new JPanel(new BorderLayout());
@@ -57,7 +54,27 @@ public class ShortestPathPanel extends PluginPanel {
         belowHeader.add(destinationSearch, BorderLayout.CENTER);
         top.add(belowHeader, BorderLayout.CENTER);
         top.add(notices, BorderLayout.SOUTH);
-        add(top, BorderLayout.NORTH);
+        var controls = new JScrollPane(top, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER) {
+            // A section expanding must also lay out the sibling route list.
+            @Override public boolean isValidateRoot() { return false; }
+
+            @Override public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                Insets padding = ShortestPathPanel.this.getInsets();
+                int available = ShortestPathPanel.this.getHeight() - padding.top - padding.bottom;
+                // Keep short controls at their natural height. On overflow, let the results use up
+                // to half the sidebar and let controls use all of it when there are no results.
+                if (available > 0) {
+                    int routesHeight = Math.min(available / 2, routeList.getPreferredSize().height);
+                    size.height = Math.min(size.height, available - routesHeight);
+                }
+                return size;
+            }
+        };
+        controls.setBorder(BorderFactory.createEmptyBorder());
+        controls.getVerticalScrollBar().setUnitIncrement(16);
+        add(controls, BorderLayout.NORTH);
         add(routeList, BorderLayout.CENTER);
 
         render();
@@ -78,12 +95,8 @@ public class ShortestPathPanel extends PluginPanel {
     }
 
     /**
-     * Unwrapped panels (super(false)) ARE the component the client UI mounts, so the height this
-     * returns flows into the frame's layout minimum: BorderLayout sums the fixed top block plus
-     * every expanded section, and once that passes the window height the client grows to obey it
-     * (issue #13: "Sidebar modifies client height"). Wrapped panels never have this problem
-     * because RuneLite mounts their scroll pane, whose minimum is tiny. Report the same: a small
-     * fixed height, and let the internal scroll areas absorb any shortage.
+     * RuneLite mounts this unwrapped panel directly. Keep its minimum height independent of
+     * expanded controls and route cards so opening GPS never enlarges the client (issue #13).
      */
     @Override public Dimension getMinimumSize() {
         return new Dimension(super.getMinimumSize().width, 100);

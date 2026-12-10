@@ -6,7 +6,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.EventBus;
+import net.runelite.client.events.ProfileChanged;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
@@ -17,6 +20,8 @@ import org.mockito.junit.MockitoJUnitRunner;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,6 +42,8 @@ public class RoutePreferencesTest
 	ConfigManager configManager;
 	@Mock
 	ShortestPathConfig config;
+	@Mock
+	ClientThread clientThread;
 	@InjectMocks
 	ShortestPathPlugin plugin;
 
@@ -123,6 +130,28 @@ public class RoutePreferencesTest
 		preferences.setBankPreferenceSeconds(-10); // avoid bank routes
 		assertEquals(10, preferences.adjustmentSeconds(viaBank));
 		assertEquals(direct, preferences.sorted(List.of(viaBank, direct)).get(0));
+	}
+
+	@Test
+	public void switchingRuneLiteProfilesRestoresEachChoiceWithoutSavingOverIt()
+	{
+		doAnswer(call -> {
+			((Runnable) call.getArgument(0)).run();
+			return null;
+		}).when(clientThread).invoke(any(Runnable.class));
+		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE))
+			.thenReturn(null, "ALL_EVERYTHING", "OWNED_INVENTORY");
+		EventBus events = new EventBus();
+		events.register(plugin);
+		plugin.setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK,
+			AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_INVENTORY))
+		{
+			events.post(new ProfileChanged());
+			assertEquals(expected, plugin.getRoutesMode());
+		}
+		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "ALL_EVERYTHING");
+		verify(configManager).setConfiguration(eq(GROUP), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
 	}
 
 	@Test

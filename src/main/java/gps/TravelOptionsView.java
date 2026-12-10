@@ -12,8 +12,8 @@ import static gps.PanelWidgets.sectionShell;
 /**
  * The "Travel options" slot (panel series P3, out of the panel class): one collapsible home for
  * everything routing may use, the player-stated configuration sections and the teleport-methods
- * catalog, all sharing the same header style. Fixed below the panel header (the catalog scrolls
- * inside its own bounded box instead of pushing the route list down). Rebuilt only when its
+ * catalog, all sharing the same header style. The catalog rows retain their own scrollbar
+ * within the sidebar controls. Rebuilt only when its
  * inputs change: routes stream several updates per generation, and rebuilding a thousand
  * catalog rows on the EDT for each of them made the toggles unresponsive (the row under the
  * cursor kept being replaced).

@@ -1,8 +1,11 @@
 package gps;
 
 import gps.pathfinder.PathfinderConfig;
+import net.runelite.api.Client;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -15,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +45,22 @@ public class BankSnapshotServiceTest
 
 	private boolean rememberBank = true;
 
+	@Test
+	public void onlyTheFullBankAfterThePinCanConfirmContents()
+	{
+		Client client = mock(Client.class);
+		Widget bankWindow = mock(Widget.class);
+		Widget keypad = mock(Widget.class);
+		assertFalse(BankSnapshotService.isOpen(client));
+		when(client.getWidget(InterfaceID.Bankmain.UNIVERSE)).thenReturn(bankWindow);
+		when(client.getWidget(InterfaceID.BankpinKeypad.UNIVERSE)).thenReturn(keypad);
+		assertFalse(BankSnapshotService.isOpen(client));
+		when(keypad.isHidden()).thenReturn(true);
+		assertTrue(BankSnapshotService.isOpen(client));
+		when(bankWindow.isHidden()).thenReturn(true);
+		assertFalse(BankSnapshotService.isOpen(client));
+	}
+
 	private BankSnapshotService service()
 	{
 		return new BankSnapshotService(configManager, GROUP, () -> rememberBank, pathfinderConfig);
@@ -57,6 +77,48 @@ public class BankSnapshotServiceTest
 		assertFalse(service.isKnown());
 		assertTrue(service.bankOpened(bank, true));
 		assertTrue(service.isKnown());
+	}
+
+	@Test
+	public void cachedItemsCanBeUsedBeforeTheFullBankWithoutConfirmingOrSavingThem()
+	{
+		when(bank.getItems()).thenReturn(ITEMS);
+		BankSnapshotService service = service();
+		service.bankOpened(bank, false);
+		assertFalse(service.isKnown());
+		verify(pathfinderConfig).setBankSnapshot(ITEMS);
+		service.persist();
+		verify(configManager, never()).getRSProfileKey();
+
+		when(configManager.getRSProfileConfiguration(GROUP, BankSnapshotService.CONFIG_KEY_BANK_SNAPSHOT)).thenReturn("4151:1");
+		service.restore();
+		assertTrue(service.isRestored());
+		Item[] partial = {new Item(995, 1)};
+		when(bank.getItems()).thenReturn(partial);
+		assertFalse(service.bankOpened(bank, false));
+		verify(pathfinderConfig, never()).setBankSnapshot(partial);
+		assertTrue(service.isRestored());
+
+		assertFalse(service.bankOpened(null, true));
+		assertTrue(service.isRestored());
+		assertTrue(service.bankOpened(bank, true));
+		assertFalse(service.isRestored());
+		assertTrue(service.isKnown());
+	}
+
+	@Test
+	public void closingTheBankCannotReplaceTheConfirmedCopyWithAPartialOrEmptyContainer()
+	{
+		when(bank.getItems()).thenReturn(ITEMS);
+		BankSnapshotService service = service();
+		assertTrue(service.bankOpened(bank, true));
+		Item[] partial = {new Item(995, 1)};
+		when(bank.getItems()).thenReturn(partial, new Item[0]);
+		assertFalse(service.bankOpened(bank, false));
+		assertFalse(service.bankOpened(bank, false));
+		verify(pathfinderConfig, never()).setBankSnapshot(partial);
+		assertTrue(service.isKnown());
+		assertFalse(service.isRestored());
 	}
 
 	@Test

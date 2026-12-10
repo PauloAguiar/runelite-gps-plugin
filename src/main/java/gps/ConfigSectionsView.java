@@ -387,7 +387,7 @@ import static gps.PanelWidgets.wrappedLabel;
 
         Color stateColor = smart && !planted.isEmpty() ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.LIGHT_GRAY_COLOR;
         JPanel section = shell("Planted spirit trees",
-            "Smart detection of the farmable spirit trees you have grown (permanent trees are in Travel methods)",
+            "Travel to the five farm patches. Your house tree is under Player-owned house.",
             spiritTreeExpanded, () -> spiritTreeExpanded = !spiritTreeExpanded,
             spiritTreeState(smart, synced, planted.size()), stateColor);
         if (!spiritTreeExpanded) return section;
@@ -398,7 +398,7 @@ import static gps.PanelWidgets.wrappedLabel;
         if (!smart) body.add(note("All farmable spirit trees assumed available.", ColorScheme.MEDIUM_GRAY_COLOR));
         else if (!synced)
             body.add(NoticesView.warning("trees", plugin::routeToSpiritTree));
-        else if (planted.isEmpty()) body.add(note("No planted spirit trees detected.", ColorScheme.MEDIUM_GRAY_COLOR));
+        else if (planted.isEmpty()) body.add(note("No farm patches available in the travel menu.", ColorScheme.MEDIUM_GRAY_COLOR));
         else {
             body.add(note("Detected:", ColorScheme.LIGHT_GRAY_COLOR));
             for (var name : planted) {

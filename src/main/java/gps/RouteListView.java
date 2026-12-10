@@ -11,24 +11,7 @@ import javax.swing.*;
 import javax.swing.border.*;
 import net.runelite.client.ui.*;
 
-import static gps.PanelWidgets.CONTROL_SIZE;
-import static gps.PanelWidgets.SAIL_DOT_COLOUR;
-import static gps.PanelWidgets.WALK_DOT_COLOUR;
-import static gps.PanelWidgets.addClickRecursively;
-import static gps.PanelWidgets.control;
-import static gps.PanelWidgets.dot;
-import static gps.PanelWidgets.escapeHtml;
-import static gps.PanelWidgets.joinLabels;
-import static gps.PanelWidgets.methodDot;
-import static gps.PanelWidgets.methodTooltip;
-import static gps.PanelWidgets.methodTooltipBody;
-import static gps.PanelWidgets.noteRow;
-import static gps.PanelWidgets.priorityHoverIcon;
-import static gps.PanelWidgets.priorityRestIcon;
-import static gps.PanelWidgets.statusMarker;
-import static gps.PanelWidgets.verticalGap;
-import static gps.PanelWidgets.verticallyCentered;
-import static gps.PanelWidgets.wrappedLabel;
+import static gps.PanelWidgets.*;
 import static gps.transport.TransportType.*;
 
 /**
@@ -463,8 +446,8 @@ final class RouteListView extends JPanel {
         // it; clicking opens the priority menu (prefer/avoid tiers; exclude at the bottom).
         MethodPriority cardTier = plugin.getMethodPriority(method);
         var holder = new IconActionLabel[1];
-        holder[0] = new IconActionLabel(cardTier == MethodPriority.NORMAL ? RouteIcons.PRIORITY_NEUTRAL_DIM : priorityRestIcon(cardTier),
-            priorityHoverIcon(cardTier),
+        holder[0] = new IconActionLabel(cardTier == MethodPriority.NORMAL ? RouteIcons.PRIORITY_NEUTRAL_DIM : priorityIcon(cardTier, false),
+            priorityIcon(cardTier, true),
             "Priority: " + cardTier.label + ", click to change",
             () -> priorityMenu.accept(holder[0], method));
         IconActionLabel priority = holder[0];
@@ -476,8 +459,8 @@ final class RouteListView extends JPanel {
 
         // Reveal only this row's control on hover, not the whole card.
         MethodPriority hoverTier = cardTier;
-        addHoverRecursively(row, hovered -> priority.setRestIcon(hovered ? priorityHoverIcon(hoverTier)
-                : (hoverTier == MethodPriority.NORMAL ? RouteIcons.PRIORITY_NEUTRAL_DIM : priorityRestIcon(hoverTier))));
+        addHoverRecursively(row, hovered -> priority.setRestIcon(hovered ? priorityIcon(hoverTier, true)
+                : (hoverTier == MethodPriority.NORMAL ? RouteIcons.PRIORITY_NEUTRAL_DIM : priorityIcon(hoverTier, false))));
         return row;
     }
 }

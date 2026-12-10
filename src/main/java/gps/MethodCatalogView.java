@@ -15,18 +15,7 @@ import lombok.RequiredArgsConstructor;
 import net.runelite.client.ui.*;
 import net.runelite.client.ui.components.*;
 
-import static gps.PanelWidgets.CATALOG_MAX_HEIGHT;
-import static gps.PanelWidgets.addClickRecursively;
-import static gps.PanelWidgets.control;
-import static gps.PanelWidgets.escapeHtml;
-import static gps.PanelWidgets.methodTooltip;
-import static gps.PanelWidgets.priorityHoverIcon;
-import static gps.PanelWidgets.priorityRestIcon;
-import static gps.PanelWidgets.priorityTooltip;
-import static gps.PanelWidgets.sectionShell;
-import static gps.PanelWidgets.statusMarker;
-import static gps.PanelWidgets.verticallyCentered;
-import static gps.PanelWidgets.wrappedLabel;
+import static gps.PanelWidgets.*;
 
 /**
  * The "Travel methods" catalog (panel series P3, out of the panel class): every teleport and
@@ -270,7 +259,7 @@ final class MethodCatalogView {
             MethodPriority.NORMAL,
             MethodPriority.AVOID_1, MethodPriority.AVOID_2, MethodPriority.AVOID_3}) {
             String text = tier.label + (tier.chipText().isEmpty() ? "" : "  " + tier.chipText());
-            var entry = new JMenuItem(text, priorityRestIcon(tier));
+            var entry = new JMenuItem(text, priorityIcon(tier, false));
             entry.setFont(tier == current ? FontManager.getRunescapeBoldFont() : FontManager.getRunescapeSmallFont());
             // The slot only rebuilds when catalog, exclusions or availability change; a tier
             // change alters none of them, so rebuild here or the row keeps the old tier until
@@ -457,7 +446,7 @@ final class MethodCatalogView {
         // opens the tier menu (exclude is its bottom entry).
         MethodPriority tier = plugin.getMethodPriority(item);
         var toggleHolder = new IconActionLabel[1];
-        toggleHolder[0] = new IconActionLabel(priorityRestIcon(tier), priorityHoverIcon(tier), priorityTooltip(item.label(), tier),
+        toggleHolder[0] = new IconActionLabel(priorityIcon(tier, false), priorityIcon(tier, true), priorityTooltip(item.label(), tier),
             () -> showPriorityMenu(toggleHolder[0], item));
         IconActionLabel toggle = toggleHolder[0];
         // The status marker (lock/bank) stays by the name; the toggle sits at the row's right edge,

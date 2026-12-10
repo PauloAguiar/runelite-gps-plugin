@@ -8,6 +8,7 @@ import java.awt.Container;
 import java.util.List;
 import java.util.Set;
 import javax.swing.AbstractButton;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
@@ -91,10 +92,21 @@ public class WarningDirectionsTest
 			assertFalse(button(view, "Show planning routes").isVisible());
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
 			view.refresh();
+			assertFalse(button(view, "Show planning routes").isSelected());
 			assertNotNull(button(view, "Route to a bank"));
 			button(view, "Show planning routes").doClick(0);
 			verify(plugin).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
+			assertTrue(hasLabel(view, "Bank items not fully synced"));
 			when(plugin.isBankContentsKnown()).thenReturn(true);
+			when(plugin.isBankRestored()).thenReturn(true);
+			view.refresh();
+			assertTrue(hasLabel(view, "Using saved bank items"));
+			assertNotNull(button(view, "Route to a bank"));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			view.refresh();
+			assertNull(button(view, "Route to a bank"));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
+			when(plugin.isBankRestored()).thenReturn(false);
 			view.refresh();
 			assertNull(button(view, "Route to a bank"));
 		});
@@ -121,6 +133,16 @@ public class WarningDirectionsTest
 	private static int tile(int x, int y)
 	{
 		return WorldPointUtil.packWorldPoint(x, y, 0);
+	}
+
+	private static boolean hasLabel(Container root, String text)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (child instanceof JLabel && ((JLabel) child).getText() != null && ((JLabel) child).getText().contains(text)) return true;
+			if (child instanceof Container && hasLabel((Container) child, text)) return true;
+		}
+		return false;
 	}
 
 	private static AbstractButton button(Container root, String label)

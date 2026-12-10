@@ -171,15 +171,15 @@ public class ShortestPathPlugin extends Plugin {
 
         pathfinderConfig = new PathfinderConfig(client, config, houseFurniture);
         bankSnapshots = new BankSnapshotService(configManager, CONFIG_GROUP, config::rememberBank, pathfinderConfig);
-        spiritTrees = new SpiritTreeSync(client, clientThread, configManager, CONFIG_GROUP, pathfinderConfig, () -> {
+        spiritTrees = new SpiritTreeSync(configManager, CONFIG_GROUP, pathfinderConfig, () -> {
             // The panel's Spirit trees section shows the detected planted trees / sync state.
             refreshTravelOptions();
             if (hasPathTargets()) {
                 // Spirit-tree availability just became known: refresh the live config and
                 // regenerate so the displayed route can use (or drop) spirit trees accordingly.
                 setDestination(destination.start(), new HashSet<>(destination.targets()));
-                recomputeAlternatives();
             }
+            recomputeAlternatives();
         });
         fairyRingLog = new FairyRingHighlighter(client, this::getDisplayPath, this::transportsForEdge);
         if (GameState.LOGGED_IN.equals(client.getGameState())) clientThread.invokeLater(pathfinderConfig::refresh);
@@ -207,7 +207,7 @@ public class ShortestPathPlugin extends Plugin {
         // whether the bank contents are already known this session.
         if (GameState.LOGGED_IN.equals(client.getGameState())) {
             clientThread.invokeLater(() -> {
-                bankSnapshots.adoptLive(client.getItemContainer(InventoryID.BANK), bankInterfaceOpen());
+                bankSnapshots.bankOpened(client.getItemContainer(InventoryID.BANK), BankSnapshotService.isOpen(client));
                 // Anything not visible live right now (bank, spirit trees, house furniture) falls
                 // back to the previous session's saved detections.
                 restoreDetectionsFromConfig();
@@ -468,12 +468,21 @@ public class ShortestPathPlugin extends Plugin {
         pendingTasks.add(new PendingTask(client.getTickCount() + 1, pathfinderConfig::refresh));
     }
 
+    @Subscribe public void onProfileChanged(ProfileChanged event) { clientThread.invoke(routes::restoreMode); }
+
     @Subscribe public void onRuneScapeProfileChanged(RuneScapeProfileChanged event) {
         if (pohDetection == null) return;
         clientThread.invokeLater(() -> {
             pohDetection.reset();
-            if (client.getGameState() == GameState.LOGGED_IN) pohDetection.restore();
-            applyPohPortalScan(client.getGameState() == GameState.LOGGED_IN);
+            spiritTrees.reset();
+            bankSnapshots.forget();
+            boolean loggedIn = client.getGameState() == GameState.LOGGED_IN;
+            if (loggedIn) {
+                pohDetection.restore();
+                spiritTrees.restore();
+                bankSnapshots.restore();
+            }
+            applyPohPortalScan(loggedIn);
             refreshTravelOptions();
         });
     }
@@ -576,26 +585,27 @@ public class ShortestPathPlugin extends Plugin {
             routes.itemsChanged(pathfinderConfig, client.getItemContainer(InventoryID.INV), client.getItemContainer(InventoryID.WORN));
             return;
         }
-        if (event.getContainerId() != InventoryID.BANK) return;
-        if (bankSnapshots.bankOpened(event.getItemContainer(), bankInterfaceOpen())) {
-            // First sight of the bank this session: regenerate so the availability map is rebuilt
-            // with the bank contents — banked teleports classify IN_BANK (usable in Inv + bank
-            // mode) and the catalog header count updates. Also clears the panel warning. NOT
-            // during a round trip: opening the bank is the trip's halfway point, and regenerating
-            // would discard the displayed route (and with it the way back).
-            if (destination.isRoundTrip()) routes.refreshPanel(session.inFlight());
-            else recomputeAlternatives();
-        }
+        if (event.getContainerId() == InventoryID.BANK) syncBank(event.getItemContainer());
     }
 
-    private boolean bankInterfaceOpen() {
-        var bankWidget = client.getWidget(InterfaceID.Bankmain.UNIVERSE);
-        return bankWidget != null && !bankWidget.isHidden();
+    @Subscribe public void onScriptPostFired(ScriptPostFired event) {
+        if (event.getScriptId() == ScriptID.BANKMAIN_FINISHBUILDING && (!isBankContentsKnown() || isBankRestored()))
+            syncBank(client.getItemContainer(InventoryID.BANK));
+    }
+
+    private void syncBank(ItemContainer container) {
+        if (bankSnapshots == null || !bankSnapshots.bankOpened(container, BankSnapshotService.isOpen(client))) return;
+        refreshTravelOptions();
+        // An open bank may be the halfway point of an active round trip.
+        if (!destination.isRoundTrip()) recomputeAlternatives();
+    }
+
+    @Subscribe public void onScriptPreFired(ScriptPreFired event) {
+        if (spiritTrees != null) spiritTrees.scriptPreFired(event);
     }
 
     @Subscribe public void onWidgetLoaded(WidgetLoaded event) {
         fairyRingLog.widgetLoaded(event.getGroupId(), hasPathTargets());
-        spiritTrees.widgetLoaded(event.getGroupId());
         pohDetection.widgetLoaded(event.getGroupId());
     }
 

@@ -279,46 +279,19 @@ final class PanelWidgets {
         return section;
     }
 
-    /** The rest icon of a priority tier: stacked arrows for prefer/avoid, a cross when excluded. */
-    static ImageIcon priorityRestIcon(MethodPriority tier) {
+    /** Rest and hover use the same arrow count for each priority. */
+    static ImageIcon priorityIcon(MethodPriority tier, boolean hover) {
+        ImageIcon[] up = hover ? RouteIcons.PRIORITY_UP_HOVER_ICONS : RouteIcons.PRIORITY_UP_ICONS;
+        ImageIcon[] down = hover ? RouteIcons.PRIORITY_DOWN_HOVER_ICONS : RouteIcons.PRIORITY_DOWN_ICONS;
         switch (tier) {
-            case PREFER_1:
-                return RouteIcons.PRIORITY_UP_ICONS[0];
-            case PREFER_2:
-                return RouteIcons.PRIORITY_UP_ICONS[1];
-            case PREFER_3:
-                return RouteIcons.PRIORITY_UP_ICONS[2];
-            case AVOID_1:
-                return RouteIcons.PRIORITY_DOWN_ICONS[0];
-            case AVOID_2:
-                return RouteIcons.PRIORITY_DOWN_ICONS[1];
-            case AVOID_3:
-                return RouteIcons.PRIORITY_DOWN_ICONS[2];
-            case EXCLUDED:
-                return RouteIcons.CROSS;
-            default:
-                return RouteIcons.PRIORITY_NEUTRAL;
-        }
-    }
-
-    static ImageIcon priorityHoverIcon(MethodPriority tier) {
-        switch (tier) {
-            case PREFER_1:
-                return RouteIcons.PRIORITY_UP_HOVER_ICONS[0];
-            case PREFER_2:
-                return RouteIcons.PRIORITY_UP_HOVER_ICONS[1];
-            case PREFER_3:
-                return RouteIcons.PRIORITY_UP_HOVER_ICONS[2];
-            case AVOID_1:
-                return RouteIcons.PRIORITY_DOWN_HOVER_ICONS[0];
-            case AVOID_2:
-                return RouteIcons.PRIORITY_DOWN_HOVER_ICONS[1];
-            case AVOID_3:
-                return RouteIcons.PRIORITY_DOWN_HOVER_ICONS[2];
-            case EXCLUDED:
-                return RouteIcons.CROSS_HOVER;
-            default:
-                return RouteIcons.PRIORITY_NEUTRAL_HOVER;
+            case PREFER_1: return up[0];
+            case PREFER_2: return up[1];
+            case PREFER_3: return up[2];
+            case AVOID_1: return down[0];
+            case AVOID_2: return down[1];
+            case AVOID_3: return down[2];
+            case EXCLUDED: return hover ? RouteIcons.CROSS_HOVER : RouteIcons.CROSS;
+            default: return hover ? RouteIcons.PRIORITY_NEUTRAL_HOVER : RouteIcons.PRIORITY_NEUTRAL;
         }
     }
 
