@@ -4415,8 +4415,6 @@
 # Feldip permits descent before the vine grows. The polar cliff needs 35 Agility both ways.
 2740 3830 1	2744 3830 1	Climb Rocky handholds 19846	35 Agility
 2744 3830 1	2740 3830 1	Climb Rocky handholds 19847	35 Agility
-2744 3830 1	2707 10204 0	Enter Cave 19762
-2707 10204 0	2744 3830 1	Exit Cave 19764
 2328 3496 0	1994 4983 3	Enter Cave entrance 19926				2780>14
 1994 4983 3	2328 3496 0	Exit Cave entrance 19891
 3405 3159 0	3419 9562 0	Enter Cave 19798				3088=1
