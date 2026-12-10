@@ -41,6 +41,46 @@ public class HostedHouseVisitTest {
 		visit.leave();
 	}
 
+	@Test public void namedNetworkShortcutsConfirmOnlyTheirPersonalHouseDestination() {
+		assertNetworkEntry(HostedHouseVisit.Kind.OWN, 29495, "Last-destination (DIQ)", "<col=ffff>Fairy ring</col>");
+		assertNetworkEntry(HostedHouseVisit.Kind.OWN, 29560, "DIQ", "Fairy ring");
+		assertNetworkEntry(HostedHouseVisit.Kind.OWN, 29229, "Ring-last-destination (DIQ)", "Spiritual Fairy Tree");
+		assertNetworkEntry(HostedHouseVisit.Kind.OWN, 26261, "Your house", "<col=ffff>Spirit tree</col>");
+		assertNetworkEntry(HostedHouseVisit.Kind.UNKNOWN, 29495, "Last-destination", "Fairy ring");
+		assertNetworkEntry(HostedHouseVisit.Kind.UNKNOWN, 29495, "Last-destination (DIR)", "Fairy ring");
+		assertNetworkEntry(HostedHouseVisit.Kind.UNKNOWN, 26261, "Last-destination", "Spirit tree");
+		assertNetworkEntry(HostedHouseVisit.Kind.UNKNOWN, 26261, "Grand Exchange", "Spirit tree");
+		assertNetworkEntry(HostedHouseVisit.Kind.UNKNOWN, 15478, "Your house", "Portal");
+		assertNetworkEntry(HostedHouseVisit.Kind.UNKNOWN, 8355, "DIQ", "Spirit Tree");
+		visit.clicked(InterfaceID.Inventory.ITEMS, 3, -1, "Your house", "Spirit tree", 5, false, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 6);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, visit.kind());
+	}
+
+	private void assertNetworkEntry(HostedHouseVisit.Kind expected, int id, String verb, String target) {
+		visit.clicked(42, id, -1, verb, target, 2, false, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 4);
+		assertEquals(verb + " " + target, expected, visit.kind());
+		visit.leave();
+	}
+
+	@Test public void examinePreservesEvidenceButANewTravelActionOrLogoutReplacesIt() {
+		visit.clicked(InterfaceID.Inventory.ITEMS, 3, ItemID.POH_TABLET_TELEPORTTOHOUSE, "Inside", "", 2, false, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.clicked(InterfaceID.Inventory.ITEMS, 10, 995, "Examine", "Coins", 3, false, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 4);
+		assertEquals(HostedHouseVisit.Kind.OWN, visit.kind());
+		visit.leave();
+		visit.clicked(42, 29495, -1, "Last-destination (DIQ)", "Fairy ring", 5, false, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.clicked(InterfaceID.Inventory.ITEMS, 3, ItemID.POH_TABLET_TELEPORTTOHOUSE, "Group", "", 6, true, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 7);
+		assertEquals(HostedHouseVisit.Kind.HOST, visit.kind());
+		visit.leave();
+		visit.clicked(42, 29495, -1, "DIQ", "Fairy ring", 8, false, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.reset();
+		visit.locate(true, false, false, 9);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, visit.kind());
+	}
+
 	@Test public void unrelatedOrDistantPortalsCannotConfirmOrSeedOwnership() {
 		int rim = WorldPointUtil.packWorldPoint(2953, 3224, 0);
 		int tav = WorldPointUtil.packWorldPoint(2893, 3465, 0);

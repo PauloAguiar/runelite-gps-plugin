@@ -7,7 +7,7 @@ import java.util.Set;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 import net.runelite.api.gameval.InterfaceID;
-import net.runelite.api.gameval.ItemID;
+import static net.runelite.api.gameval.ItemID.*;
 import net.runelite.client.util.Text;
 
 /** Client-thread visit evidence. Only immutable values are published to the Swing sidebar. Nothing here is persisted. */
@@ -65,9 +65,10 @@ final class HostedHouseVisit {
 
     void clicked(int widget, int object, int item, String option, String target, int tick, boolean insideDefault, Map<Integer, Integer> portals, int player) {
         String verb = normalize(option);
+        // Examining a widget item leaves the queued world interaction in place.
+        if (widget > 0xffff && verb.equals("examine")) return;
         String name = normalize(target);
         expected = null;
-        expectedEntrance = UNDEFINED;
         int portal = portals.getOrDefault(object, UNDEFINED);
         boolean atPortal = name.equals("portal") && portal != UNDEFINED && WorldPointUtil.distanceBetween(portal, player) <= 8;
         if (atPortal && verb.equals("enter")) {
@@ -84,7 +85,7 @@ final class HostedHouseVisit {
             return;
         }
         else portalDialogueUntil = -1;
-        boolean homeTeleport = item == ItemID.POH_TABLET_TELEPORTTOHOUSE || name.equals("teleport to house");
+        boolean homeTeleport = item == POH_TABLET_TELEPORTTOHOUSE || name.equals("teleport to house");
         boolean board = (widget >>> 16 == InterfaceID.POH_BOARD && verb.equals("enter house"))
             || (name.equals("house advertisement") && verb.equals("visit-last"));
         if (board || atPortal && verb.equals("friend's house") || homeTeleport && verb.equals("group")) {
@@ -102,13 +103,24 @@ final class HostedHouseVisit {
         }
         else if ((atPortal && (verb.equals("home") || verb.equals("build mode")))
             || homeTeleport
-                && (verb.equals("inside") || insideDefault && (verb.equals("break") || verb.equals("cast"))))
+                && (verb.equals("inside") || insideDefault && (verb.equals("break") || verb.equals("cast")))
+            || widget >>> 16 == 0 && networkHome(name, verb)
+            || insideDefault && capeHome(item, name, verb))
             expect(Kind.OWN, tick);
-        else if (insideDefault && (verb.equals("tele to poh") || verb.equals("tele to house") || verb.equals("home"))
-            && (item == ItemID.SKILLCAPE_CONSTRUCTION || item == ItemID.SKILLCAPE_CONSTRUCTION_TRIMMED
-                || item == ItemID.SKILLCAPE_MAX || item == ItemID.SKILLCAPE_MAX_WORN
-                || name.startsWith("construct. cape") || name.startsWith("construction cape") || name.startsWith("max cape")))
-            expect(Kind.OWN, tick);
+    }
+
+    private static boolean capeHome(int item, String name, String verb) {
+        return (verb.equals("tele to poh") || verb.equals("tele to house") || verb.equals("home"))
+            && (item == SKILLCAPE_CONSTRUCTION || item == SKILLCAPE_CONSTRUCTION_TRIMMED
+                || item == SKILLCAPE_MAX || item == SKILLCAPE_MAX_WORN
+                || name.startsWith("construct. cape") || name.startsWith("construction cape") || name.startsWith("max cape"));
+    }
+
+    // Object operations carry a scene y in param1. Only the resolved destination identifies the visit.
+    private static boolean networkHome(String name, String verb) {
+        return name.equals("spirit tree") && verb.equals("your house")
+            || name.equals("fairy ring") && (verb.equals("diq") || verb.equals("last-destination (diq)"))
+            || name.equals("spiritual fairy tree") && verb.equals("ring-last-destination (diq)");
     }
 
     private static String normalize(String value) {
@@ -116,7 +128,7 @@ final class HostedHouseVisit {
     }
 
     void locate(boolean house, boolean differentMenu, boolean building, int tick) {
-        if (expected != null && tick > expires) expected = null;
+        if (tick > expires) expected = null;
         if (!house) {
             if (kind != Kind.OUTSIDE) leave();
             return;
@@ -135,7 +147,7 @@ final class HostedHouseVisit {
             definiteGuest = true;
             choose(Kind.HOST);
         }
-        else if (building && !definiteGuest) choose(Kind.OWN);
+        else if (building) choose(Kind.OWN);
     }
 
     void choose(Kind choice) {
@@ -157,7 +169,6 @@ final class HostedHouseVisit {
     void reset() {
         leave();
         expected = null;
-        portalDialogueUntil = -1;
         enabled = eligible = currentEligible = false;
     }
 
