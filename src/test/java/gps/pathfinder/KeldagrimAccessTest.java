@@ -94,6 +94,27 @@ public class KeldagrimAccessTest
 		assertTrue(cartTo(ice, STATION).filter(row -> row.hasDisplayInfo("(charm fare)")).isPresent());
 	}
 
+	@Test
+	public void buyingATicketTakesLongerThanBoardingWithOne()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 150),
+			new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1), new Item(ItemID.DWARF_MINECART_TICKET_ICE_KELDA, 1)});
+		setStage(10);
+		Transport[] choices = config.getTransportsPacked(false).get(ice);
+		assertEquals(3, Arrays.stream(choices).filter(row -> row.isType(TransportType.MINECART)
+			&& row.getDestination() == STATION).count());
+		for (Transport row : choices)
+		{
+			if (row.isType(TransportType.MINECART) && row.getDestination() == STATION)
+			{
+				assertEquals(row.getDisplayInfo(), row.isConsumable() ? 21 : 23, row.getDuration());
+			}
+		}
+	}
+
 	private Optional<Transport> cartTo(int start, int landing)
 	{
 		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
