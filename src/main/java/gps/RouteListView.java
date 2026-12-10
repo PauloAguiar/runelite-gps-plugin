@@ -254,7 +254,7 @@ final class RouteListView extends JPanel {
         eta.setToolTipText("<html>Estimated time, assuming you run" + (route.isViaBank() ? " (includes the bank detour)" : "")
             + ".<br>Includes your cost modifiers: real-world corrections for the clicks and"
             + "<br>menus a method costs beyond raw travel (charged items, transport type,"
-            + "<br>currency). Routes are ordered by this plus the green/red priority chips.</html>");
+            + "<br>currency). Priority chips adjust the order of alternatives.</html>");
         if (!reaches) eta.setToolTipText("The target can't be reached; this ends at the closest reachable tile");
         left.add(eta);
         // Explicit-priority chip beside the ETA. Implicit cost modifiers are inside the ETA
@@ -273,6 +273,15 @@ final class RouteListView extends JPanel {
 
         var right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
         right.setOpaque(false);
+        if (index == 0 && plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING) {
+            boolean usable = route.isUsableNow();
+            var status = new JLabel(usable ? "Usable now" : "Planning only");
+            status.setFont(FontManager.getRunescapeSmallFont());
+            status.setForeground(usable ? ColorScheme.PROGRESS_COMPLETE_COLOR : Color.LIGHT_GRAY);
+            status.setToolTipText(usable ? "Fastest route found with your current items and unlocks"
+                : "GPS could not confirm a route to this destination with your current items and unlocks");
+            right.add(status);
+        }
         if (route.isViaBank()) {
             // The bank detour as a compact header chip; the coin glyph on the method row below
             // marks WHICH method the detour is for. The tooltip states WHAT gets withdrawn,

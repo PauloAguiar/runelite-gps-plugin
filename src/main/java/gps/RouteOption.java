@@ -2,8 +2,8 @@ package gps;
 
 import gps.transport.*;
 import java.util.*;
-import java.util.*;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import gps.pathfinder.*;
 
 /**
@@ -11,7 +11,7 @@ import gps.pathfinder.*;
  * shortest path under the constraint that it uses a different set of teleport/transport methods than
  * the other routes in the same result list.
  */
-@Getter public final class RouteOption {
+@Getter @RequiredArgsConstructor public final class RouteOption {
     /**
      * The full tile path, as returned by the pathfinder.
      */
@@ -119,21 +119,30 @@ import gps.pathfinder.*;
             List.of(), walkBeforeSteps, trailingWalkSteps, turnaroundIndex);
     }
 
-    public RouteOption(List<PathStep> path, List<TeleportMethod> methods, List<Integer> methodEdgeIndexes,
-        List<Integer> methodDurations, int totalCost, int rawCost, boolean reached, Set<TeleportMethod> bankMethods,
-        List<Transport> bankTransports, List<Integer> walkBeforeSteps, int trailingWalkSteps, int turnaroundIndex) {
-        this.path = path;
-        this.methods = methods;
-        this.methodEdgeIndexes = methodEdgeIndexes;
-        this.methodDurations = methodDurations;
-        this.totalCost = totalCost;
-        this.rawCost = rawCost;
-        this.reached = reached;
-        this.bankMethods = bankMethods;
-        this.bankTransports = bankTransports == null ? List.of() : bankTransports;
-        this.walkBeforeSteps = walkBeforeSteps;
-        this.trailingWalkSteps = trailingWalkSteps;
-        this.turnaroundIndex = turnaroundIndex;
+    public List<Transport> getBankTransports() { return bankTransports == null ? List.of() : bankTransports; }
+
+    private boolean usableNow;
+
+    // Set once on the inventory search's result, before publishing it to listeners.
+    void markUsableNow() { usableNow = true; }
+
+    List<RouteOption> aheadOf(List<RouteOption> alternatives) {
+        List<RouteOption> page = new ArrayList<>();
+        page.add(this);
+        for (var route : alternatives) {
+            if (!sameJourney(route)) page.add(route);
+        }
+        return page;
+    }
+
+    private boolean sameJourney(RouteOption other) {
+        if (totalCost != other.totalCost || rawCost != other.rawCost || turnaroundIndex != other.turnaroundIndex || !methods.equals(other.methods)
+            || !methodEdgeIndexes.equals(other.methodEdgeIndexes) || path.size() != other.path.size()) return false;
+        for (int i = 0; i < path.size(); i++) {
+            PathStep a = path.get(i), b = other.path.get(i);
+            if (a.getPackedPosition() != b.getPackedPosition() || a.getCost() != b.getCost() || a.isBankVisited() != b.isBankVisited()) return false;
+        }
+        return true;
     }
 
     /** Whether this route is a round trip — see {@link #turnaroundIndex}. */
@@ -149,7 +158,7 @@ import gps.pathfinder.*;
     /**
      * Whether one of this route's methods requires a bank withdrawal first (see {@link #bankMethods}).
      */
-    public boolean isViaBank() { return !bankMethods.isEmpty() || !bankTransports.isEmpty(); }
+    public boolean isViaBank() { return !bankMethods.isEmpty() || !getBankTransports().isEmpty(); }
 
     /** Whether every method is a sailing leg: the route never leaves the water system. */
     public boolean isPureSail() {

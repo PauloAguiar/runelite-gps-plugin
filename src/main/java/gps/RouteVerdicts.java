@@ -19,7 +19,7 @@ final class RouteVerdicts {
         if (route.isReached()) return false;
         List<PathStep> path = route.getPath();
         if (path == null || path.isEmpty() || targets.isEmpty()) return false;
-        return closestTargetDistance(path, targets) > tolerance;
+        return closestTargetDistance(route, targets) > tolerance;
     }
 
     /**
@@ -36,11 +36,13 @@ final class RouteVerdicts {
         if (path == null || path.isEmpty() || targets.isEmpty()) {
             return true; // not enough information to declare it unreachable
         }
-        return closestTargetDistance(path, targets) <= tolerance;
+        return closestTargetDistance(route, targets) <= tolerance;
     }
 
-    private static int closestTargetDistance(List<PathStep> path, Set<Integer> targets) {
-        int endPoint = path.get(path.size() - 1).getPackedPosition();
+    private static int closestTargetDistance(RouteOption route, Set<Integer> targets) {
+        List<PathStep> path = route.getPath();
+        int destination = route.isRoundTrip() ? route.getTurnaroundIndex() : path.size() - 1;
+        int endPoint = path.get(destination).getPackedPosition();
         int closest = Integer.MAX_VALUE;
         for (int target : targets) closest = Math.min(closest, WorldPointUtil.distanceBetween(target, endPoint));
         return closest;

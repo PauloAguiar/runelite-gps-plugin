@@ -133,6 +133,17 @@ public class RoutePreferencesTest
 	}
 
 	@Test
+	public void anAvailableRecommendationStaysFirstAfterSidebarPriorities()
+	{
+		TeleportMethod tab = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Tablet", 6);
+		RoutePreferences preferences = preferences(Map.of(tab, MethodPriority.PREFER_3), 0);
+		RouteOption planned = route(4, tab);
+		RouteOption usable = route(100);
+		usable.markUsableNow();
+		assertEquals(List.of(usable, planned), preferences.sorted(List.of(planned, usable)));
+	}
+
+	@Test
 	public void atTheHelmPureSailRanksFirstDespiteCost()
 	{
 		TeleportMethod sail = new TeleportMethod(TransportType.SAILING,

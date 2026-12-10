@@ -129,7 +129,7 @@ public class DestinationControllerTest
 		assertTrue(destination.targets().isEmpty());
 		assertNull(destination.source());
 		assertEquals(WorldPointUtil.UNDEFINED, marker.pinnedTile());
-		verify(service).generate(eq(WorldPointUtil.UNDEFINED), eq(Set.of()), any(), any(), anyInt(), anyInt(), anyBoolean(), any());
+		verify(service).generate(eq(WorldPointUtil.UNDEFINED), eq(Set.of()), any(), any(), anyInt(), anyInt(), anyBoolean(), eq(0), any());
 	}
 
 	@Test
@@ -150,7 +150,7 @@ public class DestinationControllerTest
 		assertEquals(Set.of(BANK, THERE), destination.targets());
 		assertEquals("nearest bank", destination.source());
 		assertEquals("a category has no single tile to pin", WorldPointUtil.UNDEFINED, marker.pinnedTile());
-		verify(service, times(1)).generate(eq(HERE), eq(Set.of(BANK, THERE)), any(), any(), anyInt(), anyInt(), eq(true), any());
+		verify(service, times(1)).generate(eq(HERE), eq(Set.of(BANK, THERE)), any(), any(), anyInt(), anyInt(), eq(true), eq(0), any());
 
 		destination.pin(THERE);
 		assertFalse("an ordinary destination is one-way again", destination.isRoundTrip());
@@ -174,7 +174,7 @@ public class DestinationControllerTest
 		int elsewhere = WorldPointUtil.packWorldPoint(3250, 3250, 0);
 		destination.recalculateFrom(elsewhere, Set.of(THERE));
 		assertEquals(elsewhere, destination.start());
-		verify(service).generate(eq(elsewhere), eq(Set.of(THERE)), any(), any(), anyInt(), anyInt(), anyBoolean(), any());
+		verify(service).generate(eq(elsewhere), eq(Set.of(THERE)), any(), any(), anyInt(), anyInt(), anyBoolean(), eq(0), any());
 	}
 
 	private static Destinations.NearestOption nearest(String id)

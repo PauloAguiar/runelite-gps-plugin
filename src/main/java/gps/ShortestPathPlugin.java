@@ -334,9 +334,11 @@ public class ShortestPathPlugin extends Plugin {
      */
     public boolean isFindingRoute() { return session.isFinding(destination.targets()); }
 
+    int routeEndpointTolerance() { return display.unreachableTargetDistance; }
+
     /** Whether a displayed route's endpoint is too far from the targets for the reached colour (see RouteVerdicts). */
     private boolean isRouteEndTooFar(RouteOption route) {
-        return RouteVerdicts.endTooFar(route, session.lastTargets(), display.unreachableTargetDistance);
+        return RouteVerdicts.endTooFar(route, session.lastTargets(), routeEndpointTolerance());
     }
 
     public boolean isPathUnreachable() {
@@ -349,7 +351,7 @@ public class ShortestPathPlugin extends Plugin {
      * tolerance (see RouteVerdicts). False means the route only got to the closest reachable tile.
      */
     public boolean routeReachesTarget(RouteOption route) {
-        return RouteVerdicts.reachesTarget(route, destination.targets(), display.unreachableTargetDistance);
+        return RouteVerdicts.reachesTarget(route, destination.targets(), routeEndpointTolerance());
     }
 
     @Subscribe public void onConfigChanged(ConfigChanged event) {

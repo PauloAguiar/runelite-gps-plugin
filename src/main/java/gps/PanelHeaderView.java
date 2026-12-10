@@ -190,25 +190,21 @@ final class PanelHeaderView extends JPanel {
         var modeRow = new JPanel(new GridLayout(1, 3, 4, 0));
         modeRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
         modeRow.setBorder(new EmptyBorder(8, 0, 0, 0));
-        inventoryModeButton.setToolTipText("<html><b>Available now</b>: only methods usable with what you carry<br>"
-            + "(inventory + equipment).</html>");
-        inventoryModeButton.setFont(FontManager.getRunescapeSmallFont());
-        inventoryModeButton.setFocusPainted(false);
-        inventoryModeButton.addActionListener(e -> plugin.setRoutesMode(AlternativeRoutesMode.OWNED_INVENTORY));
-        bankModeButton.setToolTipText("<html><b>Available via your bank</b>: also counts banked items;<br>"
-            + "routes detour to a bank to withdraw them.<br>" + "Open your bank once per session so its contents are known.</html>");
-        bankModeButton.setFont(FontManager.getRunescapeSmallFont());
-        bankModeButton.setFocusPainted(false);
-        bankModeButton.addActionListener(e -> plugin.setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK));
-        allModeButton.setToolTipText("<html><b>Every method in the game</b>, regardless of items or unlocks:<br>"
-            + "the planning view. Markers in the catalog show what each one is missing.</html>");
-        allModeButton.setFont(FontManager.getRunescapeSmallFont());
-        allModeButton.setFocusPainted(false);
-        allModeButton.addActionListener(e -> plugin.setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING));
-        modeRow.add(inventoryModeButton);
-        modeRow.add(bankModeButton);
-        modeRow.add(allModeButton);
+        modeRow.add(modeButton(inventoryModeButton, AlternativeRoutesMode.OWNED_INVENTORY,
+            "Use methods available with your inventory and equipment."));
+        modeRow.add(modeButton(bankModeButton, AlternativeRoutesMode.OWNED_WITH_BANK,
+            "<html>Also allow a bank stop to pick up items.<br>Open your bank once per session to sync its contents.</html>"));
+        modeRow.add(modeButton(allModeButton, AlternativeRoutesMode.ALL_EVERYTHING,
+            "<html>Show the fastest route you can use now first.<br>Explore other routes, including missing items and unlocks.</html>"));
         return modeRow;
+    }
+
+    private JButton modeButton(JButton button, AlternativeRoutesMode mode, String tooltip) {
+        button.setToolTipText(tooltip);
+        button.setFont(FontManager.getRunescapeSmallFont());
+        button.setFocusPainted(false);
+        button.addActionListener(e -> plugin.setRoutesMode(mode));
+        return button;
     }
 
     private static void styleModeButton(JButton button, boolean active) {

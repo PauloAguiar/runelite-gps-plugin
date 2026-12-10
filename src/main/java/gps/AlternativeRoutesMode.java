@@ -10,8 +10,8 @@ package gps;
  * bank to withdraw them (mirrors Shortest Path's {@code INVENTORY_AND_BANK} +
  * {@code includeBankPath}).</li>
  * <li>{@link #ALL_EVERYTHING} — <b>All</b>: every method in the game, regardless of items or
- * character unlocks — the planning view; the availability markers show what each method is
- * missing.</li>
+ * character unlocks — the sidebar leads with the fastest currently usable route, then other planning
+ * options. Routes through a confirmed house use its real furniture and menu.</li>
  * </ul>
  * The enum names are the persisted config values, kept stable across the UI's renames (the old
  * ALL_UNLOCKED middle mode was folded into ALL_EVERYTHING and is mapped on load).

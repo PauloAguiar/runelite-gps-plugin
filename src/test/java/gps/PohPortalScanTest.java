@@ -8,6 +8,10 @@ import gps.transport.TransportType;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import net.runelite.client.callback.ClientThread;
 import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
@@ -106,6 +110,68 @@ public class PohPortalScanTest
 		assertTrue(throughHouse.getResult().isReached());
 		assertTrue(throughHouse.getPath().stream().anyMatch(step -> step.getPackedPosition() == PlayerOwnedHouse.LANDING));
 		assertTrue(throughHouse.getResult().getTotalCost() > direct.getResult().getTotalCost());
+	}
+
+	@Test
+	public void allRecommendsTheUsableJourneyBeforeFasterHypotheticalTeleports() throws Exception
+	{
+		ItemContainer inventory = Mockito.mock(ItemContainer.class);
+		Mockito.when(inventory.getItems()).thenReturn(new Item[0]);
+		Map<Integer, Integer> values = Map.of(VarbitID.POH_HOUSE_LOCATION, 1, VarbitID.POH_NEXUS_TELE_45, 34);
+		PathfinderConfig live = live(values, true, inventory);
+		live.setPohPortalScan(Set.of(), true);
+		ClientThread clientThread = Mockito.mock(ClientThread.class);
+		Mockito.doAnswer(call -> {
+			((Runnable) call.getArgument(0)).run();
+			return null;
+		}).when(clientThread).invokeLater(Mockito.any(Runnable.class));
+		AlternativeRoutesService service = new AlternativeRoutesService(clientThread, live.copyForPlanning());
+		try
+		{
+			List<RouteOption> withoutTablet = allRoutesToLassar(service, 1, false);
+			assertTrue(withoutTablet.get(0).isUsableNow());
+			assertTrue("only the inventory search is certified", withoutTablet.stream().skip(1).noneMatch(RouteOption::isUsableNow));
+			assertTrue("the first route uses the installed nexus", uses(withoutTablet.get(0), "Portal Nexus: Lassar"));
+			assertTrue("the unowned direct tablet remains an alternative",
+				withoutTablet.stream().skip(1).anyMatch(route -> uses(route, "Lassar tablet")));
+			assertTrue(withoutTablet.get(0).getTotalCost() > withoutTablet.get(1).getTotalCost());
+			List<RouteOption> more = allRoutesToLassar(service, 3, false);
+			assertTrue("widening keeps the usable route first", uses(more.get(0), "Portal Nexus: Lassar"));
+
+			Mockito.when(inventory.getItems()).thenReturn(new Item[]{new Item(12780, 1)});
+			List<RouteOption> withTablet = allRoutesToLassar(service, 3, false);
+			assertTrue(withTablet.get(0).isUsableNow());
+			assertTrue("refresh sees the new inventory", uses(withTablet.get(0), "Lassar tablet"));
+			assertEquals("the same tablet path appears once", 1,
+				withTablet.stream().filter(route -> uses(route, "Lassar tablet") && route.getMethods().size() == 1).count());
+
+			List<RouteOption> loops = allRoutesToLassar(service, 3, true);
+			assertTrue("the usable round trip comes first", loops.get(0).isUsableNow());
+			assertTrue("every route includes its return", loops.stream().allMatch(RouteOption::isRoundTrip));
+			List<gps.pathfinder.PathStep> path = loops.get(0).getPath();
+			assertEquals(path.get(0).getPackedPosition(), path.get(path.size() - 1).getPackedPosition());
+		}
+		finally
+		{
+			service.shutdown();
+		}
+	}
+
+	private static boolean uses(RouteOption route, String label)
+	{
+		return route.getMethods().stream().anyMatch(method -> label.equals(method.getDisplayInfo()));
+	}
+
+	private static List<RouteOption> allRoutesToLassar(AlternativeRoutesService service, int limit, boolean roundTrip) throws Exception
+	{
+		int rimmington = WorldPointUtil.packWorldPoint(2953, 3224, 0);
+		int lassar = WorldPointUtil.packWorldPoint(3004, 3470, 0);
+		CompletableFuture<List<RouteOption>> result = new CompletableFuture<>();
+		service.generate(rimmington, Set.of(lassar), Set.of(), AlternativeRoutesMode.ALL_EVERYTHING,
+			limit, 3, roundTrip, 0, (routes, catalog, unavailable, done) -> {
+				if (done) result.complete(routes);
+			});
+		return result.get(60, TimeUnit.SECONDS);
 	}
 
 	private static void assertLassarMethod(PathfinderConfig routes, String label, TransportType type, MethodAvailability status)

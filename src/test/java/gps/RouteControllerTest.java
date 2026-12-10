@@ -4,6 +4,8 @@ import com.google.gson.Gson;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Before;
@@ -77,23 +79,37 @@ public class RouteControllerTest
 	}
 
 	@Test
+	public void newProfilesPlanInAllAndSavedChoicesTakePrecedenceOnRestart()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", null);
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_INVENTORY,
+			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING))
+		{
+			controller.start(service);
+			assertEquals(expected, controller.mode());
+			controller.shutdown();
+		}
+		verify(configManager, never()).setConfiguration(eq("gps"), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
+	}
+
+	@Test
 	@SuppressWarnings("unchecked")
 	public void aModeChangeSavesAndRegeneratesOnceWithTheLastInputs()
 	{
 		controller.start(service);
 		controller.trigger(START, Set.of(TARGET));
-		controller.setMode(AlternativeRoutesMode.ALL_EVERYTHING);
-		controller.setMode(AlternativeRoutesMode.ALL_EVERYTHING);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
 		controller.setMode(null);
 
-		verify(configManager).setConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE, "ALL_EVERYTHING");
+		verify(configManager).setConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE, "OWNED_INVENTORY");
 		ArgumentCaptor<Set<Integer>> targets = ArgumentCaptor.forClass(Set.class);
 		ArgumentCaptor<AlternativeRoutesMode> modes = ArgumentCaptor.forClass(AlternativeRoutesMode.class);
 		verify(service, times(2)).generate(eq(START), targets.capture(), any(), modes.capture(), anyInt(), anyInt(),
-			anyBoolean(), any());
-		assertEquals(List.of(AlternativeRoutesMode.OWNED_INVENTORY, AlternativeRoutesMode.ALL_EVERYTHING), modes.getAllValues());
+			anyBoolean(), anyInt(), any());
+		assertEquals(List.of(AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_INVENTORY), modes.getAllValues());
 		assertEquals("the same destination, regenerated under the new mode", Set.of(TARGET), targets.getAllValues().get(1));
-		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, controller.mode());
+		assertEquals(AlternativeRoutesMode.OWNED_INVENTORY, controller.mode());
 	}
 
 	@Test
@@ -104,7 +120,7 @@ public class RouteControllerTest
 		controller.start(service);
 		when(plugin.getPathTargets()).thenReturn(Set.of());
 		controller.recompute();
-		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), any());
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), anyInt(), any());
 		assertTrue(controller.isCatalogDirty());
 	}
 
@@ -117,11 +133,42 @@ public class RouteControllerTest
 	}
 
 	@Test
+	public void anItemChangeRefreshesTheDefaultAllRouteEvenWithTheSidebarClosed()
+	{
+		Client client = org.mockito.Mockito.mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.start(service);
+		controller.itemsChanged(null, null, null);
+		controller.refreshCatalogIfDue();
+		controller.refreshCatalogIfDue();
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.ALL_EVERYTHING),
+			eq(10), anyInt(), eq(false), anyInt(), any());
+	}
+
+	@Test
+	public void anItemChangeAtTheTurnaroundPreservesTheReturnLeg()
+	{
+		Client client = org.mockito.Mockito.mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.isRoundTripWanted()).thenReturn(true);
+		controller.start(service);
+		controller.itemsChanged(null, null, null);
+		controller.refreshCatalogIfDue();
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), anyInt(), any());
+	}
+
+	@Test
 	public void openingThePanelRechecksTheAutoComputeDecisionOncePerTargetSet()
 	{
 		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
 		controller.maybeAutoCompute();
-		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), any());
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), anyInt(), any());
 
 		when(plugin.altStart()).thenReturn(START);
 		controller.start(service);
@@ -129,7 +176,7 @@ public class RouteControllerTest
 		controller.setPanelVisible(true);
 		controller.maybeAutoCompute();
 		verify(service, times(1)).generate(eq(START), eq(Set.of(TARGET)), any(), any(), eq(10), anyInt(),
-			anyBoolean(), any());
+			anyBoolean(), anyInt(), any());
 	}
 
 	@Test
@@ -148,7 +195,7 @@ public class RouteControllerTest
 		ArgumentCaptor<Integer> limits = ArgumentCaptor.forClass(Integer.class);
 		ArgumentCaptor<Integer> multiples = ArgumentCaptor.forClass(Integer.class);
 		verify(service, times(2)).generate(eq(START), eq(Set.of(TARGET)), any(), any(), limits.capture(),
-			multiples.capture(), anyBoolean(), any());
+			multiples.capture(), anyBoolean(), anyInt(), any());
 		assertTrue("the route budget grew", limits.getAllValues().get(1) > limits.getAllValues().get(0));
 		assertTrue("the cost band grew", multiples.getAllValues().get(1) > multiples.getAllValues().get(0));
 	}

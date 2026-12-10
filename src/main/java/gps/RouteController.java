@@ -2,7 +2,6 @@ package gps;
 
 import gps.pathfinder.*;
 import java.util.*;
-import java.util.*;
 import javax.swing.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,8 +26,9 @@ import net.runelite.api.*;
     private final CatalogRefresher catalogRefresh = new CatalogRefresher();
     // The async generator; created at startup with the planning copy, null before and after.
     private AlternativeRoutesService service;
-    // Which methods the alternatives consider: carried (default), carried + bank, or every teleport.
-    private volatile AlternativeRoutesMode mode = AlternativeRoutesMode.OWNED_INVENTORY;
+    // New profiles start in the planning view. An explicit choice takes precedence on every startup.
+    private static final AlternativeRoutesMode DEFAULT_MODE = AlternativeRoutesMode.ALL_EVERYTHING;
+    private volatile AlternativeRoutesMode mode = DEFAULT_MODE;
     private volatile List<TeleportMethod> catalog = new ArrayList<>();
     // Catalog methods the player cannot use in the current mode, mapped to why (the panel markers).
     private volatile Map<TeleportMethod, MethodAvailability> unavailable = Map.of();
@@ -38,8 +38,7 @@ import net.runelite.api.*;
 
     /** Startup, before the panel exists: the saved mode, the generator, the page budget. */
     void start(AlternativeRoutesService generator) {
-        AlternativeRoutesMode saved = choices.loadRoutesMode();
-        if (saved != null) mode = saved;
+        mode = Objects.requireNonNullElse(choices.loadRoutesMode(), DEFAULT_MODE);
         service = generator;
         session.setLimit(defaultLimit());
     }
@@ -165,7 +164,7 @@ import net.runelite.api.*;
                 panel.displayRoutes(List.of(), currentCatalog, currentUnavailable, plugin.getUserExclusions(), true, hasTarget));
         }
         service.generate(start, ends, exclusions.live(), mode, session.limit(), session.costMultiple(),
-            plugin.isRoundTripWanted(), this::onUpdate);
+            plugin.isRoundTripWanted(), plugin.routeEndpointTolerance(), this::onUpdate);
     }
 
     /** A generation's stream (partial lists as routes are found) and its settle ({@code done}). */
@@ -229,10 +228,15 @@ import net.runelite.api.*;
     /** Whether a catalog re-classification is pending. */
     boolean isCatalogDirty() { return catalogRefresh.isDirty(); }
 
-    /** Catalog-only re-classification after an item change, when due (see CatalogRefresher); each tick. */
+    /** Coalesce item changes. Keep the automatic All recommendation current even when only its overlay is visible. */
     void refreshCatalogIfDue() {
-        if (service == null || plugin.panel() == null || !catalogRefresh.claim(plugin.getClient().getTickCount(),
-            panelVisible, session.inFlight(), GameState.LOGGED_IN.equals(plugin.getClient().getGameState()))) {
+        if (service == null || !catalogRefresh.isDirty()) return;
+        boolean updateRoute = mode == AlternativeRoutesMode.ALL_EVERYTHING && plugin.hasPathTargets()
+            && !plugin.isRoundTripWanted() && session.selected() == null && !exclusions.isStale();
+        if (!catalogRefresh.claim(plugin.getClient().getTickCount(), updateRoute || (panelVisible && plugin.panel() != null),
+            session.inFlight(), GameState.LOGGED_IN.equals(plugin.getClient().getGameState()))) return;
+        if (updateRoute) {
+            recompute();
             return;
         }
         service.refreshCatalog(mode, (newCatalog, newUnavailable) -> {
