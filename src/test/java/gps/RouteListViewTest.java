@@ -150,6 +150,70 @@ public class RouteListViewTest
 	}
 
 	@Test
+	public void packedTeleportTitleLinesUpWithTheWalkingRowInANarrowSidebar() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
+			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			int ge = WorldPointUtil.packWorldPoint(3165, 3479, 0);
+			var path = List.of(new PathStep(PlayerOwnedHouse.LANDING, false, 0), new PathStep(ge, false, 8));
+			var ready = costing(22);
+			ready.markUsableNow();
+			var routes = new ArrayList<>(List.of(ready));
+			for (var method : List.of(new TeleportMethod(TELEPORTATION_SPELL, "Varrock Teleport: GE", ge),
+				new TeleportMethod(TELEPORTATION_ITEM, "Varrock tablet: GE", ge))) {
+				var packed = new RouteOption(path, List.of(method), List.of(1), List.of(4), 16, 16, true, Set.of(), List.of(0), 8);
+				packed.markOncePacked();
+				routes.add(packed);
+			}
+			var view = new RouteListView(plugin, (parent, method) -> { });
+			view.show(routes, ready, false, true, Map.of());
+			var group = visibleButton(view, PanelWidgets.sidebarText("spellOrTablet", "Varrock teleport to GE"));
+			for (int width : new int[]{225, 242}) {
+				view.setSize(width, 260);
+				for (int click = 0; click < 2; click++) {
+					layoutTree(view);
+					var rows = group.getParent();
+					assertEquals("Teleport disclosure starts at the card's content inset", rows.getInsets().left, group.getX());
+					assertTrue("The whole two-line label fits",
+						group.getWidth() >= group.getPreferredSize().width && group.getHeight() >= group.getPreferredSize().height);
+					Integer readyClock = clockX(view, view, "7s");
+					assertTrue("Ready route clock is visible", readyClock != null);
+					assertEquals("The clocks share a column", readyClock, clockX(view, view, "5s once packed"));
+					assertEquals(click == 1, visibleButton(view, "Bank for spell") != null);
+					group.doClick(0);
+				}
+			}
+		});
+	}
+
+	private static void layoutTree(Container parent)
+	{
+		parent.doLayout();
+		for (Component child : parent.getComponents())
+			if (child instanceof Container && child.isVisible()) layoutTree((Container) child);
+	}
+
+	private static Integer clockX(Container root, Container parent, String text)
+	{
+		for (Component child : parent.getComponents()) {
+			if (!child.isVisible()) continue;
+			if (child instanceof JLabel && text.equals(((JLabel) child).getText())) {
+				JLabel clock = (JLabel) child;
+				return SwingUtilities.convertPoint(clock, clock.getInsets().left, 0, root).x;
+			}
+			if (child instanceof Container) {
+				Integer x = clockX(root, (Container) child, text);
+				if (x != null) return x;
+			}
+		}
+		return null;
+	}
+
+	@Test
 	public void otherRoutesExpandInTimeOrderBeforeThePackingTip() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {

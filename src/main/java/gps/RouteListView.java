@@ -201,7 +201,7 @@ final class RouteListView extends JPanel {
         String time = RouteDirections.formatDuration(route.etaSeconds());
         var eta = new JLabel(route.isOncePacked() ? time + " once packed" : time, CLOCK.icon, SwingConstants.LEADING);
         eta.setIconTextGap(3);
-        pad(eta, 0, 12, 0, 0);
+        pad(eta, 0, SHOW.icon.getIconWidth(), 0, 0);
         eta.setFont(getRunescapeBoldFont());
         eta.setForeground(selected ? BRAND_ORANGE : Color.WHITE);
         String estimate = !reaches ? "closest" : route.isOncePacked() ? "packed" : hypothetical ? "hypothetical" : "eta";
@@ -262,6 +262,8 @@ final class RouteListView extends JPanel {
         if (grouped) {
             var choices = teleportChoices(group, shown, targets);
             var disclosure = disclosure(group.label, sidebarText("spellOrTablet", escapeHtml(group.label)), choices);
+            // The 16px chevrons have transparent ends. Start text at the same 14px as a walking row.
+            disclosure.setIconTextGap(-2);
             disclosure.setToolTipText(sidebarText("chooseTeleport"));
             card.setCursor(disclosure.getCursor());
             onRowClick(card, () -> disclosure.doClick(0));
@@ -279,15 +281,17 @@ final class RouteListView extends JPanel {
             card.setCursor(action.getCursor());
             onRowClick(card, () -> action.doClick(0));
             if (bank) {
-                action.setAlignmentX(Component.LEFT_ALIGNMENT);
                 methods.add(action);
             }
             else {
                 action.setIcon(selected ? SHOW_ACTIVE.icon : SHOW.icon);
+                eta.setBorder(null);
                 left.add(action, 0);
             }
         }
         if (route.isOncePacked() && route.isRoundTrip()) methods.add(noteRow("Pack before starting this loop", sidebarText("packLoop")));
+        // BoxLayout uses each child's alignment to position the entire row inside this column.
+        for (Component row : methods.getComponents()) ((JComponent) row).setAlignmentX(Component.LEFT_ALIGNMENT);
         return card;
     }
 
