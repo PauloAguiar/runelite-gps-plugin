@@ -2,7 +2,6 @@ package gps;
 
 import com.google.inject.*;
 import java.awt.*;
-import java.awt.*;
 import java.awt.geom.*;
 import java.util.*;
 import java.util.List;
@@ -10,7 +9,6 @@ import net.runelite.api.*;
 import net.runelite.api.Point;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.*;
-import net.runelite.client.ui.overlay.*;
 import net.runelite.client.ui.overlay.*;
 import gps.pathfinder.*;
 
@@ -34,22 +32,21 @@ public class PathMapOverlay extends Overlay {
     @Override public Dimension render(Graphics2D graphics) {
         if (!plugin.display().drawMap) return null;
 
-        if (client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER) == null) return null;
-
-        Rectangle worldMapRectangle = Objects.requireNonNull(client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER)).getBounds();
-        Area worldMapClipArea = getWorldMapClipArea(worldMapRectangle);
-        graphics.setClip(worldMapClipArea);
+        WorldMapProjection.View map = plugin.worldMap().view();
+        if (map == null) return null;
+        graphics.setClip(getWorldMapClipArea(map.bounds));
 
         if (plugin.hasPathTargets()) {
-            Color colour = plugin.getPathColor();
             List<PathStep> path = plugin.getDisplayPath();
-            Point cursorPos = client.getMouseCanvasPosition();
-            graphics.setColor(colour);
-            drawArrowPath(graphics, path, plugin.getDisplaySailingEdges());
+            graphics.setColor(plugin.getPathColor());
+            drawArrowPath(graphics, map, path, plugin.getDisplaySailingEdges());
             for (int target : plugin.getPathTargets()) {
                 if (!path.isEmpty() && target != path.get(path.size() - 1).getPackedPosition()) {
-                    graphics.setColor(plugin.display().colourPathCalculating);
-                    drawOnMap(graphics, target, true, cursorPos);
+                    Rectangle tile = map.tileBounds(target);
+                    Point cursor = client.getMouseCanvasPosition();
+                    Color targetColour = plugin.display().colourPathCalculating;
+                    graphics.setColor(cursor != null && tile.contains(cursor.getX(), cursor.getY()) ? targetColour.darker() : targetColour);
+                    graphics.fill(tile);
                 }
             }
         }
@@ -63,7 +60,7 @@ public class PathMapOverlay extends Overlay {
      * teleport/transport jumps are dashed. (Arrowhead technique adapted from Quest Helper's
      * DirectionArrow, see {@link ArrowHead}.)
      */
-    private void drawArrowPath(Graphics2D graphics, List<PathStep> path, Set<Integer> sailingEdges) {
+    private void drawArrowPath(Graphics2D graphics, WorldMapProjection.View map, List<PathStep> path, Set<Integer> sailingEdges) {
         Stroke walkStroke = new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
         Stroke jumpStroke = new BasicStroke(1, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0, new float[]{9}, 0);
 
@@ -86,10 +83,10 @@ public class PathMapOverlay extends Overlay {
                     Color pathColour = graphics.getColor();
                     graphics.setColor(plugin.getSailingPathColor());
                     for (int s = 0; s < track.length - 1; s++)
-                        drawMapSegment(graphics, track[s], track[s + 1], walkStroke);
+                        drawMapSegment(graphics, map, track[s], track[s + 1], walkStroke);
                     graphics.setColor(pathColour);
                 }
-                else drawMapSegment(graphics, from, next, jumpStroke);
+                else drawMapSegment(graphics, map, from, next, jumpStroke);
                 i++;
                 continue;
             }
@@ -105,55 +102,18 @@ public class PathMapOverlay extends Overlay {
                     break;
                 j++;
             }
-            drawMapSegment(graphics, from, path.get(j).getPackedPosition(), walkStroke);
+            drawMapSegment(graphics, map, from, path.get(j).getPackedPosition(), walkStroke);
             i = j;
         }
     }
 
-    private void drawMapSegment(Graphics2D graphics, int from, int to, Stroke stroke) {
-        int x1 = plugin.worldMap().toGraphicsX(from);
-        int y1 = plugin.worldMap().toGraphicsY(from);
-        int x2 = plugin.worldMap().toGraphicsX(to);
-        int y2 = plugin.worldMap().toGraphicsY(to);
-        if (x1 == Integer.MIN_VALUE || y1 == Integer.MIN_VALUE || x2 == Integer.MIN_VALUE || y2 == Integer.MIN_VALUE)
-            return;
+    private void drawMapSegment(Graphics2D graphics, WorldMapProjection.View map, int from, int to, Stroke stroke) {
+        int x1 = map.pixelX(from), y1 = map.pixelY(from);
+        int x2 = map.pixelX(to), y2 = map.pixelY(to);
         graphics.setStroke(stroke);
         graphics.drawLine(x1, y1, x2, y2);
         // Skip the head on segments too short to fit it (e.g. zoomed far out).
         if (Math.hypot(x2 - x1, y2 - y1) >= 10) ArrowHead.draw(graphics, x1, y1, x2, y2, 7);
-    }
-
-    private void drawOnMap(Graphics2D graphics, int point, boolean checkHover, Point cursorPos) {
-        drawOnMap(graphics, point, WorldPointUtil.dxdy(point, 1, -1), checkHover, cursorPos);
-    }
-
-    private void drawOnMap(Graphics2D graphics, int point, int offsetPoint, boolean checkHover, Point cursorPos) {
-        int startX = plugin.worldMap().toGraphicsX(point);
-        int startY = plugin.worldMap().toGraphicsY(point);
-        int endX = plugin.worldMap().toGraphicsX(offsetPoint);
-        int endY = plugin.worldMap().toGraphicsY(offsetPoint);
-
-        if (startX == Integer.MIN_VALUE || startY == Integer.MIN_VALUE || endX == Integer.MIN_VALUE || endY == Integer.MIN_VALUE)
-            return;
-
-        int x = startX;
-        int y = startY;
-        int width = endX - x;
-        int height = endY - y;
-        x -= width / 2;
-        y -= height / 2;
-
-        if (distanceBetween(point, offsetPoint) > 1) {
-            graphics.setStroke(new BasicStroke(1, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0, new float[]{9}, 0));
-            graphics.drawLine(startX, startY, endX, endY);
-        }
-        else {
-            if (checkHover && cursorPos != null && cursorPos.getX() >= x && cursorPos.getX() <= (endX - width / 2) &&
-                cursorPos.getY() >= y && cursorPos.getY() <= (endY - width / 2)) {
-                graphics.setColor(graphics.getColor().darker());
-            }
-            graphics.fillRect(x, y, width, height);
-        }
     }
 
     private Area getWorldMapClipArea(Rectangle baseRectangle) {

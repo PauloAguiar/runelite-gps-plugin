@@ -40,6 +40,25 @@ public class BoatBannerServiceTest
 	private static final String GROUP = "gps";
 
 	@Test
+	public void sailingRegistryMatchesRuneLiteBoatFields() throws ReflectiveOperationException
+	{
+		var rows = gps.transport.parser.TsvParser.resourceRows("/sailing-boat-slots.tsv");
+		assertEquals(5, rows.size());
+		String[] fields = {"OWNED", "PORT", "NAME_1", "NAME_2", "NAME_3", "TYPE"};
+		for (int i = 0; i < rows.size(); i++)
+		{
+			String[] row = rows.get(i);
+			assertEquals(i + 1, Integer.parseInt(row[0]));
+			assertEquals(fields.length + 1, row.length);
+			for (int j = 0; j < fields.length; j++)
+			{
+				String key = "SAILING_BOAT_" + row[0] + "_" + fields[j];
+				assertEquals(key, VarbitID.class.getField(key).getInt(null), Integer.parseInt(row[j + 1]));
+			}
+		}
+	}
+
+	@Test
 	public void ownedBoatsBecomeRowsAndPersist()
 	{
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);

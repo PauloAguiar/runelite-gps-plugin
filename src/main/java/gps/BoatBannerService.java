@@ -1,7 +1,7 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
+import gps.SailingPorts.BoatSlot;
 import java.util.stream.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
@@ -20,21 +20,6 @@ import net.runelite.client.config.*;
     /** RSProfile-scoped: owned boats' last seen berths, "name|port|hull" rows joined by ';'. */
     static final String CONFIG_KEY_BOAT_PORTS = "boatPorts";
 
-    private static final int[][] BOAT_VARBITS = {
-        {VarbitID.SAILING_BOAT_1_OWNED, VarbitID.SAILING_BOAT_1_PORT, VarbitID.SAILING_BOAT_1_NAME_1,
-            VarbitID.SAILING_BOAT_1_NAME_2, VarbitID.SAILING_BOAT_1_NAME_3, VarbitID.SAILING_BOAT_1_TYPE},
-        {VarbitID.SAILING_BOAT_2_OWNED, VarbitID.SAILING_BOAT_2_PORT, VarbitID.SAILING_BOAT_2_NAME_1,
-            VarbitID.SAILING_BOAT_2_NAME_2, VarbitID.SAILING_BOAT_2_NAME_3, VarbitID.SAILING_BOAT_2_TYPE},
-        {VarbitID.SAILING_BOAT_3_OWNED, VarbitID.SAILING_BOAT_3_PORT, VarbitID.SAILING_BOAT_3_NAME_1,
-            VarbitID.SAILING_BOAT_3_NAME_2, VarbitID.SAILING_BOAT_3_NAME_3, VarbitID.SAILING_BOAT_3_TYPE},
-        {VarbitID.SAILING_BOAT_4_OWNED, VarbitID.SAILING_BOAT_4_PORT, VarbitID.SAILING_BOAT_4_NAME_1,
-            VarbitID.SAILING_BOAT_4_NAME_2, VarbitID.SAILING_BOAT_4_NAME_3, VarbitID.SAILING_BOAT_4_TYPE},
-        {VarbitID.SAILING_BOAT_5_OWNED, VarbitID.SAILING_BOAT_5_PORT, VarbitID.SAILING_BOAT_5_NAME_1,
-            VarbitID.SAILING_BOAT_5_NAME_2, VarbitID.SAILING_BOAT_5_NAME_3, VarbitID.SAILING_BOAT_5_TYPE},
-    };
-    private static final Set<Integer> BOAT_VARBIT_IDS = Arrays.stream(BOAT_VARBITS)
-        .flatMapToInt(Arrays::stream).boxed().collect(Collectors.toSet());
-
     private final Client client;
     private final ConfigManager configManager;
     private final String configGroup;
@@ -47,7 +32,7 @@ import net.runelite.client.config.*;
     private volatile boolean dirty;
 
     /** Whether a varbit change concerns a boat's ownership, berth, name or hull. */
-    boolean tracks(int varbitId) { return BOAT_VARBIT_IDS.contains(varbitId); }
+    boolean tracks(int varbitId) { return BoatSlot.TRACKED.contains(varbitId); }
 
     /** A tracked varbit changed: rebuild on the next tick (one rebuild per burst). */
     void markDirty() { dirty = true; }
@@ -77,13 +62,10 @@ import net.runelite.client.config.*;
     void refresh() {
         if (!GameState.LOGGED_IN.equals(client.getGameState())) return;
         List<String[]> rows = new ArrayList<>();
-        for (int slot = 0; slot < BOAT_VARBITS.length; slot++) {
-            int[] varbits = BOAT_VARBITS[slot];
-            // Owned varbit alone is unreliable (Where's My Boat's field lesson); a set name
-            // descriptor also proves ownership, and covers Port Sarim's port id 0.
-            if (client.getVarbitValue(varbits[0]) <= 0 && client.getVarbitValue(varbits[3]) <= 0) continue;
-            BoatHull hull = BoatHull.fromVarbit(client.getVarbitValue(varbits[5]));
-            rows.add(new String[]{decodeBoatName(slot, varbits), SailingPorts.portName(client.getVarbitValue(varbits[1])),
+        for (BoatSlot slot : BoatSlot.ALL) {
+            if (!slot.owned(client)) continue;
+            BoatHull hull = slot.hull(client);
+            rows.add(new String[]{decodeBoatName(slot), SailingPorts.portName(slot.port(client)),
                 hull == null ? "" : hull.displayName()});
         }
         banner = rows;
@@ -127,14 +109,14 @@ import net.runelite.client.config.*;
      * The three name varbits index the game's own name-part tables (prefix, descriptor, noun),
      * the same decode Where's My Boat ships. Any surprise falls back to a slot label.
      */
-    private String decodeBoatName(int slot, int[] varbits) {
+    private String decodeBoatName(BoatSlot slot) {
         try {
             int[] rowIds = {DBTableID.SailingBoatNameOptions.Row.SAILING_BOAT_NAME_PREFIX_OPTIONS,
                 DBTableID.SailingBoatNameOptions.Row.SAILING_BOAT_NAME_DESCRIPTOR_OPTIONS,
                 DBTableID.SailingBoatNameOptions.Row.SAILING_BOAT_NAME_NOUN_OPTIONS};
             List<String> parts = new ArrayList<>();
             for (int part = 0; part < 3; part++) {
-                int index = client.getVarbitValue(varbits[2 + part]) - 1;
+                int index = slot.namePart(client, part) - 1;
                 if (index > 0) {
                     Object[] options = client.getDBTableField(rowIds[part], DBTableID.SailingBoatNameOptions.COL_OPTION, 0);
                     if (index < options.length && options[index] instanceof String && !((String) options[index]).isEmpty())
@@ -146,6 +128,6 @@ import net.runelite.client.config.*;
         catch (RuntimeException e) {
             // Name tables unavailable (cache quirk): the slot label below still identifies it.
         }
-        return "Boat " + (slot + 1);
+        return "Boat " + slot.number;
     }
 }

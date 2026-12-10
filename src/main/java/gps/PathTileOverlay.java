@@ -3,17 +3,14 @@ package gps;
 import com.google.inject.*;
 
 import java.awt.*;
-import java.awt.*;
 import java.awt.geom.*;
 import java.util.*;
 import java.util.List;
 
 import net.runelite.api.*;
-import net.runelite.api.*;
 import net.runelite.api.Point;
 import net.runelite.api.coords.*;
 import net.runelite.api.gameval.*;
-import net.runelite.client.ui.overlay.*;
 import net.runelite.client.ui.overlay.*;
 import gps.pathfinder.*;
 import gps.transport.*;
@@ -214,9 +211,9 @@ public class PathTileOverlay extends Overlay {
         if (displayed != null && displayed.isRoundTrip()) {
             int turnaround = displayed.getTurnaroundIndex();
             if (turnaround > 0 && turnaround < path.size() && plugin.displayedRouteProgress() < turnaround - 2)
-                drawDestinationPulse(graphics, path.get(turnaround).getPackedPosition(), PULSE_TURNAROUND);
+                drawPulse(graphics, path.get(turnaround).getPackedPosition(), PULSE_TURNAROUND, Pulse.CIRCLE);
         }
-        drawDestinationPulse(graphics, path.get(destinationIndex).getPackedPosition());
+        drawPulse(graphics, path.get(destinationIndex).getPackedPosition(), PULSE_DESTINATION, Pulse.CIRCLE);
     }
 
     /**
@@ -226,12 +223,10 @@ public class PathTileOverlay extends Overlay {
     private void drawSectionMarker(Graphics2D graphics, int location) {
         PrimitiveIntList points = toLocalInstance(client, location);
         for (int i = 0; i < points.size(); i++) {
-            LocalPoint lp = toLocalPoint(client, points.get(i));
-            if (lp == null) continue;
-            Polygon poly = Perspective.getCanvasTilePoly(client, lp);
+            Polygon poly = tilePolygon(points.get(i));
             if (poly == null) continue;
-            double cx = poly.getBounds().getCenterX();
-            double cy = poly.getBounds().getCenterY();
+            Rectangle bounds = poly.getBounds();
+            double cx = bounds.getCenterX(), cy = bounds.getCenterY();
             graphics.setColor(Color.WHITE);
             graphics.fill(new Ellipse2D.Double(cx - 4.5, cy - 4.5, 9, 9));
             Color pathColour = plugin.getPathColor();
@@ -240,13 +235,6 @@ public class PathTileOverlay extends Overlay {
         }
     }
 
-    /**
-     * The journey's end: a green circle growing out of the destination tile and fading, looping —
-     * the same rhythm as the teleport pulse. The flattening follows the camera: a circle drawn on
-     * the ground plane projects to an ellipse with the same height/width ratio as the projected
-     * tile itself (the yaw factor cancels out of a square tile's bounding box, leaving only the
-     * pitch compression) — so it's a perfect circle seen top-down and flattens as the camera drops.
-     */
     /**
      * Debug view of the off-route bands, drawn as contours hugging the PATH (not the player): tiles
      * exactly the warning distance from the nearest path tile are tinted yellow and those exactly the
@@ -306,12 +294,15 @@ public class PathTileOverlay extends Overlay {
         }
     }
 
+    private Polygon tilePolygon(int point) {
+        LocalPoint local = toLocalPoint(client, point);
+        return local == null ? null : Perspective.getCanvasTilePoly(client, local);
+    }
+
     private void highlightWorldTile(Graphics2D graphics, int location, Color fill, Color outline) {
         PrimitiveIntList points = toLocalInstance(client, location);
         for (int i = 0; i < points.size(); i++) {
-            LocalPoint lp = toLocalPoint(client, points.get(i));
-            if (lp == null) continue;
-            Polygon poly = Perspective.getCanvasTilePoly(client, lp);
+            Polygon poly = tilePolygon(points.get(i));
             if (poly == null) continue;
             graphics.setColor(fill);
             graphics.fill(poly);
@@ -337,37 +328,44 @@ public class PathTileOverlay extends Overlay {
     private static final Color PULSE_DESTINATION = new Color(0x00DC5A);
     private static final Color PULSE_TURNAROUND = new Color(0xFFC440);
 
-    private void drawDestinationPulse(Graphics2D graphics, int location) {
-        drawDestinationPulse(graphics, location, PULSE_DESTINATION);
+    private enum Pulse { CIRCLE, DIAMOND }
+
+    private static final Stroke PULSE_STROKE = new BasicStroke(2.2f);
+
+    /** Both markers use two fading rings. A teleport expands the tile outline; an arrival
+     * uses an ellipse that flattens with the pitch of the camera. */
+    private void drawPulse(Graphics2D graphics, int location, Color colour, Pulse pulse) {
+        PrimitiveIntList points = toLocalInstance(client, location);
+        long time = System.currentTimeMillis();
+        Stroke previous = graphics.getStroke();
+        graphics.setStroke(PULSE_STROKE);
+        for (int i = 0; i < points.size(); i++) {
+            Polygon tile = tilePolygon(points.get(i));
+            if (tile == null || tile.npoints == 0) continue;
+            Rectangle bounds = tile.getBounds();
+            for (int ring = 0; ring < 2; ring++) {
+                double phase = ((time + ring * 700) % 1400) / 1400.0;
+                int alpha = (int) Math.round((pulse == Pulse.DIAMOND ? 170 : 180) * (1 - phase));
+                if (alpha == 0) continue;
+                graphics.setColor(new Color(colour.getRed(), colour.getGreen(), colour.getBlue(), alpha));
+                graphics.draw(pulse == Pulse.DIAMOND ? diamondRing(tile, bounds, phase) : circleRing(bounds, phase));
+            }
+        }
+        graphics.setStroke(previous);
     }
 
-    private void drawDestinationPulse(Graphics2D graphics, int location, Color colour) {
-        PrimitiveIntList points = toLocalInstance(client, location);
-        for (int i = 0; i < points.size(); i++) {
-            LocalPoint lp = toLocalPoint(client, points.get(i));
-            if (lp == null) continue;
-            Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            if (poly == null) continue;
-            double cx = poly.getBounds().getCenterX();
-            double cy = poly.getBounds().getCenterY();
-            double tileWidth = Math.max(8, poly.getBounds().getWidth());
-            // Ground-plane flattening from the tile's own projection; clamped for degenerate polys.
-            double flatten = Math.min(1.0, Math.max(0.1, poly.getBounds().getHeight() / Math.max(1.0, poly.getBounds().getWidth())));
+    private static Shape diamondRing(Polygon tile, Rectangle bounds, double phase) {
+        double scale = 1 + phase * 2.6;
+        // Scale about the tile's center, keeping the pulsing outline anchored to its four corners.
+        return new AffineTransform(scale, 0, 0, scale, bounds.getCenterX() * (1 - scale), bounds.getCenterY() * (1 - scale))
+            .createTransformedShape(tile);
+    }
 
-            long period = 1400L;
-            int rings = 2;
-            Stroke previousStroke = graphics.getStroke();
-            graphics.setStroke(new BasicStroke(2.2f));
-            for (int r = 0; r < rings; r++) {
-                double phase = ((System.currentTimeMillis() + (long) (r * period / (double) rings)) % period) / (double) period;
-                double radius = tileWidth * (0.25 + phase * 1.1);
-                int alpha = (int) Math.round(180 * (1.0 - phase));
-                if (alpha <= 0) continue;
-                graphics.setColor(new Color(colour.getRed(), colour.getGreen(), colour.getBlue(), alpha));
-                graphics.draw(new Ellipse2D.Double(cx - radius, cy - radius * flatten, radius * 2, radius * 2 * flatten));
-            }
-            graphics.setStroke(previousStroke);
-        }
+    private static Shape circleRing(Rectangle bounds, double phase) {
+        double radius = Math.max(8, bounds.width) * (0.25 + phase * 1.1);
+        double flatten = Math.min(1, Math.max(0.1, bounds.getHeight() / Math.max(1, bounds.width)));
+        return new Ellipse2D.Double(bounds.getCenterX() - radius, bounds.getCenterY() - radius * flatten,
+            radius * 2, radius * 2 * flatten);
     }
 
     private static boolean directionChanges(int previous, int current, int next) {
@@ -457,49 +455,6 @@ public class PathTileOverlay extends Overlay {
             used = Math.max(used, base + drawLabelAtCanvasPoint(graphics, p, text, base));
         }
         tileLabelOffsets.put(location, used);
-    }
-
-    /**
-     * A pulsing "teleport from here" highlight: diamond rings expanding out from the tile and fading,
-     * looping. Drawn every frame (scene overlays repaint continuously) off wall-clock time, so the motion
-     * stays smooth regardless of game ticks. Anchored to the tile the player casts from — for a
-     * cast-from-anywhere teleport that sits under the player, drawing the eye to "teleport now".
-     */
-    private void drawTeleportPulse(Graphics2D graphics, int location) {
-        PrimitiveIntList points = toLocalInstance(client, location);
-        for (int i = 0; i < points.size(); i++) {
-            LocalPoint lp = toLocalPoint(client, points.get(i));
-            if (lp == null) continue;
-            Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            if (poly == null || poly.npoints == 0) continue;
-            double cx = poly.getBounds().getCenterX();
-            double cy = poly.getBounds().getCenterY();
-
-            long period = 1400L;
-            int rings = 2;
-            Color base = plugin.display().colourTeleportPulse;
-            Stroke previousStroke = graphics.getStroke();
-            graphics.setStroke(new BasicStroke(2.2f));
-            for (int r = 0; r < rings; r++) {
-                // Stagger the two rings by half a period so one is always small/bright while the other
-                // is large/faint — a continuous outward pulse.
-                double phase = ((System.currentTimeMillis() + (long) (r * period / (double) rings)) % period) / (double) period;
-                double scale = 1.0 + phase * 2.6;
-                int alpha = (int) Math.round(170 * (1.0 - phase));
-                if (alpha <= 0) continue;
-                Path2D ring = new Path2D.Double();
-                for (int v = 0; v < poly.npoints; v++) {
-                    double x = cx + (poly.xpoints[v] - cx) * scale;
-                    double y = cy + (poly.ypoints[v] - cy) * scale;
-                    if (v == 0) ring.moveTo(x, y);
-                    else ring.lineTo(x, y);
-                }
-                ring.closePath();
-                graphics.setColor(new Color(base.getRed(), base.getGreen(), base.getBlue(), alpha));
-                graphics.draw(ring);
-            }
-            graphics.setStroke(previousStroke);
-        }
     }
 
     private double drawLabel(Graphics2D graphics, Point point, String text, int verticalOffset) {
@@ -636,7 +591,7 @@ public class PathTileOverlay extends Overlay {
         // Also pulse when the DISPLAYED route teleports on this edge but the config-derived lookup
         // above missed it — a charged jewellery leg under a "perm-only" teleport-item setting.
         if (!teleportEdge) teleportEdge = plugin.displayedRouteTeleportsAt(pathIndex);
-        if (teleportEdge && plugin.display().showTeleportPulse) drawTeleportPulse(graphics, location);
+        if (teleportEdge && plugin.display().showTeleportPulse) drawPulse(graphics, location, plugin.display().colourTeleportPulse, Pulse.DIAMOND);
 
         Set<String> shownTexts = new HashSet<>();
         for (var transport : transportsToShow) {
