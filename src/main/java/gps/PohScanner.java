@@ -1,6 +1,8 @@
 package gps;
 
 import java.util.*;
+import java.util.function.IntPredicate;
+import gps.transport.Transport;
 import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
@@ -99,6 +101,28 @@ public final class PohScanner {
     private static final Set<Integer> OTHER_FURNITURE = Set.of(
         ObjectID.POH_FAIRY_RING, ObjectID.POH_WILDERNESS_OBELISK,
         ObjectID.POH_JEWELLERY_BOX_1, ObjectID.POH_JEWELLERY_BOX_2, ObjectID.POH_JEWELLERY_BOX_3);
+
+    /** The physical variants that perform a virtual house departure in the player's actual layout. */
+    static IntPredicate exitObjects(Transport exit, int target, Map<Integer, String> portals) {
+        switch (exit.getType()) {
+            case TELEPORTATION_PORTAL_POH:
+                if (exit.getObjectInfo().contains("Portal Nexus")) return NEXUS_IDS::contains;
+                return id -> exit.getDisplayInfo() != null && exit.getDisplayInfo().equals(portals.get(id));
+            case SPIRIT_TREE:
+                return id -> SPIRIT_TREES.contains(id) || COMBINED_TREES.contains(id);
+            case FAIRY_RING:
+                return id -> id == ObjectID.POH_FAIRY_RING || COMBINED_TREES.contains(id);
+            case TELEPORTATION_BOX:
+                PohMount mount = PohMount.fromObject(exit.getObjectInfo());
+                if (mount != null) return mount::matches;
+                JewelleryBoxTier required = JewelleryBoxTier.required(exit.getObjectInfo());
+                Set<Integer> boxes = new HashSet<>();
+                for (var tier : JewelleryBoxTier.values()) if (tier.supports(required)) boxes.add(tier.getSceneId());
+                return boxes::contains;
+            default:
+                return id -> id == target;
+        }
+    }
 
     /**
      * Whether this object id is POH furniture the scanner recognises, {@code portalIds} being the

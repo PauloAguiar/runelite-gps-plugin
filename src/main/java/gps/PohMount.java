@@ -40,6 +40,8 @@ public enum PohMount {
         return null;
     }
 
+    boolean matches(int id) { return ids.contains(id); }
+
     boolean seenIn(Set<Integer> scene) { return !Collections.disjoint(ids, scene); }
 
     static boolean recognises(int id) {

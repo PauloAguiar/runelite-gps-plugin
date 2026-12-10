@@ -165,22 +165,12 @@ public final class PlayerOwnedHouse {
         Scene scene = worldView == null ? null : worldView.getScene();
         Tile[][][] tiles = scene == null ? null : scene.getTiles();
         if (tiles == null) return ids;
+        Consumer<TileObject> collect = object -> ids.add(object.getId());
         for (var plane : tiles) {
             if (plane == null) continue;
             for (var column : plane) {
                 if (column == null) continue;
-                for (var tile : column) {
-                    if (tile == null) continue;
-                    DecorativeObject decoration = tile.getDecorativeObject();
-                    if (decoration != null) ids.add(decoration.getId());
-                    WallObject wall = tile.getWallObject();
-                    if (wall != null) ids.add(wall.getId());
-                    GameObject[] objects = tile.getGameObjects();
-                    if (objects == null) continue;
-                    for (var object : objects) {
-                        if (object != null) ids.add(object.getId());
-                    }
-                }
+                for (var tile : column) SceneObjects.visit(tile, collect);
             }
         }
         return ids;

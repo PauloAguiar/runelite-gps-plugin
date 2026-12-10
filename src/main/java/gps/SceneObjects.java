@@ -1,7 +1,7 @@
 package gps;
 
 import net.runelite.api.*;
-import net.runelite.api.*;
+import java.util.function.Consumer;
 import net.runelite.api.coords.*;
 
 /**
@@ -29,6 +29,15 @@ public class SceneObjects {
      */
     public static boolean objectPresent(Client client, int packedLocation, int objectId) {
         return presence(client, packedLocation, objectId) == Presence.PRESENT;
+    }
+
+    static void visit(Tile tile, Consumer<TileObject> visitor) {
+        if (tile == null) return;
+        if (tile.getDecorativeObject() != null) visitor.accept(tile.getDecorativeObject());
+        if (tile.getWallObject() != null) visitor.accept(tile.getWallObject());
+        if (tile.getGroundObject() != null) visitor.accept(tile.getGroundObject());
+        GameObject[] objects = tile.getGameObjects();
+        if (objects != null) for (GameObject object : objects) if (object != null) visitor.accept(object);
     }
 
     public static Presence presence(Client client, int packedLocation, int objectId) {

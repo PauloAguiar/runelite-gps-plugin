@@ -10,106 +10,106 @@ public interface ShortestPathConfig extends Config {
     @ConfigSection(name = "Settings", position = 0, description = "Pathfinding options")
     String sectionSettings = "sectionSettings";
 
-    @ConfigItem(hidden = true, keyName = "avoidWilderness", name = "Avoid the wilderness", position = 1, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "avoidWilderness", name = "Avoid the wilderness",
         description = "Route around the wilderness whenever possible; routes still enter it when the destination is inside")
     default boolean avoidWilderness() { return true; }
 
     @ConfigItem(keyName = "defaultRouteCount", name = "Routes per page", position = 1, section = sectionSettings,
-        description = "Routes listed per search; each press of the panel's + adds this many more")
+        description = "Routes listed per search. Click + to show another page.")
     @Range(min = 1, max = 25) default int defaultRouteCount() {
         return 10;
     }
 
-    @ConfigItem(hidden = true, keyName = "useSailing", name = "Use sailing routes", position = 158, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "useSailing", name = "Use sailing routes",
         description = "Sail your own boat between moorings and port berths; times assume a mid-tier hull")
     default boolean useSailing() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "sailingTeleportAbandon", name = "Teleports may abandon the boat", position = 159, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "sailingTeleportAbandon", name = "Teleports may abandon the boat",
         description = "Aboard, teleport routes may leave the boat at sea; off, routes only disembark at moorings and berths")
     default boolean sailingTeleportAbandon() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "sailingAssumeSummon", name = "Assume Summon Boat spell", position = 160, section = sectionSettings,
-        description = "Routes may board at any mooring, summoning the boat there (56 Magic, Pandemonium); off, sailing starts only where your boat is moored")
+    @ConfigItem(hidden = true, keyName = "sailingAssumeSummon", name = "Assume Summon Boat spell",
+        description = "Allow boarding at any mooring with Summon Boat (56 Magic and Pandemonium).")
     default boolean sailingAssumeSummon() { return false; }
 
-@ConfigItem(hidden = true, keyName = "sailingKeepSailing", name = "Keep sailing while at the helm", position = 160, section = sectionSettings,
-    description = "Aboard, routes that stay on the water rank first; disembark-and-teleport chains list below them")
+    @ConfigItem(hidden = true, keyName = "sailingKeepSailing", name = "Keep sailing while at the helm",
+        description = "Aboard, routes that stay on the water rank first; disembark-and-teleport chains list below them")
     default boolean sailingKeepSailing() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "useHotAirBalloons", name = "Use balloon routes", position = 10, section = sectionSettings,
-        description = "Include hot air balloon flights (Enlightened Journey); each flight burns one log of the destination's type, from your inventory or the stations' Log storage")
+    @ConfigItem(hidden = true, keyName = "useHotAirBalloons", name = "Use balloon routes",
+        description = "Flights use a log from your inventory or station storage and require Enlightened Journey.")
     default boolean useHotAirBalloons() { return true; }
 
     @ConfigItem(keyName = "canoeAxeStored", name = "Axe stored at a canoe station", position = 11, section = sectionSettings,
-        description = "An axe is stored with the canoe stations (any station, shared by all), so canoes need none on you; set from chat when you store or withdraw one, or tick it yourself")
+        description = "A stored axe works at every canoe station. GPS updates this when you store or withdraw it.")
     default boolean canoeAxeStored() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "useSpiritTrees", name = "Use spirit trees", position = 15, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "useSpiritTrees", name = "Use spirit trees",
         description = "Include spirit trees")
     default boolean useSpiritTrees() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "spiritTreeSmartMode", name = "Smart tracking", position = 154, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "spiritTreeSmartMode", name = "Smart tracking",
         description = "Route only through the farmable spirit trees you have grown, read from the travel menu; off assumes all of them")
     default boolean spiritTreeSmartMode() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Preview furniture on visits", position = 155, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Preview furniture on visits",
         description = "Preview teleport furniture before your first saved scan. Turn this off to use earlier manual choices.")
     default boolean pohSmartDetect() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners", position = 157, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners",
         description = "Collapse the panel's warning banners behind the N warnings row")
     default boolean hideWarningBanners() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "rememberBank", name = "Remember between sessions", position = 156, section = sectionSettings,
-        description = "Save your bank's contents when it closes and load them at login, so + Bank routes see banked items without a visit")
+    @ConfigItem(hidden = true, keyName = "rememberBank", name = "Remember between sessions",
+        description = "Use this character's last full bank for + Bank routes after login.")
     default boolean rememberBank() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "useTeleportationItems", name = "Use teleportation items", position = 16, section = sectionSettings,
-        description = "Which teleport items routes may use; (perm) means permanent items only, and the All options skip skill, quest and item checks")
+    @ConfigItem(hidden = true, keyName = "useTeleportationItems", name = "Use teleportation items",
+        description = "Permanent modes exclude consumables. All modes skip skill, quest and item checks.")
     default TeleportationItem useTeleportationItems() { return TeleportationItem.INVENTORY_NON_CONSUMABLE; }
 
     @ConfigItem(keyName = "useSeasonalTransports", name = "Enable seasonal transports", position = 22, section = sectionSettings,
         description = "Include Leagues transports; off hides them everywhere, so turn this on only on a seasonal world")
     default boolean useSeasonalTransports() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "includeBankPath", name = "Include path to bank", position = 23, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "includeBankPath", name = "Include path to bank",
         description = "Suggest teleports from the bank by routing through the closest bank")
     default boolean includeBankPath() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStoredLogs", name = "Balloon stored logs", position = 96, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "balloonStoredLogs", name = "Balloon stored logs",
         description = "Logs in the balloon Log storage, read from chat")
     default int balloonStoredLogs() { return 0; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStoredOakLogs", name = "Balloon stored oak logs", position = 97, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "balloonStoredOakLogs", name = "Balloon stored oak logs",
         description = "Oak logs in the balloon Log storage, read from chat")
     default int balloonStoredOakLogs() { return 0; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStoredWillowLogs", name = "Balloon stored willow logs", position = 98, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "balloonStoredWillowLogs", name = "Balloon stored willow logs",
         description = "Willow logs in the balloon Log storage, read from chat")
     default int balloonStoredWillowLogs() { return 0; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStoredYewLogs", name = "Balloon stored yew logs", position = 99, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "balloonStoredYewLogs", name = "Balloon stored yew logs",
         description = "Yew logs in the balloon Log storage, read from chat")
     default int balloonStoredYewLogs() { return 0; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStoredMagicLogs", name = "Balloon stored magic logs", position = 100, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "balloonStoredMagicLogs", name = "Balloon stored magic logs",
         description = "Magic logs in the balloon Log storage, read from chat")
     default int balloonStoredMagicLogs() { return 0; }
 
-    @ConfigItem(hidden = true, keyName = "balloonSmartMode", name = "Smart Log storage", position = 101, section = sectionSettings,
-        description = "Track the stations' Log storage from chat so flights can be paid from it; off, a flight needs its log in your inventory")
+    @ConfigItem(hidden = true, keyName = "balloonSmartMode", name = "Smart Log storage",
+        description = "Use the station log balance reported in chat. With tracking off, carry the log.")
     default boolean balloonSmartMode() { return true; }
 
     @Range(max = 100)
-    @ConfigItem(hidden = true, keyName = "balloonLogWarningThreshold", name = "Warn below", position = 102, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "balloonLogWarningThreshold", name = "Warn below",
         description = "Warn when an unlocked route's Log storage falls below this many logs; 0 never warns")
     default int balloonLogWarningThreshold() { return 10; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStorageSynced", name = "Balloon storage synced", position = 103, section = sectionSettings,
-        description = "Whether the Log storage counts have been read from chat at least once")
+    @ConfigItem(hidden = true, keyName = "balloonStorageSynced", name = "Balloon storage synced",
+        description = "GPS has read the log storage report.")
     default boolean balloonStorageSynced() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "currencyThreshold", name = "Currency threshold", position = 24, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "currencyThreshold", name = "Currency threshold",
         description = "Most coins, trading sticks, ecto-tokens or warrior guild tokens one transport may cost")
     default int currencyThreshold() { return 100000; }
 
@@ -141,8 +141,8 @@ public interface ShortestPathConfig extends Config {
         description = "Tiles from a water destination at which parking the boat counts as arrival")
     default int seaReachedDistance() { return 12; }
 
-    @ConfigItem(hidden = true, keyName = "questHelperBannerDismissed", name = "Quest Helper banner dismissed", position = 161, section = sectionSettings,
-        description = "Whether the Quest Helper routing banner was dismissed")
+    @ConfigItem(hidden = true, keyName = "questHelperBannerDismissed", name = "Quest Helper banner dismissed",
+        description = "Remember dismissal of the Quest Helper warning.")
     default boolean questHelperBannerDismissed() { return false; }
 
     @Range(max = 20000)
@@ -163,47 +163,47 @@ public interface ShortestPathConfig extends Config {
         description = "At a bank on the path, also show the hint for the next step that needs an item pickup")
     default boolean showBankPickupInfo() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "usePoh", name = "Use my house for routes", position = 36, section = sectionSettings,
-        description = "Master switch: off, no house teleport is ever routed")
+    @ConfigItem(hidden = true, keyName = "usePoh", name = "Use my house for routes",
+        description = "Allow routes through your house.")
     default boolean usePoh() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "usePohFairyRing", name = "Fairy ring", position = 37, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "usePohFairyRing", name = "Fairy ring",
         description = "Built in your house (85 Construction)")
     default boolean usePohFairyRing() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "usePohSpiritTree", name = "Spirit tree", position = 38, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "usePohSpiritTree", name = "Spirit tree",
         description = "Built in your house (75 Construction, 83 Farming)")
     default boolean usePohSpiritTree() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "useTeleportationPortalsPoh", name = "Teleport portals & nexus", position = 39, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "useTeleportationPortalsPoh", name = "Teleport portals & nexus",
         description = "Portal chamber and portal nexus destinations in your house")
     default boolean useTeleportationPortalsPoh() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "pohJewelleryBoxTier", name = "Jewellery box", position = 40, section = sectionSettings,
-        description = "The tier built in your house; each tier includes the ones below it, None disables it")
+    @ConfigItem(hidden = true, keyName = "pohJewelleryBoxTier", name = "Jewellery box",
+        description = "Select the tier built in your house. Higher tiers include the lower tiers.")
     default JewelleryBoxTier pohJewelleryBoxTier() { return JewelleryBoxTier.ORNATE; }
 
-    @ConfigItem(hidden = true, keyName = "usePohMountedItems", name = "Use mounted teleports", position = 41, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "usePohMountedItems", name = "Use mounted teleports",
         description = "Allow GPS to route through the mounts checked below. Rescan your house to update those choices.")
     default boolean usePohMountedItems() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "pohMountGlory", name = "Amulet of glory", position = 42, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "pohMountGlory", name = "Amulet of glory",
         description = "Mounted Amulet of glory: Edgeville, Karamja, Draynor, Al Kharid")
     default boolean pohMountGlory() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "pohMountXerics", name = "Xeric's talisman", position = 43, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "pohMountXerics", name = "Xeric's talisman",
         description = "Mounted Xeric's talisman: Lookout, Glade, Inferno, Heart, Honour")
     default boolean pohMountXerics() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "pohMountDigsite", name = "Digsite pendant", position = 44, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "pohMountDigsite", name = "Digsite pendant",
         description = "Mounted Digsite pendant: Digsite, Fossil Island, Lithkren")
     default boolean pohMountDigsite() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "pohMountMythical", name = "Mythical cape", position = 45, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "pohMountMythical", name = "Mythical cape",
         description = "Mounted Mythical cape: Myths' Guild")
     default boolean pohMountMythical() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "usePohObelisk", name = "Wilderness obelisk", position = 42, section = sectionSettings,
+    @ConfigItem(hidden = true, keyName = "usePohObelisk", name = "Wilderness obelisk",
         description = "Built in your house (80 Construction)")
     default boolean usePohObelisk() { return true; }
 
@@ -247,7 +247,7 @@ public interface ShortestPathConfig extends Config {
     default int costShips() { return 0; }
 
     @Range(min = -10000, max = 10000)
-    @ConfigItem(hidden = true, keyName = "costSailing", name = "Sailing modifier", position = 159, section = sectionThresholds,
+    @ConfigItem(hidden = true, keyName = "costSailing", name = "Sailing modifier",
         description = METHOD_COST_DESCRIPTION + "your own boat")
     default int costSailing() { return 0; }
 
@@ -371,7 +371,7 @@ public interface ShortestPathConfig extends Config {
     default boolean drawTiles() { return true; }
 
     @ConfigItem(keyName = "highlightRouteItem", name = "Highlight route items and destinations", position = 71, section = sectionDisplay,
-        description = "Outline the next item, spell or destination in supported travel menus. Items that must be worn are marked Equip.")
+        description = "Outline the next travel object, item, spell or menu destination. Items that must be worn are marked Equip.")
     default boolean highlightRouteItem() { return true; }
 
     @ConfigItem(keyName = "showTeleportPulse", name = "Teleport pulse", position = 72, section = sectionDisplay,
@@ -392,7 +392,7 @@ public interface ShortestPathConfig extends Config {
 
     @Range(min = 1, max = 30)
     @ConfigItem(keyName = "directionsSteps", name = "Steps shown", position = 75, section = sectionDisplay,
-        description = "Lines the directions overlay lists before folding the rest into a count; a long route need not take the screen")
+        description = "Maximum directions to show before folding the rest into a count.")
     default int directionsSteps() { return 14; }
 
     @ConfigItem(keyName = "overrideOverlayTransparency", name = "Override RuneLite transparency", position = 76, section = sectionDisplay,

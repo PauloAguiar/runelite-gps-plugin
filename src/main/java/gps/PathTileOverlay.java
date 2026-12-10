@@ -34,6 +34,7 @@ public class PathTileOverlay extends Overlay {
     // Half-size of the window the debug off-route bands are computed over, in tiles. Bounds the cost and
     // keeps the render on-screen even when the configured recalculate distance is very large.
     private static final int BAND_WINDOW = 32;
+    private final RouteObjectHighlight objectHighlight = new RouteObjectHighlight();
     private final Client client;
     private final ShortestPathPlugin plugin;
     // Labels stack only with the other labels on their own tile; keyed by packed world tile, per frame.
@@ -54,6 +55,7 @@ public class PathTileOverlay extends Overlay {
     }
 
     @Override public Dimension render(Graphics2D graphics) {
+        if (plugin.display().highlightRouteItem) objectHighlight.draw(graphics, client, plugin);
         tileLabelOffsets.clear();
         hintedDoorTiles.clear();
         hintedPickups.clear();
@@ -177,18 +179,11 @@ public class PathTileOverlay extends Overlay {
     private String closedDoorText(Transport transport) {
         String objectInfo = transport.getObjectInfo();
         if (objectInfo == null || !RouteDirections.isDoorway(transport)) return null;
-        int lastSpace = objectInfo.lastIndexOf(' ');
-        if (lastSpace <= 0) return null;
-        String idText = objectInfo.substring(lastSpace + 1);
-        if (idText.isEmpty() || !idText.chars().allMatch(Character::isDigit)) return null;
-        int objectId = Integer.parseInt(idText);
-        if (objectPresent(transport.getOrigin(), objectId) || objectPresent(transport.getDestination(), objectId))
-            return objectInfo.substring(0, lastSpace);
+        Integer objectId = transport.objectId();
+        if (objectId != null && (SceneObjects.objectPresent(client, transport.getOrigin(), objectId)
+            || SceneObjects.objectPresent(client, transport.getDestination(), objectId)))
+            return objectInfo.substring(0, objectInfo.lastIndexOf(' '));
         return null;
-    }
-
-    private boolean objectPresent(int packedLocation, int objectId) {
-        return SceneObjects.objectPresent(client, packedLocation, objectId);
     }
 
     private void drawGpsMarkers(Graphics2D graphics, RouteOption route) {
