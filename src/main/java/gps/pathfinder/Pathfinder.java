@@ -265,9 +265,12 @@ public class Pathfinder implements Runnable {
         }
     }
 
-    @Override public void run() {
+    @Override public void run() { run(false); }
+
+    /** A return leg continues the outbound bank visit, including its pickup cost already paid. */
+    public void run(boolean alreadyBanked) {
         stats.start();
-        boundary.addFirst(graph.createStart(start));
+        boundary.addFirst(graph.createTile(start, NodeGraph.NO_NODE, alreadyBanked, 0));
 
         long cutoffDurationMillis = config.getCalculationCutoffMillis();
         long cutoffTimeMillis = System.currentTimeMillis() + cutoffDurationMillis;

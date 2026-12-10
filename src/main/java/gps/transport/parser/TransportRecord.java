@@ -1,6 +1,7 @@
 package gps.transport.parser;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 import lombok.Getter;
 
@@ -29,6 +30,12 @@ import lombok.Getter;
     public boolean has(String fieldName) {
         String value = fields.get(fieldName);
         return value != null && !value.isEmpty();
+    }
+
+    /** Applies a parser only to a supplied, non-empty cell. */
+    public void ifPresent(String field, Consumer<String> parse) {
+        String value = get(field);
+        if (value != null && !value.isEmpty()) parse.accept(value);
     }
 
     /**

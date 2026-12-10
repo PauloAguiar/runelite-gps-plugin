@@ -141,8 +141,7 @@ import static gps.WorldPointUtil.unpackWorldY;
                 graph.cost(node) + Math.max(0, transportTravelTime + transportAdditionalCost))) {
                 continue;
             }
-            neighbors.add(graph.createTransport(transport.getDestination(), node, transportTravelTime, transportAdditionalCost,
-                bankVisited));
+            neighbors.add(graph.createTransport(transport, node, transportAdditionalCost, bankVisited));
         }
 
         // Global teleports are only considered from an abstract node, so each
@@ -236,9 +235,7 @@ import static gps.WorldPointUtil.unpackWorldY;
             if (visited.get(transport.getDestination(), bankVisited)) continue;
             if (!transport.isUsableAtWildernessLevel(maxWildernessLevel)) continue;
             if (config.avoidWilderness(sourceTile, transport.getDestination(), targetInWilderness)) continue;
-            neighbors.add(graph.createTransport(transport.getDestination(), node, CostUnits.fromTicks(transport.getDuration()),
-                config.getAdditionalTransportCost(transport),
-                bankVisited));
+            neighbors.add(graph.createTransport(transport, node, config.getAdditionalTransportCost(transport), bankVisited));
         }
         return neighbors;
     }

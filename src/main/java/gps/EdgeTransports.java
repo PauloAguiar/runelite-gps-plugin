@@ -3,19 +3,8 @@ package gps;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.util.*;
-import java.util.*;
 
-/**
- * The candidate transports for a rendered path edge (plan step L23, out of the plugin class),
- * re-derived from the current path state for display code. Path display is edge-based, not
- * node-based: the origin comes from the current step, the destination from the next, and the
- * applicable set may depend on whether the edge transitions into the banked state. Banking is
- * not its own path edge: the "becomes banked" change is conflated into the edge that reaches
- * the banked step, so neither step alone resolves the transports; the edge does. This is a
- * fallback for display and stays ambiguous when several valid transports share an origin and
- * destination under the same edge state; the structural fix would be explicit edges on
- * reconstructed paths.
- */
+/** Resolves the chosen transport for a displayed path, with a coordinate fallback for older paths. */
 final class EdgeTransports {
     /**
      * The transports that ride the edge from {@code current} to {@code next}: the local ones
@@ -72,10 +61,14 @@ final class EdgeTransports {
      * missing from it and the step would resolve to nothing.
      */
     static Set<Transport> forRouteEdge(PathfinderConfig config, RouteOption route, PathStep current, PathStep next) {
+        if (current == null || next == null) return Set.of();
+        if (route == null) return forEdge(config, current, next);
+        if (next.getTransport() != null) return Set.of(next.getTransport());
+        if (next.isWalking()) return Set.of();
         Set<Transport> usable = forEdge(config, current, next);
         TeleportMethod method = methodOf(route, current, next);
         if (method == null) {
-            if (route != null && usable.isEmpty())
+            if (usable.isEmpty())
                 for (var connector : route.getBankTransports())
                     if (connector.getOrigin() == current.getPackedPosition() && connector.getDestination() == next.getPackedPosition())
                         return Set.of(connector);
@@ -102,7 +95,6 @@ final class EdgeTransports {
 
     /** The route's method riding the edge between the two steps, or null when the edge is walking. */
     private static TeleportMethod methodOf(RouteOption route, PathStep current, PathStep next) {
-        if (route == null || current == null || next == null) return null;
         List<PathStep> path = route.getPath();
         List<Integer> edges = route.getMethodEdgeIndexes();
         for (int m = 0; m < edges.size() && m < route.getMethods().size(); m++) {

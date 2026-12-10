@@ -176,7 +176,7 @@ import static gps.transport.TransportType.*;
     }
 
     /** A requirement's quantity with the coin discount applied when it is a coin requirement. */
-    private static int scaledQuantity(ItemRequirement requirement, int coinPercent) {
+    public static int scaledQuantity(ItemRequirement requirement, int coinPercent) {
         int quantity = requirement.getQuantity();
         if (coinPercent >= 100 || quantity <= 0 || requirement.getItemIds() == null) return quantity;
         for (int itemId : requirement.getItemIds()) {
@@ -300,6 +300,19 @@ import static gps.transport.TransportType.*;
      * {@code client.getItemContainer(BANK)} can return null once the bank interface is closed.
      */
     private PathfinderConfig planningSource;
+    @Getter private RoundTripItems roundTripItems;
+
+    /** Captured alongside the owned-mode refresh, on the client thread. */
+    public void snapshotRoundTripItems() {
+        roundTripItems = new RoundTripItems(BankPickupRequirements.collectPlayerItems(client), includeBankPath ? resolveBankItems() : null, this::varbitValue);
+    }
+
+    public PathfinderConfig forReturn(RoundTripItems remaining, Set<TeleportMethod> exhausted) {
+        PathfinderConfig copy = copyForParallelSearch();
+        copy.transportAvailabilityWithoutBank = transportAvailabilityWithoutBank.withRemainingItems(remaining, false, exhausted);
+        copy.transportAvailabilityWithBank = transportAvailabilityWithBank.withRemainingItems(remaining, true, exhausted);
+        return copy;
+    }
     /**
      * Alternative-routes "owned with bank" mode: when true (and possession is not bypassed), the
      * planning copy offers teleport items in the bank and routes through a bank to pick them up.
@@ -1633,57 +1646,10 @@ import static gps.transport.TransportType.*;
      */
     private Map<Integer, Integer> buildItemSnapshot(boolean checkInventory, boolean checkEquipment,
         boolean checkBank, boolean checkRunePouch, boolean forceBank) {
-        Map<Integer, Integer> items = new HashMap<>(28 + 11 + 500);
-
-        if (checkInventory) {
-            ItemContainer inventory = client.getItemContainer(InventoryID.INV);
-            if (inventory != null) {
-                for (var item : inventory.getItems()) {
-                    if (item.getId() >= 0 && item.getQuantity() > 0) items.put(item.getId(), item.getQuantity());
-                }
-            }
-        }
-
-        if (checkEquipment) {
-            ItemContainer equipment = client.getItemContainer(InventoryID.WORN);
-            if (equipment != null) {
-                for (var item : equipment.getItems()) {
-                    if (item.getId() >= 0 && item.getQuantity() > 0) items.put(item.getId(), item.getQuantity());
-                }
-            }
-        }
-
-        if (checkBank) {
-            TeleportationItem teleportSetting = transportTypeConfig.getTeleportationItemSetting();
-            Item[] bankItems = resolveBankItems();
-            if (bankItems != null && (forceBank || TeleportationItem.INVENTORY_AND_BANK.equals(teleportSetting)
-                || TeleportationItem.INVENTORY_AND_BANK_NON_CONSUMABLE.equals(teleportSetting))) {
-                for (var item : bankItems) {
-                    if (item.getId() >= 0 && item.getQuantity() > 0) items.put(item.getId(), item.getQuantity());
-                }
-            }
-        }
-
-        if (checkRunePouch) {
-            boolean pouchCarried = false;
-            for (int pouch : RUNE_POUCHES) {
-                if (items.containsKey(pouch)) {
-                    pouchCarried = true;
-                    break;
-                }
-            }
-            if (pouchCarried) {
-                EnumComposition runePouchEnum = client.getEnum(EnumID.RUNEPOUCH_RUNE);
-                for (int i = 0; i < RUNE_POUCH_RUNE_VARBITS.length; i++) {
-                    int runeEnumId = client.getVarbitValue(RUNE_POUCH_RUNE_VARBITS[i]);
-                    int runeId = runeEnumId > 0 ? runePouchEnum.getIntValue(runeEnumId) : 0;
-                    int runeAmount = client.getVarbitValue(RUNE_POUCH_AMOUNT_VARBITS[i]);
-                    if (runeId > 0 && runeAmount > 0) items.put(runeId, runeAmount);
-                }
-            }
-        }
-
-        return items;
+        TeleportationItem setting = transportTypeConfig.getTeleportationItemSetting();
+        boolean useBank = checkBank && (forceBank || setting == TeleportationItem.INVENTORY_AND_BANK
+            || setting == TeleportationItem.INVENTORY_AND_BANK_NON_CONSUMABLE);
+        return BankPickupRequirements.collectItems(client, checkInventory, checkEquipment, useBank ? resolveBankItems() : null, checkRunePouch);
     }
 
     // Snapshots keyed by container selection, valid for the duration of one refresh pass.

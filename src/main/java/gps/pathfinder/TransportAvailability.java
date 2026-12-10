@@ -2,11 +2,13 @@ package gps.pathfinder;
 
 import gps.*;
 import java.util.*;
-import java.util.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
 import gps.transport.*;
 
-public final class TransportAvailability {
+@Getter @RequiredArgsConstructor(access = AccessLevel.PACKAGE) public final class TransportAvailability {
     public static final Transport[] EMPTY_TRANSPORTS = new Transport[0];
 
     // Transports grouped by origin tile, stored as flat arrays. The per-origin HashSet/HashMap
@@ -21,18 +23,11 @@ public final class TransportAvailability {
     private final PrimitiveIntHashMap<Transport[]> displayTransports;
     private final Transport[] usableTeleports;
 
-    TransportAvailability(PrimitiveIntHashMap<Transport[]> transportsPacked, PrimitiveIntHashMap<Transport[]> displayTransports,
-        Transport[] usableTeleports) {
-        this.transportsPacked = transportsPacked;
-        this.displayTransports = displayTransports;
-        this.usableTeleports = usableTeleports;
+    TransportAvailability withRemainingItems(RoundTripItems items, boolean bank, Set<TeleportMethod> excluded) {
+        Transport[] kept = Arrays.stream(usableTeleports)
+            .filter(t -> !excluded.contains(t.method()) && items.available(t, bank)).toArray(Transport[]::new);
+        return kept.length == usableTeleports.length ? this : new TransportAvailability(transportsPacked, displayTransports, kept);
     }
-
-    public PrimitiveIntHashMap<Transport[]> getTransportsPacked() { return transportsPacked; }
-
-    public PrimitiveIntHashMap<Transport[]> getDisplayTransports() { return displayTransports; }
-
-    public Transport[] getUsableTeleports() { return usableTeleports; }
 
     /**
      * The transports that start at the given origin tile in the display view, or an empty array.
@@ -107,8 +102,7 @@ public final class TransportAvailability {
     }
 
     private static Transport[] append(Transport[] transports, Transport extra) {
-        var result = new Transport[transports.length + 1];
-        System.arraycopy(transports, 0, result, 0, transports.length);
+        var result = Arrays.copyOf(transports, transports.length + 1);
         result[transports.length] = extra;
         return result;
     }

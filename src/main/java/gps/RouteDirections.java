@@ -390,6 +390,10 @@ final class RouteDirections {
      */
     static List<String> pickupLines(ShortestPathPlugin plugin, RouteOption route) {
         List<String> details = new ArrayList<>();
+        route.getRoundTripPickups().forEach((id, count) -> {
+            String name = plugin.getClient().getItemDefinition(id).getName();
+            details.add(count > 1 ? count + " × " + name : name);
+        });
         // Connectors first: they are the ones nobody would otherwise know about.
         for (var connector : route.getBankTransports()) {
             String label = objectText(connector);
@@ -449,6 +453,11 @@ final class RouteDirections {
             if (!methods.get(m).equals(method)) continue;
             int edge = edges.get(m);
             if (path == null || edge <= 0 || edge >= path.size()) continue;
+            Transport chosen = path.get(edge).getTransport();
+            if (chosen != null) {
+                if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.chargeItems(chosen) != null) continue;
+                return pickupLine(plugin, List.of(chosen), joinLabels(Set.of(method)));
+            }
             List<Transport> rows = plugin.getPathfinderConfig().transportsOnEdge(
                 path.get(edge - 1).getPackedPosition(), path.get(edge).getPackedPosition());
             if (rows.isEmpty())

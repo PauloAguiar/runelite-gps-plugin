@@ -5,6 +5,8 @@ import net.runelite.client.config.*;
 
 @SuppressWarnings("SameReturnValue") @ConfigGroup(ShortestPathPlugin.CONFIG_GROUP)
 public interface ShortestPathConfig extends Config {
+    String METHOD_COST_DESCRIPTION = "Run-tile cost added when a route uses ";
+
     @ConfigSection(name = "Settings", position = 0, description = "Pathfinding options")
     String sectionSettings = "sectionSettings";
 
@@ -206,7 +208,7 @@ public interface ShortestPathConfig extends Config {
     default boolean usePohObelisk() { return true; }
 
     @ConfigSection(name = "Travel method modifiers", position = 43, closedByDefault = true,
-        description = "Run-tile cost added when a route uses a method (2 tiles = 1 tick): 0 judges by travel time alone, positive avoids it, negative favours it")
+        description = METHOD_COST_DESCRIPTION + "a method (2 tiles = 1 tick): 0 judges by travel time alone, positive avoids it, negative favours it")
     String sectionThresholds = "sectionThresholds";
 
     @Range(min = -10000, max = 10000)
@@ -216,132 +218,132 @@ public interface ShortestPathConfig extends Config {
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costAgilityShortcuts", name = "Agility shortcut modifier", position = 43, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses an agility shortcut")
+        description = METHOD_COST_DESCRIPTION + "an agility shortcut")
     default int costAgilityShortcuts() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costGrappleShortcuts", name = "Grapple shortcut modifier", position = 44, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a grapple shortcut")
+        description = METHOD_COST_DESCRIPTION + "a grapple shortcut")
     default int costGrappleShortcuts() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costBoats", name = "Boat modifier", position = 45, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a small boat")
+        description = METHOD_COST_DESCRIPTION + "a small boat")
     default int costBoats() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costCanoes", name = "Canoe modifier", position = 46, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a canoe")
+        description = METHOD_COST_DESCRIPTION + "a canoe")
     default int costCanoes() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costCharterShips", name = "Charter ship modifier", position = 47, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a charter ship")
+        description = METHOD_COST_DESCRIPTION + "a charter ship")
     default int costCharterShips() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costShips", name = "Ship modifier", position = 48, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a passenger ship")
+        description = METHOD_COST_DESCRIPTION + "a passenger ship")
     default int costShips() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(hidden = true, keyName = "costSailing", name = "Sailing modifier", position = 159, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses your own boat")
+        description = METHOD_COST_DESCRIPTION + "your own boat")
     default int costSailing() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costFairyRings", name = "Fairy ring modifier", position = 49, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a fairy ring")
+        description = METHOD_COST_DESCRIPTION + "a fairy ring")
     default int costFairyRings() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costGnomeGliders", name = "Gnome glider modifier", position = 50, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a gnome glider")
+        description = METHOD_COST_DESCRIPTION + "a gnome glider")
     default int costGnomeGliders() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costHotAirBalloons", name = "Hot air balloon modifier", position = 51, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a hot air balloon")
+        description = METHOD_COST_DESCRIPTION + "a hot air balloon")
     default int costHotAirBalloons() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMagicCarpets", name = "Magic carpet modifier", position = 52, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a magic carpet")
+        description = METHOD_COST_DESCRIPTION + "a magic carpet")
     default int costMagicCarpets() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMagicMushtrees", name = "Magic mushtree modifier", position = 53, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a magic mushtree")
+        description = METHOD_COST_DESCRIPTION + "a magic mushtree")
     default int costMagicMushtrees() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMinecarts", name = "Minecart modifier", position = 54, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a minecart")
+        description = METHOD_COST_DESCRIPTION + "a minecart")
     default int costMinecarts() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMountainGuides", name = "Mountain guide modifier", position = 54, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a mountain guide")
+        description = METHOD_COST_DESCRIPTION + "a mountain guide")
     default int costMountainGuides() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costQuetzals", name = "Quetzal modifier", position = 55, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a quetzal")
+        description = METHOD_COST_DESCRIPTION + "a quetzal")
     default int costQuetzals() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costQuetzalWhistle", name = "Quetzal whistle modifier", position = 56, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a quetzal whistle teleport")
+        description = METHOD_COST_DESCRIPTION + "a quetzal whistle teleport")
     default int costQuetzalWhistle() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costSpiritTrees", name = "Spirit tree modifier", position = 57, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a spirit tree")
+        description = METHOD_COST_DESCRIPTION + "a spirit tree")
     default int costSpiritTrees() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costNonConsumableTeleportationItems", name = "Teleport item (reusable) modifier", position = 58, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a reusable teleport item")
+        description = METHOD_COST_DESCRIPTION + "a reusable teleport item")
     default int costNonConsumableTeleportationItems() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costConsumableTeleportationItems", name = "Teleport item (consumable) modifier", position = 59, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a consumable teleport item")
+        description = METHOD_COST_DESCRIPTION + "a consumable teleport item")
     default int costConsumableTeleportationItems() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationBoxes", name = "Jewellery box modifier", position = 60, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a jewellery box")
+        description = METHOD_COST_DESCRIPTION + "a jewellery box")
     default int costTeleportationBoxes() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationLevers", name = "Teleport lever modifier", position = 61, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a teleport lever")
+        description = METHOD_COST_DESCRIPTION + "a teleport lever")
     default int costTeleportationLevers() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationPortals", name = "Teleport portal modifier", position = 62, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a teleport portal")
+        description = METHOD_COST_DESCRIPTION + "a teleport portal")
     default int costTeleportationPortals() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationSpells", name = "Teleport spell modifier", position = 63, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a teleport spell")
+        description = METHOD_COST_DESCRIPTION + "a teleport spell")
     default int costTeleportationSpells() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationMinigames", name = "Minigame teleport modifier", position = 64, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a minigame teleport")
+        description = METHOD_COST_DESCRIPTION + "a minigame teleport")
     default int costTeleportationMinigames() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costWildernessObelisks", name = "Wilderness obelisk modifier", position = 65, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a wilderness obelisk")
+        description = METHOD_COST_DESCRIPTION + "a wilderness obelisk")
     default int costWildernessObelisks() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costSeasonalTransports", name = "Seasonal transport modifier", position = 66, section = sectionThresholds,
-        description = "Run-tile cost added when a route uses a Leagues transport")
+        description = METHOD_COST_DESCRIPTION + "a Leagues transport")
     default int costSeasonalTransports() { return 0; }
 
     @Range(min = -10000, max = 10000)

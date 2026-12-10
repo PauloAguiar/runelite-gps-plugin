@@ -3,12 +3,15 @@ package gps.transport;
 import java.util.*;
 
 import lombok.Getter;
+import lombok.Setter;
+import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import gps.*;
 import gps.leagues.*;
 import gps.transport.parser.*;
 import gps.transport.requirement.*;
+import static gps.transport.parser.TransportRecord.Fields.*;
 
 /**
  * This class represents a travel point between two WorldPoints.
@@ -141,16 +144,15 @@ import gps.transport.requirement.*;
     }
 
     Transport(TransportRecord record, TransportType transportType) {
-        var builder = new TransportBuilder();
-        builder.type(transportType);
+        var builder = new TransportBuilder().type(transportType);
 
         // Origin/Destination use hasKey because empty string means LOCATION_PERMUTATION
-        if (record.hasKey(TransportRecord.Fields.ORIGIN)) builder.origin(record.getOrigin());
-        if (record.hasKey(TransportRecord.Fields.DESTINATION)) builder.destination(record.getDestination());
-        if (record.has(TransportRecord.Fields.SKILLS)) builder.skillLevels(record.getSkills());
-        if (record.has(TransportRecord.Fields.ITEMS)) builder.itemRequirements(record.getItems());
-        if (record.has(TransportRecord.Fields.QUESTS)) builder.quests(record.getQuests());
-        if (record.has(TransportRecord.Fields.DURATION)) builder.duration(record.getDuration());
+        if (record.hasKey(ORIGIN)) builder.origin(record.getOrigin());
+        if (record.hasKey(DESTINATION)) builder.destination(record.getDestination());
+        record.ifPresent(SKILLS, builder::skillLevels);
+        record.ifPresent(ITEMS, builder::itemRequirements);
+        record.ifPresent(QUESTS, builder::quests);
+        if (record.has(DURATION)) builder.duration(record.getDuration());
         else if (transportType == TransportType.TRANSPORT)
             // Object transports (stairs, ladders, doors, gates, dungeon portals, passages) without an
             // explicit duration are NOT free: interacting with the object and crossing takes at least a
@@ -158,15 +160,14 @@ import gps.transport.requirement.*;
             // of a dungeon and back through an exit that shares its surface tile (Stronghold of
             // Security). Specific transports still override this with a larger duration in the data.
             builder.duration(OBJECT_TRANSPORT_MIN_DURATION);
-        if (record.has(TransportRecord.Fields.DISPLAY_INFO)) builder.displayInfo(record.getDisplayInfo());
-        if (record.has(TransportRecord.Fields.CONSUMABLE)) builder.isConsumable(record.getConsumable());
-        if (record.has(TransportRecord.Fields.WILDERNESS_LEVEL))
-            builder.maxWildernessLevel(record.getWildernessLevel());
-        if (record.has(TransportRecord.Fields.OBJECT_INFO)) builder.objectInfo(record.getObjectInfo());
-        if (record.has(TransportRecord.Fields.NOTE)) builder.note(record.getNote());
-        if (record.has(TransportRecord.Fields.VARBITS)) builder.varbits(record.getVarbits());
-        if (record.has(TransportRecord.Fields.VAR_PLAYERS)) builder.varPlayers(record.getVarPlayers());
-        if (record.has(TransportRecord.Fields.REGION_OVERRIDE)) builder.regionOverride(record.getRegionOverride());
+        record.ifPresent(DISPLAY_INFO, builder::displayInfo);
+        record.ifPresent(CONSUMABLE, builder::isConsumable);
+        record.ifPresent(WILDERNESS_LEVEL, builder::maxWildernessLevel);
+        record.ifPresent(OBJECT_INFO, builder::objectInfo);
+        record.ifPresent(NOTE, builder::note);
+        record.ifPresent(VARBITS, builder::varbits);
+        record.ifPresent(VAR_PLAYERS, builder::varPlayers);
+        record.ifPresent(REGION_OVERRIDE, builder::regionOverride);
 
         builder.buildInto(this);
     }
@@ -288,7 +289,7 @@ import gps.transport.requirement.*;
         return varPlayers;
     }
 
-    public static class TransportBuilder {
+    @Accessors(fluent = true) public static class TransportBuilder {
         private final int[] skillLevels = new int[Skill.values().length + 3];
         private final Set<VarRequirement> varRequirements = new HashSet<>();
         private final FieldParser<int[]> skillParser = new SkillRequirementParser();
@@ -301,12 +302,12 @@ import gps.transport.requirement.*;
         private int origin = UNDEFINED_ORIGIN;
         private int destination = UNDEFINED_DESTINATION;
         private TransportItems itemRequirements;
-        private TransportType type;
+        @Setter private TransportType type;
         private int duration;
-        private String displayInfo = null;
+        @Setter private String displayInfo = null;
         private boolean isConsumable = false;
         private int maxWildernessLevel = -1;
-        private String objectInfo = null;
+        @Setter private String objectInfo = null;
         private String note = null;
         private LeagueRegion regionOverride = null;
 
@@ -316,8 +317,7 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder origin(String value) {
-            this.origin = worldPointParser.parse(value);
-            return this;
+            return origin(worldPointParser.parse(value));
         }
 
         public TransportBuilder destination(int destination) {
@@ -326,8 +326,7 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder destination(String value) {
-            this.destination = worldPointParser.parse(value);
-            return this;
+            return destination(worldPointParser.parse(value));
         }
 
         public TransportBuilder skillLevels(String value) {
@@ -350,8 +349,7 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder quests(String value) {
-            this.quests.addAll(questParser.parse(value));
-            return this;
+            return quests(questParser.parse(value));
         }
 
         public TransportBuilder itemRequirements(TransportItems itemRequirements) {
@@ -360,13 +358,7 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder itemRequirements(String value) {
-            this.itemRequirements = itemParser.parse(value);
-            return this;
-        }
-
-        public TransportBuilder type(TransportType type) {
-            this.type = type;
-            return this;
+            return itemRequirements(itemParser.parse(value));
         }
 
         public TransportBuilder duration(int duration) {
@@ -375,19 +367,7 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder duration(String value) {
-            if (value != null && !value.isEmpty()) {
-                try {
-                    this.duration = Integer.parseInt(value);
-                }
-                catch (NumberFormatException e) {
-                    log.error("Invalid tick duration: {}", value);
-                }
-            }
-            return this;
-        }
-
-        public TransportBuilder displayInfo(String displayInfo) {
-            this.displayInfo = displayInfo;
+            duration = parseInteger(value, duration, "tick duration");
             return this;
         }
 
@@ -412,20 +392,20 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder maxWildernessLevel(String value) {
-            if (value != null && !value.isEmpty()) {
-                try {
-                    this.maxWildernessLevel = Integer.parseInt(value);
-                }
-                catch (NumberFormatException e) {
-                    log.error("Invalid wilderness level: {}", value);
-                }
-            }
+            maxWildernessLevel = parseInteger(value, maxWildernessLevel, "wilderness level");
             return this;
         }
 
-        public TransportBuilder objectInfo(String objectInfo) {
-            this.objectInfo = objectInfo;
-            return this;
+        private static int parseInteger(String text, int fallback, String field) {
+            if (text != null && !text.isEmpty()) {
+                try {
+                    return Integer.parseInt(text);
+                }
+                catch (NumberFormatException e) {
+                    log.error("Invalid {}: {}", field, text);
+                }
+            }
+            return fallback;
         }
 
         public TransportBuilder regionOverride(LeagueRegion regionOverride) {
@@ -451,13 +431,11 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder varbits(String value) {
-            this.varRequirements.addAll(varbitParser.parse(value));
-            return this;
+            return varRequirements(varbitParser.parse(value));
         }
 
         public TransportBuilder varPlayers(String value) {
-            this.varRequirements.addAll(varPlayerParser.parse(value));
-            return this;
+            return varRequirements(varPlayerParser.parse(value));
         }
 
         public Transport build() {

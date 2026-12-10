@@ -726,8 +726,11 @@ public class ShortestPathPlugin extends Plugin {
             Item[] snapshot = pathfinderConfig.getBankSnapshot();
             if (bank >= 0 && snapshot != null && displayedRouteProgress() <= bank) {
                 List<PathStep> path = route.getPath();
-                pickupIds = BankPickupRequirements.compute(client, snapshot, pathfinderConfig, this::transportsForEdge,
+                pickupIds = BankPickupRequirements.compute(client, snapshot, pathfinderConfig,
+                    (a, b) -> !route.getRoundTripPickups().isEmpty() && RoundTripItems.chargeItems(b.getTransport()) != null
+                        ? Set.of() : transportsForEdge(a, b),
                     Set.of(path.get(bank).getPackedPosition()), path, bank).itemIds;
+                pickupIds.addAll(route.getRoundTripPickups().keySet());
             }
         }
         return pickupIds;

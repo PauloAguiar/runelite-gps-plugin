@@ -71,6 +71,7 @@ KNOWN_COLUMNS = {
     "fromLandX", "fromLandY", "toLandX", "toLandY", "centitiles",
     # item-variations.tsv (Family Item id Gameval name), rune-sources.tsv (Rune Staves Offhands),
     # spell-widgets.tsv (Spell Component Gameval name)
+    "Uses per copy", "ItemID constant",
     "Family", "Item id", "Gameval name", "Rune", "Staves", "Offhands", "Spell", "Component",
 }
 

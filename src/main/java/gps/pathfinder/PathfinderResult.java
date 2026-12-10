@@ -2,8 +2,9 @@ package gps.pathfinder;
 
 import java.util.*;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
-@Getter public class PathfinderResult {
+@Getter @RequiredArgsConstructor public class PathfinderResult {
     private final int start;
     private final int target;
     private final boolean reached;
@@ -18,21 +19,4 @@ import lombok.Getter;
     private final int transportsChecked;
     private final long elapsedNanos;
     private final PathTerminationReason terminationReason;
-
-    public PathfinderResult(int start, int target, boolean reached, List<PathStep> pathSteps, int closestReachedPoint, int totalCost,
-        int nodesChecked,
-        int transportsChecked,
-        long elapsedNanos,
-        PathTerminationReason terminationReason) {
-        this.start = start;
-        this.target = target;
-        this.reached = reached;
-        this.pathSteps = pathSteps;
-        this.closestReachedPoint = closestReachedPoint;
-        this.totalCost = totalCost;
-        this.nodesChecked = nodesChecked;
-        this.transportsChecked = transportsChecked;
-        this.elapsedNanos = elapsedNanos;
-        this.terminationReason = terminationReason;
-    }
 }

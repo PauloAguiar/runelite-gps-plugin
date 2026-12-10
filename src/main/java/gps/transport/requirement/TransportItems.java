@@ -1,7 +1,6 @@
 package gps.transport.requirement;
 
 import java.util.*;
-import java.util.*;
 
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -48,37 +47,22 @@ import lombok.Getter;
 
     // Array views of the requirements, as the transport gating and the item index read them.
     public int[][] getItems() {
-        var items = new int[requirements.size()][];
-        for (int i = 0; i < requirements.size(); i++) items[i] = requirements.get(i).getItemIds();
-        return items;
+        return requirements.stream().map(ItemRequirement::getItemIds).toArray(int[][]::new);
     }
 
     public int[][] getStaves() {
-        var staves = new int[requirements.size()][];
-        for (int i = 0; i < requirements.size(); i++) staves[i] = requirements.get(i).getStaffIds();
-        return staves;
+        return requirements.stream().map(ItemRequirement::getStaffIds).toArray(int[][]::new);
     }
 
     public int[][] getOffhands() {
-        var offhands = new int[requirements.size()][];
-        for (int i = 0; i < requirements.size(); i++) offhands[i] = requirements.get(i).getOffhandIds();
-        return offhands;
+        return requirements.stream().map(ItemRequirement::getOffhandIds).toArray(int[][]::new);
     }
 
     public int[] getQuantities() {
-        var quantities = new int[requirements.size()];
-        for (int i = 0; i < requirements.size(); i++) quantities[i] = requirements.get(i).getQuantity();
-        return quantities;
-    }
-
-    private String toString(int[][] array) {
-        var text = new StringBuilder();
-        for (var inner : array) text.append((text.length() == 0) ? "" : ", ").append(Arrays.toString(inner));
-        return "[" + text + "]";
+        return requirements.stream().mapToInt(ItemRequirement::getQuantity).toArray();
     }
 
     @Override public String toString() {
-        return "[" + toString(getItems()) + ", " + toString(getStaves()) + ", " + toString(getOffhands()) + ", " +
-            Arrays.toString(getQuantities()) + "]";
+        return Arrays.deepToString(new Object[]{getItems(), getStaves(), getOffhands(), getQuantities()});
     }
 }

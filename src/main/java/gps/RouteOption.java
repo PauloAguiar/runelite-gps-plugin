@@ -3,6 +3,8 @@ package gps;
 import gps.transport.*;
 import java.util.*;
 import lombok.Getter;
+import lombok.Setter;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import gps.pathfinder.*;
 
@@ -122,6 +124,7 @@ import gps.pathfinder.*;
     public List<Transport> getBankTransports() { return bankTransports == null ? List.of() : bankTransports; }
 
     private boolean usableNow;
+    @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
 
     // Set once on the owned-items search's result, before publishing it to listeners.
     void markUsableNow() { usableNow = true; }

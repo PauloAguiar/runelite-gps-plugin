@@ -178,7 +178,7 @@ import static gps.transport.TransportType.*;
         executor.submit(() -> {
             try {
                 resumeState = null;
-                if (!refreshOnClientThread(Collections.emptySet(), null, mode)) return;
+                if (!refreshOnClientThread(planningConfig, Collections.emptySet(), null, mode, false)) return;
                 List<TeleportMethod> catalog = new ArrayList<>(planningConfig.getMethodCatalog());
                 listener.onCatalog(catalog, notUsable(catalog));
             }
@@ -343,7 +343,7 @@ import static gps.transport.TransportType.*;
             // builds the full availability (the complete method catalog, and the base lists that per-search
             // availability is rebuilt from off-thread), and drops targets the avoid-wilderness setting forbids.
             long clientStart = System.nanoTime();
-            boolean refreshed = refreshOnClientThread(Collections.emptySet(), ends, mode);
+            boolean refreshed = refreshOnClientThread(planningConfig, Collections.emptySet(), ends, mode, roundTrip);
             timer.clientNanos += System.nanoTime() - clientStart;
             if (!refreshed) {
                 emit(gen, listener, List.of(), List.of(), Map.of(), true);
@@ -1089,7 +1089,7 @@ import static gps.transport.TransportType.*;
         }
         if (mode == AlternativeRoutesMode.ALL_EVERYTHING) return UnreachableCause.NO_KNOWN_ROUTE;
         PathfinderConfig probe = planningConfig.copyForPlanning();
-        if (!refreshOnClientThread(probe, Collections.emptySet(), null, AlternativeRoutesMode.ALL_EVERYTHING))
+        if (!refreshOnClientThread(probe, Collections.emptySet(), null, AlternativeRoutesMode.ALL_EVERYTHING, false))
             return UnreachableCause.NO_KNOWN_ROUTE;
         probe.rebuildAvailabilityWithExclusions(Collections.emptySet());
         DistanceField everything = DistanceField.buildIfCompact(probe, ends, 0);
@@ -1535,47 +1535,61 @@ import static gps.transport.TransportType.*;
         long fieldStart = System.nanoTime();
         DistanceField returnField = DistanceField.buildIfCompact(planningConfig, home, 0);
         timer.fieldNanos += System.nanoTime() - fieldStart;
-        SearchHeuristic heuristic = SearchHeuristic.buildWithField(planningConfig, returnField);
-
         List<RouteOption> merged = new ArrayList<>();
         Set<String> signatures = new HashSet<>();
         for (var oneWay : oneWays) {
-            if (g.stale()) return merged;
-            List<PathStep> outPath = oneWay.getPath();
-            int endpoint = outPath.get(outPath.size() - 1).getPackedPosition();
-            long searchStart = System.nanoTime();
-            var back = new Pathfinder(planningConfig, endpoint, home, Integer.MAX_VALUE, heuristic);
-            back.run();
-            long searchNanos = System.nanoTime() - searchStart;
-            synchronized (timer) {
-                timer.searchNanos += searchNanos;
-                timer.searches++;
-            }
-            record(timer, "return:" + WorldPointUtil.unpackWorldX(endpoint)
-                + "," + WorldPointUtil.unpackWorldY(endpoint), searchNanos, back, Integer.MAX_VALUE);
-
-            PathfinderResult result = back.getResult();
-            List<PathStep> returnPath = (result != null) ? result.getPathSteps() : List.of();
-            if (result == null || returnPath.isEmpty() || !result.isReached()) continue;
-            // Concatenate, dropping the duplicated endpoint tile, and re-derive the method scan
-            // over the whole loop so edges/durations/legs are consistent for the overlay.
-            List<PathStep> fullPath = new ArrayList<>(outPath);
-            // The return leg's cumulative costs continue from the outbound total, so the loop's
-            // steps carry one monotone cost line (the overlay's ETA table reads it).
-            for (var step : returnPath.subList(Math.min(1, returnPath.size()), returnPath.size())) {
-                fullPath.add(step.getCost() == PathStep.UNKNOWN_COST ? step
-                    : new PathStep(step.getPackedPosition(), step.isBankVisited(), step.getCost() + oneWay.getTotalCost()));
-            }
-            MethodScan scan = scanMethods(planningConfig, fullPath);
-            if (!signatures.add(signature(scan.methods)) || RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, scan.methods))
-                continue;
-            // The turnaround is the outbound path's last tile (the destination); the return leg's
-            // duplicated first step was dropped, so outbound indexes are unshifted in fullPath.
-            merged.add(scan.route(fullPath, oneWay.getTotalCost() + result.getTotalCost(), oneWay.isReached(), outPath.size() - 1));
+            if (g.stale()) break;
+            RouteOption loop = completeRoundTrip(g, oneWay, home, returnField);
+            if (loop == null || !signatures.add(signature(loop.getMethods()))
+                || RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, loop.getMethods())) continue;
+            merged.add(loop);
             merged.sort(Comparator.comparingInt(RouteOption::getTotalCost));
             g.publish(merged, false);
         }
         return merged;
+    }
+
+    private RouteOption completeRoundTrip(Generation g, RouteOption outward, Set<Integer> home, DistanceField field) {
+        int endpoint = outward.getPath().get(outward.getPath().size() - 1).getPackedPosition();
+        RoundTripItems remaining = g.mode.isOwned() ? new RoundTripItems(planningConfig.getRoundTripItems()) : null;
+        if (remaining != null && remaining.spend(outward.getPath()) != null) return null;
+        Set<TeleportMethod> exhausted = new HashSet<>();
+        while (!g.stale()) {
+            PathfinderConfig config = remaining == null ? planningConfig : planningConfig.forReturn(remaining, exhausted);
+            long begin = System.nanoTime();
+            var back = new Pathfinder(config, endpoint, home, Integer.MAX_VALUE, SearchHeuristic.buildWithField(config, field));
+            back.run(outward.isViaBank());
+            long elapsed = System.nanoTime() - begin;
+            synchronized (g.timer) {
+                g.timer.searchNanos += elapsed;
+                g.timer.searches++;
+            }
+            record(g.timer, "return:" + WorldPointUtil.unpackWorldX(endpoint) + "," + WorldPointUtil.unpackWorldY(endpoint),
+                elapsed, back, Integer.MAX_VALUE);
+            PathfinderResult result = back.getResult();
+            if (result == null || !result.isReached() || result.getPathSteps().isEmpty()) return null;
+            List<PathStep> path = result.getPathSteps();
+            RoundTripItems complete = remaining == null ? null : new RoundTripItems(remaining);
+            TeleportMethod missing = complete == null ? null : complete.spend(path);
+            if (missing != null) {
+                // Several hops can use the same item even within a single leg.
+                if (!exhausted.add(missing)) return null;
+                continue;
+            }
+            List<PathStep> loop = new ArrayList<>(outward.getPath());
+            int turn = loop.size() - 1;
+            for (int i = 1; i < path.size(); i++) {
+                PathStep step = path.get(i);
+                loop.add(step.withState(step.isBankVisited(), outward.getTotalCost() + step.getCost()));
+            }
+            MethodScan scan = scanMethods(planningConfig, loop, turn, config);
+            if (complete != null) scan.bankGated.addAll(complete.getWithdrawals());
+            RouteOption route = scan.route(loop,
+                outward.getTotalCost() + result.getTotalCost(), outward.isReached(), turn);
+            if (complete != null) route.setRoundTripPickups(complete.pickups());
+            return route;
+        }
+        return null;
     }
 
     /**
@@ -1684,12 +1698,8 @@ import static gps.transport.TransportType.*;
      *
      * @return false if the client thread did not run the task within the timeout.
      */
-    private boolean refreshOnClientThread(Set<TeleportMethod> excluded, Set<Integer> endsToFilter, AlternativeRoutesMode mode) {
-        return refreshOnClientThread(planningConfig, excluded, endsToFilter, mode);
-    }
-
     private boolean refreshOnClientThread(PathfinderConfig target, Set<TeleportMethod> excluded,
-        Set<Integer> endsToFilter, AlternativeRoutesMode mode) {
+        Set<Integer> endsToFilter, AlternativeRoutesMode mode, boolean roundTrip) {
         Set<TeleportMethod> excludedSnapshot = new HashSet<>(excluded);
         var latch = new CountDownLatch(1);
         clientThread.invokeLater(() -> {
@@ -1699,6 +1709,7 @@ import static gps.transport.TransportType.*;
                 target.setConsiderBank(mode == AlternativeRoutesMode.OWNED_WITH_BANK);
                 target.setExcludedMethods(excludedSnapshot);
                 target.refresh();
+                if (roundTrip && mode.isOwned()) target.snapshotRoundTripItems();
                 if (endsToFilter != null) target.filterLocations(endsToFilter, true);
             }
             finally {
@@ -1727,6 +1738,10 @@ import static gps.transport.TransportType.*;
      * which method the bank detour is for.
      */
     private MethodScan scanMethods(PathfinderConfig config, List<PathStep> path) {
+        return scanMethods(config, path, -1, config);
+    }
+
+    private MethodScan scanMethods(PathfinderConfig outbound, List<PathStep> path, int turn, PathfinderConfig returning) {
         List<TeleportMethod> methods = new ArrayList<>();
         List<Integer> methodEdges = new ArrayList<>();
         List<Integer> methodDurations = new ArrayList<>();
@@ -1735,43 +1750,41 @@ import static gps.transport.TransportType.*;
         // after the bank: not methods, so never on the card - but the withdraw step must name
         // their item or the route silently assumes a bank stop (issue #21: the machete).
         List<Transport> bankGatedTransports = new ArrayList<>();
-        if (path == null)
-            return new MethodScan(methods, methodEdges, methodDurations, bankGated, bankGatedTransports, 0, new ArrayList<>(), 0);
         int rawCost = 0;
         // Walking-leg lengths: tiles walked before each method (parallel to `methods`), and after the
         // last one. Plain connectors (doors, stairs, shortcuts) count into the leg they sit in.
         List<Integer> walkBefore = new ArrayList<>();
         int legSteps = 0;
-        for (int i = 1; i < path.size(); i++) {
+        for (int i = 1; path != null && i < path.size(); i++) {
+            PathfinderConfig config = i <= turn ? outbound : returning;
             PathStep from = path.get(i - 1);
             PathStep to = path.get(i);
             boolean bankVisited = from.isBankVisited() || to.isBankVisited();
-            Transport chosen = matchMethodTransport(config, from.getPackedPosition(), to.getPackedPosition(), bankVisited);
-            if (chosen != null) {
-                TeleportMethod method = chosen.method();
+            Transport edgeTransport = to.getTransport();
+            boolean methodEdge = edgeTransport != null && (TeleportMethod.isMethodType(edgeTransport.getType()) || edgeTransport.getType() == SAILING);
+            if (methodEdge) {
+                TeleportMethod method = edgeTransport.method();
                 methods.add(method);
                 methodEdges.add(i);
-                methodDurations.add(chosen.getDuration());
+                methodDurations.add(edgeTransport.getDuration());
                 walkBefore.add(legSteps);
                 legSteps = 0;
                 // Bank-gated: used in the post-bank state and not available without the bank.
-                if (bankVisited && !availableWithoutBank(config, from.getPackedPosition(), chosen))
+                if (bankVisited && !availableWithoutBank(config, from.getPackedPosition(), edgeTransport))
                     bankGated.add(method);
             }
             // Raw cost: what the edge costs without any configured weights, in CostUnits (run-tiles) —
             // a transport edge counts its travel time normalized to units, a walking edge its tile
             // distance (mirrors the search's own cost accumulation minus the additional/weight terms).
             // With no weights the route's rawCost IS its ETA in units, so cost order == ETA order.
-            Transport edgeTransport = chosen != null ? chosen
-                : matchAnyTransport(config, from.getPackedPosition(), to.getPackedPosition(), bankVisited);
-            if (chosen == null && edgeTransport != null && bankVisited && edgeTransport.getItemRequirements() != null
+            if (!methodEdge && edgeTransport != null && bankVisited && edgeTransport.getItemRequirements() != null
                 && !availableWithoutBank(config, from.getPackedPosition(), edgeTransport)) {
                 bankGatedTransports.add(edgeTransport);
             }
             int edgeCost = edgeTransport != null ? CostUnits.fromTicks(edgeTransport.getDuration())
                 : distanceBetween(from.getPackedPosition(), to.getPackedPosition());
             rawCost += edgeCost;
-            if (chosen == null) legSteps += edgeCost;
+            if (!methodEdge) legSteps += edgeCost;
         }
         return new MethodScan(methods, methodEdges, methodDurations, bankGated, bankGatedTransports, rawCost, walkBefore, legSteps);
     }
@@ -1786,27 +1799,17 @@ import static gps.transport.TransportType.*;
      */
     static List<PathStep> withoutIdleBankFlip(List<PathStep> path, MethodScan scan) {
         if (path == null || !scan.bankGated.isEmpty() || !scan.bankGatedTransports.isEmpty()) return path;
-        boolean flipped = false;
-        for (var step : path) {
-            if (step.isBankVisited()) {
-                flipped = true;
-                break;
-            }
-        }
-        if (!flipped) return path;
+        if (path.stream().noneMatch(PathStep::isBankVisited)) return path;
         List<PathStep> plain = new ArrayList<>(path.size());
         for (var step : path)
-            plain.add(step.isBankVisited() ? new PathStep(step.getPackedPosition(), false, step.getCost()) : step);
+            plain.add(step.isBankVisited() ? step.withState(false, step.getCost()) : step);
         return plain;
     }
 
     private static boolean availableWithoutBank(PathfinderConfig config, int origin, Transport transport) {
-        for (var candidate : config.getTransportsPacked(false).getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS)) {
-            if (candidate == transport) return true;
-        }
-        for (var candidate : config.getUsableTeleports(false)) {
-            if (candidate == transport) return true;
-        }
+        Transport[] candidates = transport.getOrigin() == Transport.UNDEFINED_ORIGIN ? config.getUsableTeleports(false)
+            : config.getTransportsPacked(false).getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS);
+        for (var candidate : candidates) if (candidate == transport) return true;
         return false;
     }
 
@@ -1836,58 +1839,6 @@ import static gps.transport.TransportType.*;
                 reached, bankGated, bankGatedTransports, walkBefore, trailingWalk, turnaround);
         }
 
-    }
-
-    private static Transport matchMethodTransport(PathfinderConfig config, int origin, int destination, boolean bankVisited) {
-        return cheapestMatch(config, origin, destination, bankVisited, true);
-    }
-
-    /**
-     * Like {@link #matchMethodTransport} but without the method-type filter: also matches plain
-     * connectors (doors, stairs, agility shortcuts, ...) so the raw-cost scan can use the transport's
-     * travel time for any edge the search traversed via a transport.
-     */
-    private static Transport matchAnyTransport(PathfinderConfig config, int origin, int destination, boolean bankVisited) {
-        return cheapestMatch(config, origin, destination, bankVisited, false);
-    }
-
-    /**
-     * The matching transport the search would have used for this edge: among the fixed-origin
-     * transports at {@code origin} (fairy rings, boats, doors, ...) and the global teleports
-     * (castable from anywhere, matched purely on destination), several can share the destination
-     * tile — e.g. the Varrock Teleport spell and its tab. The search settles the cheapest edge, so
-     * the scan must attribute the same one: picking any other misstates the raw (ETA) cost and can
-     * even name the wrong method on the route card. {@code methodsOnly} restricts the match to
-     * method-type transports (excluding plain connectors like doors and stairs).
-     */
-    private static Transport cheapestMatch(PathfinderConfig config, int origin, int destination, boolean bankVisited, boolean methodsOnly) {
-        Transport best = null;
-        long bestCost = Long.MAX_VALUE;
-        Transport[] atOrigin = config.getTransportsPacked(bankVisited).getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS);
-        for (var transport : atOrigin) {
-            if (transport.getDestination() == destination && (!methodsOnly || TeleportMethod.isMethodType(transport.getType())
-                    // Sailing is not a CATALOG method, but its legs must appear in the route
-                    // methods: the cards, and the sea-track edge detection in the overlay.
-                    || transport.getType() == SAILING) && searchEdgeCost(config, transport) < bestCost) {
-                best = transport;
-                bestCost = searchEdgeCost(config, transport);
-            }
-        }
-        for (var transport : config.getUsableTeleports(bankVisited)) {
-            if (transport.getDestination() == destination && (!methodsOnly || TeleportMethod.isMethodType(transport.getType())
-                    // Sailing is not a CATALOG method, but its legs must appear in the route
-                    // methods: the cards, and the sea-track edge detection in the overlay.
-                    || transport.getType() == SAILING) && searchEdgeCost(config, transport) < bestCost) {
-                best = transport;
-                bestCost = searchEdgeCost(config, transport);
-            }
-        }
-        return best;
-    }
-
-    /** A transport edge's cost as the search charges it (see NodeGraph.createTransport's clamp). */
-    private static int searchEdgeCost(PathfinderConfig config, Transport transport) {
-        return Math.max(0, CostUnits.fromTicks(transport.getDuration()) + config.getAdditionalTransportCost(transport));
     }
 
     /**

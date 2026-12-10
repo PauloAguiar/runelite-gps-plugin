@@ -1,5 +1,7 @@
 package gps.pathfinder;
 
+import gps.transport.Transport;
+
 import java.util.*;
 import java.util.*;
 
@@ -69,6 +71,8 @@ public class NodeGraph {
     private int[][] orderCost;
     private byte[][] flags;
     private byte[][] abstractKind;
+    // Only pages on which a transport was offered need this table. Walk-only pages stay allocation-free here.
+    private Transport[][] transports;
     private int size;
     private int capacity;
     // Optional A* heuristic; null = uninformed (Dijkstra) ordering.
@@ -84,6 +88,7 @@ public class NodeGraph {
         orderCost = new int[pages][];
         flags = new byte[pages][];
         abstractKind = new byte[pages][];
+        transports = new Transport[pages][];
         for (int page = 0; page < pages; page++) allocatePage(page);
         capacity = pages * PAGE_SIZE;
         this.heuristic = heuristic;
@@ -112,6 +117,7 @@ public class NodeGraph {
         orderCost = Arrays.copyOf(orderCost, newPages);
         flags = Arrays.copyOf(flags, newPages);
         abstractKind = Arrays.copyOf(abstractKind, newPages);
+        transports = Arrays.copyOf(transports, newPages);
         allocatePage(pages);
         capacity = (pages + 1) * PAGE_SIZE;
     }
@@ -167,6 +173,14 @@ public class NodeGraph {
         byte flagBits = FLAG_TRANSPORT;
         if (bankVisited) flagBits |= FLAG_BANK_VISITED;
         return append(packedPosition, previous, costOf(previous) + Math.max(0, travelTime + additionalCost), flagBits, (byte) 0);
+    }
+
+    int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited) {
+        int id = createTransport(transport.getDestination(), previous, CostUnits.fromTicks(transport.getDuration()), additionalCost, bankVisited);
+        int page = id >>> PAGE_SHIFT;
+        if (transports[page] == null) transports[page] = new Transport[PAGE_SIZE];
+        transports[page][id & PAGE_MASK] = transport;
+        return id;
     }
 
     /**
@@ -227,6 +241,7 @@ public class NodeGraph {
         int[][] packed = packedPosition;
         byte[][] flg = flags;
         int[][] cst = cost;
+        Transport[][] rows = transports;
         if (prev == null || packed == null || flg == null || cst == null || id == NO_NODE) return new ArrayList<>();
 
         int node = id;
@@ -245,7 +260,9 @@ public class NodeGraph {
             int page = node >>> PAGE_SHIFT;
             int slot = node & PAGE_MASK;
             if ((flg[page][slot] & FLAG_ABSTRACT) == 0)
-                pathSteps.set(--i, new PathStep(packed[page][slot], (flg[page][slot] & FLAG_BANK_VISITED) != 0, cst[page][slot]));
+                pathSteps.set(--i, new PathStep(packed[page][slot], (flg[page][slot] & FLAG_BANK_VISITED) != 0,
+                    cst[page][slot], (flg[page][slot] & FLAG_TRANSPORT) == 0,
+                    rows != null && page < rows.length && rows[page] != null ? rows[page][slot] : null));
             node = prev[page][slot];
         }
 
@@ -282,6 +299,7 @@ public class NodeGraph {
         orderCost = null;
         flags = null;
         abstractKind = null;
+        transports = null;
         size = 0;
         capacity = 0;
     }

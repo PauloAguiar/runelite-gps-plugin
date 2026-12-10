@@ -1,0 +1,237 @@
+package gps;
+
+import gps.pathfinder.TestPathfinderConfig;
+import gps.pathfinder.PathStep;
+import gps.transport.Transport;
+import gps.transport.parser.TsvParser;
+import java.util.HashSet;
+import java.util.Map;
+import gps.transport.TransportType;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import net.runelite.api.*;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.client.callback.ClientThread;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import static gps.AlternativeRoutesMode.*;
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+public class RoundTripConsumableTest
+{
+	private static final int CASTLE_WARS = WorldPointUtil.packWorldPoint(2440, 3090, 0);
+	private static final int ARENA = WorldPointUtil.packWorldPoint(3315, 3235, 0);
+	private static final int VARROCK = WorldPointUtil.packWorldPoint(3213, 3424, 0);
+	private static final int EXCHANGE = WorldPointUtil.packWorldPoint(3165, 3479, 0);
+	private static final int RING_ONE = 2566, RING_TWO = 2564, TABLET = 8007;
+	private final ItemContainer bag = mock(ItemContainer.class);
+	private final ItemContainer worn = mock(ItemContainer.class);
+	private Client client;
+	private TestPathfinderConfig live;
+	private AlternativeRoutesService gps;
+
+	@Before
+	public void setUp()
+	{
+		client = mock(Client.class, withSettings().stubOnly());
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(client.getClientThread()).thenAnswer(call -> Thread.currentThread());
+		when(client.getBoostedSkillLevel(any(Skill.class))).thenReturn(99);
+		when(client.getVarbitValue(4480)).thenReturn(1); // Varrock tablet can also land at the GE
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(bag);
+		when(client.getItemContainer(InventoryID.WORN)).thenReturn(worn);
+		when(bag.getItems()).thenReturn(new Item[0]);
+		when(worn.getItems()).thenReturn(new Item[0]);
+		ClientThread thread = mock(ClientThread.class);
+		doAnswer(call -> {
+			((Runnable) call.getArgument(0)).run();
+			return null;
+		}).when(thread).invokeLater(any(Runnable.class));
+		TypeOverrides.only(TransportType.TELEPORTATION_ITEM);
+		live = new TestPathfinderConfig(client, new ShortestPathConfig() { }, QuestState.FINISHED, false, false);
+		gps = new AlternativeRoutesService(thread, live.copyForPlanning());
+	}
+
+	@After
+	public void tearDown()
+	{
+		if (gps != null) gps.shutdown();
+		TypeOverrides.clear();
+	}
+
+	@Test
+	public void oneChargeCannotFundBothLegsButTheLoopStillComesHome() throws Exception
+	{
+		when(bag.getItems()).thenReturn(items(RING_ONE));
+		for (AlternativeRoutesMode mode : List.of(OWNED_INVENTORY, OWNED_WITH_BANK, ALL_EVERYTHING))
+		{
+			List<RouteOption> page = loops(CASTLE_WARS, ARENA, mode);
+			RouteOption first = page.get(0);
+			assertTrue(mode.toString(), first.isReached());
+			assertTrue(first.isRoundTrip());
+			assertEquals(CASTLE_WARS, first.getPath().get(first.getPath().size() - 1).getPackedPosition());
+			assertEquals("The last ring charge can pay for one teleport", 1, uses(first, "Ring of dueling"));
+			if (mode == ALL_EVERYTHING) assertTrue(first.isUsableNow());
+			else assertTrue(page.stream().allMatch(route -> uses(route, "Ring of dueling") <= 1));
+		}
+	}
+
+	@Test
+	public void twoChargesOrTwoPhysicalRingsCanPayForBothLegs() throws Exception
+	{
+		when(worn.getItems()).thenReturn(items(RING_TWO));
+		assertEquals(2, uses(loops(CASTLE_WARS, ARENA, ALL_EVERYTHING).get(0), "Ring of dueling"));
+		when(worn.getItems()).thenReturn(items(RING_ONE));
+		when(bag.getItems()).thenReturn(items(RING_ONE));
+		assertEquals(2, uses(loops(CASTLE_WARS, ARENA, OWNED_INVENTORY).get(0), "Ring of dueling"));
+		when(worn.getItems()).thenReturn(new Item[0]);
+		when(bag.getItems()).thenReturn(new Item[]{new Item(RING_ONE, 1), new Item(RING_ONE, 1)});
+		assertEquals(2, uses(loops(CASTLE_WARS, ARENA, OWNED_INVENTORY).get(0), "Ring of dueling"));
+	}
+
+	@Test
+	public void varrockAndGeShareTheSameStackOfTablets() throws Exception
+	{
+		for (int quantity : new int[]{1, 2})
+		{
+			when(bag.getItems()).thenReturn(new Item[]{new Item(TABLET, quantity)});
+			RouteOption first = loops(VARROCK, EXCHANGE, ALL_EVERYTHING).get(0);
+			assertTrue(first.isUsableNow());
+			assertEquals(quantity, uses(first, "Varrock tablet"));
+			assertFalse(first.isViaBank());
+		}
+	}
+
+	@Test
+	public void aBankedSpareNeedsARealBankStop() throws Exception
+	{
+		when(bag.getItems()).thenReturn(items(TABLET));
+		live.setBankSnapshot(items(TABLET));
+		RouteOption first = loops(VARROCK, EXCHANGE, OWNED_WITH_BANK).get(0);
+		assertEquals(2, uses(first, "Varrock tablet"));
+		assertTrue("the second tablet is in the bank", first.isViaBank());
+		assertTrue(first.getPath().stream().anyMatch(s -> s.isBankVisited()));
+	}
+
+	@Test
+	public void aSingleBankVisitSuppliesBothLegsInTheRightQuantity() throws Exception
+	{
+		live.setBankSnapshot(new Item[]{new Item(TABLET, 2)});
+		RouteOption tablets = loops(EXCHANGE, VARROCK, OWNED_WITH_BANK).get(0);
+		assertEquals(2, uses(tablets, "Varrock tablet"));
+		assertEquals(Map.of(TABLET, 2), tablets.getRoundTripPickups());
+		ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+		when(plugin.getClient()).thenReturn(client);
+		ItemComposition tab = mock(ItemComposition.class);
+		when(tab.getName()).thenReturn("Varrock teleport");
+		when(client.getItemDefinition(TABLET)).thenReturn(tab);
+		assertEquals(List.of("2 × Varrock teleport"), RouteDirections.pickupLines(plugin, tablets));
+		live.setBankSnapshot(items(RING_TWO));
+		RouteOption charged = loops(CASTLE_WARS, ARENA, OWNED_WITH_BANK).get(0);
+		assertEquals(2, uses(charged, "Ring of dueling"));
+		assertEquals(Map.of(RING_TWO, 1), charged.getRoundTripPickups());
+		live.setBankSnapshot(items(RING_ONE));
+		assertEquals(1, uses(loops(CASTLE_WARS, ARENA, ALL_EVERYTHING).get(0), "Ring of dueling"));
+	}
+
+	@Test
+	public void anEternalGloryCanBeUsedInBothDirections() throws Exception
+	{
+		when(worn.getItems()).thenReturn(items(19707));
+		RouteOption route = loops(WorldPointUtil.packWorldPoint(3087, 3496, 0),
+			WorldPointUtil.packWorldPoint(2918, 3176, 0), ALL_EVERYTHING).get(0);
+		assertTrue(route.isUsableNow());
+		assertEquals(2, uses(route, "Amulet of glory"));
+	}
+
+	@Test
+	public void registryMatchesRuneLiteItemIdsAndChargeLabels() throws Exception
+	{
+		Set<Integer> seen = new HashSet<>();
+		for (String[] row : TsvParser.resourceRows("/teleport-charges.tsv"))
+		{
+			int id = Integer.parseInt(row[0]);
+			int charges = Integer.parseInt(row[1]);
+			assertTrue("Duplicate entry for " + row[2], seen.add(id));
+			assertEquals(row[2], net.runelite.api.ItemID.class.getField(row[2]).getInt(null), id);
+			assertTrue(row[2], charges > 0);
+			char suffix = row[2].charAt(row[2].length() - 1);
+			if (Character.isDigit(suffix)) assertEquals(row[2], Character.digit(suffix, 10), charges);
+		}
+	}
+
+	@Test
+	public void scrollBookUsesSeparateDestinationsAndStaysInTheBag()
+	{
+		RoundTripItems items = new RoundTripItems(Map.of(21389, 1), null, id -> id == 5672 ? 1 : id == 5673 ? 2 : 0);
+		PathStep nardah = itemStep(21389, 5672, true);
+		PathStep digsite = itemStep(21389, 5673, true);
+		assertNull(items.spend(List.of(nardah, digsite, digsite)));
+		assertFalse(items.available(nardah.getTransport(), false));
+		assertFalse(items.available(digsite.getTransport(), false));
+		assertTrue(items.pickups().isEmpty());
+	}
+
+	@Test
+	public void camuletBalancesAndUnlimitedUpgradeUseTheSameAmulet()
+	{
+		PathStep temple = itemStep(6707, 1574, false);
+		for (int balance : new int[]{0, 1, 2, 7})
+		{
+			RoundTripItems items = new RoundTripItems(Map.of(6707, 1), null, id -> id == 1574 ? balance : 0);
+			int uses = balance == 7 ? 10 : balance;
+			for (int i = 0; i < uses; i++) assertNull(items.spend(List.of(temple)));
+			assertEquals(balance == 7, items.available(temple.getTransport(), false));
+		}
+	}
+
+	@Test
+	public void memoirsAndBookOfTheDeadShareOneBalance()
+	{
+		RoundTripItems items = new RoundTripItems(Map.of(21760, 1, 25818, 1), null, id -> id == 6035 ? 1 : 0);
+		assertNull(items.spend(List.of(itemStep(21760, 6035, true))));
+		assertFalse(items.available(itemStep(25818, 6035, true).getTransport(), false));
+	}
+
+	private static PathStep itemStep(int item, int counter, boolean consumable)
+	{
+		Transport row = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_ITEM)
+			.destination(VARROCK).itemRequirements(item + "=1").varbits(counter + ">0").isConsumable(consumable).build();
+		return new PathStep(VARROCK, false, 4, false, row);
+	}
+
+	private static Item[] items(int id)
+	{
+		return new Item[]{new Item(id, 1)};
+	}
+
+	@Test
+	public void walkingOntoATeleportLandingDoesNotSpendAnItem() throws Exception
+	{
+		when(bag.getItems()).thenReturn(items(TABLET));
+		RouteOption loop = loops(WorldPointUtil.packWorldPoint(3213, 3425, 0), VARROCK, OWNED_INVENTORY).get(0);
+		assertEquals(2, loop.getTotalCost());
+		assertEquals(0, uses(loop, "Varrock tablet"));
+	}
+
+	private static long uses(RouteOption route, String prefix)
+	{
+		return route.getMethods().stream().filter(m -> m.getDisplayInfo() != null && m.getDisplayInfo().startsWith(prefix)).count();
+	}
+
+	private List<RouteOption> loops(int start, int destination, AlternativeRoutesMode mode) throws Exception
+	{
+		CompletableFuture<List<RouteOption>> done = new CompletableFuture<>();
+		gps.generate(start, Set.of(destination), Set.of(), mode, 5, 3, true, 0, (routes, catalog, unavailable, finished) -> {
+			if (finished) done.complete(routes);
+		});
+		List<RouteOption> routes = done.get(60, TimeUnit.SECONDS);
+		assertFalse(routes.isEmpty());
+		return routes;
+	}
+}

@@ -1,0 +1,103 @@
+package gps;
+
+import java.util.*;
+import java.util.function.IntUnaryOperator;
+import lombok.Getter;
+import gps.pathfinder.PathStep;
+import gps.transport.BankPickupRequirements;
+import gps.transport.Transport;
+import gps.transport.TransportType;
+import net.runelite.api.Item;
+import static gps.transport.parser.TsvParser.resourceRows;
+
+/** Supplies for one proposed round trip. Each outbound alternative starts with its own copy. */
+public final class RoundTripItems {
+    private static final Map<Integer, Integer> PER_COPY = new HashMap<>();
+    static {
+        for (var row : resourceRows("/teleport-charges.tsv"))
+            PER_COPY.put(Integer.parseInt(row[0]), Integer.parseInt(row[1]));
+    }
+
+    private final Map<Integer, Long> heldUses = new HashMap<>();
+    private final Map<Integer, Integer> bank = new HashMap<>();
+    private final Set<Integer> unmeasuredUsed = new HashSet<>();
+    // Shared in-game counters: Kharedst's books, the Camulet and each destination in the master scroll book.
+    private final Map<Integer, Integer> balances = new HashMap<>();
+    @Getter private final Set<TeleportMethod> withdrawals = new LinkedHashSet<>();
+    private final Map<Integer, Integer> pickups = new LinkedHashMap<>();
+
+    public RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit) {
+        carried.forEach((id, count) -> heldUses.put(id, (long) count * PER_COPY.getOrDefault(id, 1)));
+        BankPickupRequirements.addItems(bank, bankItems);
+        for (int id = 5672; id <= 5684; id++) balances.put(id, readVarbit.applyAsInt(id));
+        for (int id : new int[]{6056, 8253, 6035, 1574}) balances.put(id, readVarbit.applyAsInt(id));
+        if (balances.get(1574) == 7) balances.put(1574, Integer.MAX_VALUE); // unlimited Camulet upgrade
+    }
+
+    RoundTripItems(RoundTripItems source) {
+        heldUses.putAll(source.heldUses);
+        bank.putAll(source.bank);
+        unmeasuredUsed.addAll(source.unmeasuredUsed);
+        pickups.putAll(source.pickups);
+        withdrawals.addAll(source.withdrawals);
+        balances.putAll(source.balances);
+    }
+
+    Map<Integer, Integer> pickups() { return Collections.unmodifiableMap(pickups); }
+
+    static int[] chargeItems(Transport row) {
+        if (row == null) return null;
+        var items = row.getItemRequirements();
+        return row.getType() == TransportType.TELEPORTATION_ITEM && (row.isConsumable() || row.hasVarbit(1574)) && items != null && items.size() == 1
+            ? items.getRequirements().get(0).getItemIds() : null;
+    }
+
+    private int counter(Transport row) {
+        for (var gate : row.getVarRequirements())
+            if (gate.isVarbit() && balances.containsKey(gate.getId())) return gate.getId();
+        return -1;
+    }
+
+    public boolean available(Transport row, boolean atBank) {
+        int[] ids = chargeItems(row);
+        return ids == null || (balances.getOrDefault(counter(row), 1) > 0 && select(ids, atBank) >= 0);
+    }
+
+    /** A bank visit lets the player take supplies for every later step, including the return. */
+    TeleportMethod spend(List<PathStep> path) {
+        for (var step : path) {
+            int[] ids = chargeItems(step.getTransport());
+            if (ids == null) continue;
+            int key = counter(step.getTransport());
+            int id = select(ids, step.isBankVisited());
+            if (id < 0 || balances.getOrDefault(key, 1) == 0) return step.getTransport().method();
+            long held = heldUses.getOrDefault(id, 0L);
+            if (held == 0) {
+                bank.merge(id, -1, Integer::sum);
+                pickups.merge(id, 1, Integer::sum);
+                withdrawals.add(step.getTransport().method());
+                held = PER_COPY.getOrDefault(id, 1);
+            }
+            if (key >= 0) {
+                balances.computeIfPresent(key, (k, left) -> left - 1);
+                heldUses.put(id, held); // the book or amulet itself stays in the bag
+                continue;
+            }
+            heldUses.put(id, held - 1);
+            // No readable per-copy balance for this device. Avoid promising a second charge.
+            if (!PER_COPY.containsKey(id)) for (int variant : ids) unmeasuredUsed.add(variant);
+        }
+        return null;
+    }
+
+    private int select(int[] ids, boolean atBank) {
+        int pickup = -1;
+        for (int id : ids) {
+            if (unmeasuredUsed.contains(id)) continue;
+            if (heldUses.getOrDefault(id, 0L) > 0) return id;
+            if (atBank && bank.getOrDefault(id, 0) > 0
+                && (pickup < 0 || PER_COPY.getOrDefault(id, 1) > PER_COPY.getOrDefault(pickup, 1))) pickup = id;
+        }
+        return pickup;
+    }
+}
