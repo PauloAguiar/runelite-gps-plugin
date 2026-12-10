@@ -137,6 +137,12 @@ public class RouteObjectHighlightTest {
 		var actors = world.npcs();
 		doAnswer(call -> List.of(captain).iterator()).when(actors).iterator();
 		assertSame(captain.getConvexHull(), RouteObjectHighlight.find(client, world, crossing, null).get());
+		// A morphing NPC reports its visible ID while the transport table can name its base ID.
+		var base = mock(NPCComposition.class);
+		when(captain.getComposition()).thenReturn(base);
+		when(base.getId()).thenReturn(7789);
+		when(captain.getId()).thenReturn(5070);
+		assertSame(captain.getConvexHull(), RouteObjectHighlight.find(client, world, crossing, null).get());
 		when(captain.getName()).thenReturn("Other sailor");
 		assertNull(RouteObjectHighlight.find(client, world, crossing, null));
 		when(captain.getName()).thenReturn("Holgart");

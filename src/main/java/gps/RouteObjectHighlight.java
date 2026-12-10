@@ -111,7 +111,11 @@ final class RouteObjectHighlight {
                 }
                 if (id == null) continue;
                 for (NPC npc : world.npcs()) {
-                    if (npc.getId() != id || npc.getWorldLocation().getPlane() != plane || !named(action, npc.getName())) continue;
+                    if (npc.getId() != id) {
+                        var base = npc.getComposition();
+                        if (base == null || base.getId() != id) continue;
+                    }
+                    if (npc.getWorldLocation().getPlane() != plane || !named(action, npc.getName())) continue;
                     LocalPoint at = npc.getLocalLocation();
                     if (at != null && Math.max(Math.abs(at.getSceneX() - x), Math.abs(at.getSceneY() - y)) <= 3)
                         best.consider(npc, at, origin, npc::getConvexHull);

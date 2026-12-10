@@ -77,6 +77,60 @@ public class PathfinderTest
 	}
 
 	@Test
+	public void shantayTripWalksOutOfTheCellThroughItsOneWayLock()
+	{
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of());
+		int shantay = WorldPointUtil.packWorldPoint(3304, 3124, 0);
+		int port = WorldPointUtil.packWorldPoint(3016, 3183, 0);
+		List<PathStep> path = runPathfinder(shantay, port).getPath();
+		assertEquals(port, path.get(path.size() - 1).getPackedPosition());
+		List<Integer> actions = new ArrayList<>();
+		for (PathStep step : path)
+		{
+			if (step.getTransport() != null)
+			{
+				actions.add(step.getTransport().objectId());
+			}
+		}
+		assertEquals(List.of(4642, 9565), actions);
+		int inside = WorldPointUtil.packWorldPoint(3014, 3181, 0);
+		int outside = WorldPointUtil.packWorldPoint(3014, 3182, 0);
+		assertFalse(transportsForStep(outside, false).stream().anyMatch(row -> row.getDestination() == inside));
+	}
+
+	@Test
+	public void jarvaldChargesOnDepartureAndCanBringAnUnfundedVisitorBack()
+	{
+		int mainland = WorldPointUtil.packWorldPoint(2621, 3683, 0);
+		int island = WorldPointUtil.packWorldPoint(2544, 3761, 0);
+		setupInventory(new Item(ItemID.COINS, 999));
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of());
+		assertFalse(transportsForStep(mainland, false).stream().anyMatch(row -> row.getDestination() == island));
+		assertTrue(transportsForStep(island, false).stream().anyMatch(row -> row.getDestination() == mainland));
+		setupInventory(new Item(ItemID.COINS, 1000));
+		pathfinderConfig.refresh();
+		List<PathStep> outward = runPathfinder(mainland, island).getPath();
+		Transport ferry = outward.get(outward.size() - 1).getTransport();
+		Assert.assertNotNull(ferry);
+		assertEquals(island, ferry.getDestination());
+		assertEquals(1000, PathfinderConfig.baseCoinFare(ferry));
+		setupInventory(new Item(ItemID.COINS, 1000));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of());
+		when(client.getVarpValue(VarPlayerID.VIKING)).thenReturn(9);
+		pathfinderConfig = new TestPathfinderConfig(client, config, QuestState.FINISHED, false, false);
+		pathfinderConfig.refresh();
+		var fares = new ArrayList<Integer>();
+		for (Transport row : transportsForStep(mainland, false))
+		{
+			if (row.getDestination() == island) fares.add(PathfinderConfig.baseCoinFare(row));
+		}
+		assertEquals("Fremennik passengers only see the free fare", List.of(0), fares);
+	}
+
+	@Test
 	public void lunarBankerReturnsToRellekkaOnlyWhenTheCharacterCanBeEjected()
 	{
 		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
