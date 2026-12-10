@@ -109,6 +109,8 @@ public class ShortestPathPlugin extends Plugin {
     // The bank knowledge and its cross-session snapshot (see BankSnapshotService); constructed at
     // startup with the pathfinder config.
     private BankSnapshotService bankSnapshots;
+    private final CheckedCharges charges = new CheckedCharges();
+    private Map<Integer, Integer> routedCharges = Map.of();
     // The right-click menu entries (see MapMenu); startup, after the map projection and minimap clip.
     private MapMenu mapMenu;
     // The destination pin on the world map (see WorldMapMarker). Supplier: the manager is injected
@@ -168,6 +170,8 @@ public class ShortestPathPlugin extends Plugin {
         seaObstacles = new SeaObstacleLearner(client, this::getLastKnownPlayerLocation);
         mapMenu = new MapMenu(client, worldMap, minimapClip, this);
 
+        charges.reset();
+        routedCharges = Map.of();
         pathfinderConfig = new PathfinderConfig(client, config, houseFurniture);
         bankSnapshots = new BankSnapshotService(configManager, CONFIG_GROUP, config::rememberBank, pathfinderConfig);
         spiritTrees = new SpiritTreeSync(configManager, CONFIG_GROUP, pathfinderConfig, () -> {
@@ -423,7 +427,10 @@ public class ShortestPathPlugin extends Plugin {
 
     @Subscribe public void onGameStateChanged(GameStateChanged event) {
         sidebar.onGameState(event.getGameState());
-        if (event.getGameState() != GameState.LOADING && event.getGameState() != GameState.LOGGED_IN) forgetHouseEntry();
+        if (event.getGameState() != GameState.LOADING && event.getGameState() != GameState.LOGGED_IN) {
+            charges.reset();
+            forgetHouseEntry();
+        }
 
         // Scene rebuild: the spawn-evidence set belongs to the old scene (LOADING fires before the
         // new scene's object spawns), and the once-per-scene chunk-dump log re-arms.
@@ -474,6 +481,7 @@ public class ShortestPathPlugin extends Plugin {
         forgetHouseEntry();
         if (pohDetection == null) return;
         clientThread.invokeLater(() -> {
+            charges.reset();
             pohDetection.reset();
             spiritTrees.reset();
             bankSnapshots.forget();
@@ -498,11 +506,26 @@ public class ShortestPathPlugin extends Plugin {
 
     /** The balloon log-storage counts, tracked from chat (see BalloonLogStorage.track). */
     @Subscribe public void onChatMessage(ChatMessage event) {
+        charges.message(client, event);
         BalloonLogStorage.track(event.getType(), event.getMessage(), config, configManager, CONFIG_GROUP);
         CanoeAxeStorage.track(event.getType(), event.getMessage(), configManager, CONFIG_GROUP);
     }
 
+    @Subscribe public void onMenuOptionClicked(MenuOptionClicked event) {
+        charges.operation(event.getItemId(), event.getMenuOption(), client.getTickCount());
+    }
+
+    @Subscribe public void onAnimationChanged(AnimationChanged event) {
+        if (event.getActor() == client.getLocalPlayer()
+            && event.getActor().getAnimation() == net.runelite.api.gameval.AnimationID.HUMAN_QUETZAL_WHISTLE) charges.whistleUsed();
+    }
+
     @Subscribe public void onGameTick(GameTick tick) {
+        if (routedCharges != charges.counts()) {
+            routedCharges = charges.counts();
+            pathfinderConfig.setCheckedCharges(routedCharges);
+            recomputeAlternatives();
+        }
         // The tick as named steps (plan step L10), in the order they always ran.
         routes.refreshCatalogIfDue();
         cachePlayerLocation();
@@ -581,6 +604,7 @@ public class ShortestPathPlugin extends Plugin {
 
     @Subscribe public void onItemContainerChanged(ItemContainerChanged event) {
         if (event.getContainerId() == InventoryID.INV || event.getContainerId() == InventoryID.WORN) {
+            charges.itemsChanged(client);
             itemsVersion++;
             // Only the routing-relevant slice of the items dirties the catalog (see RouteController.itemsChanged).
             routes.itemsChanged(pathfinderConfig, client.getItemContainer(InventoryID.INV), client.getItemContainer(InventoryID.WORN));
@@ -590,7 +614,7 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     @Subscribe public void onScriptPostFired(ScriptPostFired event) {
-        if (event.getScriptId() == ScriptID.BANKMAIN_FINISHBUILDING && (!isBankContentsKnown() || isBankRestored()))
+        if (event.getScriptId() == ScriptID.BANKMAIN_FINISHBUILDING && bankSnapshots != null && bankSnapshots.needsOpenRead())
             syncBank(client.getItemContainer(InventoryID.BANK));
     }
 
@@ -606,6 +630,9 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     @Subscribe public void onWidgetLoaded(WidgetLoaded event) {
+        int group = event.getGroupId();
+        if (group == InterfaceID.BANKMAIN || group == InterfaceID.BANK_DEPOSITBOX || group == InterfaceID.SHARED_BANK
+            || group == InterfaceID.TRADEMAIN || group == InterfaceID.TRADECONFIRM) charges.reset();
         pohDetection.widgetLoaded(event.getGroupId());
     }
 
@@ -620,7 +647,7 @@ public class ShortestPathPlugin extends Plugin {
         // banking mid-trip is the whole point, and regenerating would discard the way back.
         if (event.getGroupId() == InterfaceID.BANKMAIN && bankSnapshots.isKnown() && !destination.isRoundTrip())
             recomputeAlternatives();
-        if (event.getGroupId() == InterfaceID.BANKMAIN) bankSnapshots.persist();
+        if (event.getGroupId() == InterfaceID.BANKMAIN) bankSnapshots.bankClosed();
     }
 
     /**

@@ -19,6 +19,7 @@ public class Pathfinder implements Runnable {
     // Nodes are stored structure-of-arrays style: each node is an int id into the graph, instead of
     // an object per explored tile. This keeps a whole search to a handful of arrays (issue #491).
     private final NodeGraph graph;
+    private final SearchHeuristic heuristic;
     // Capacities should be enough to store all nodes without requiring the queue to grow
     // They were found by checking the max queue size
     private final IntDeque boundary = new IntDeque(4096);
@@ -96,6 +97,11 @@ public class Pathfinder implements Runnable {
     private int wildernessLevel;
 
     public Pathfinder(PathfinderConfig config, int start, Set<Integer> targets, int costCap, SearchHeuristic heuristic) {
+        this(config, start, targets, costCap, heuristic, null);
+    }
+
+    private Pathfinder(PathfinderConfig config, int start, Set<Integer> targets, int costCap, SearchHeuristic heuristic, TravelCooldowns initial) {
+        this.heuristic = heuristic;
         stats = new PathfinderStats();
         this.config = config;
         this.map = config.getMap();
@@ -109,7 +115,7 @@ public class Pathfinder implements Runnable {
         // improve, and with a tile-only heuristic a non-improving g is a non-improving f, so A*
         // ordering is untouched while the graph stops holding 3-4x the settled count.
         this.tentative = heapMode ? new TentativeCosts(map) : null;
-        this.graph = new NodeGraph(1 << 14, heuristic);
+        this.graph = new NodeGraph(1 << 14, heuristic, initial);
         this.pending = new IntMinHeap(graph, astar ? 4096 : 256);
         visited = new VisitedTiles(map);
         targetInWilderness = WildernessChecker.isInWilderness(targets);
@@ -252,19 +258,6 @@ public class Pathfinder implements Runnable {
         return update;
     }
 
-    /**
-     * Update wilderness level based on the current node position.
-     */
-    private void updateWildernessLevel(int packedPosition) {
-        if (wildernessLevel > 0) {
-            // These are overlapping boundaries, so if the node isn't in level 30, it's in 0-29
-            // likewise, if the node isn't in level 20, it's in 0-19
-            if (wildernessLevel > 30 && !WildernessChecker.isInLevel30Wilderness(packedPosition)) wildernessLevel = 30;
-            if (wildernessLevel > 20 && !WildernessChecker.isInLevel20Wilderness(packedPosition)) wildernessLevel = 20;
-            if (wildernessLevel > 0 && !WildernessChecker.isInWilderness(packedPosition)) wildernessLevel = 0;
-        }
-    }
-
     @Override public void run() { run(false); }
 
     /** A return leg continues the outbound bank visit, including its pickup cost already paid. */
@@ -334,7 +327,7 @@ public class Pathfinder implements Runnable {
             boolean nodeIsTile = graph.isTile(node);
             int nodePacked = nodeIsTile ? graph.packedPosition(node) : WorldPointUtil.UNDEFINED;
             if (nodeIsTile) {
-                updateWildernessLevel(nodePacked);
+                if (wildernessLevel > 0) wildernessLevel = Math.min(wildernessLevel, WildernessChecker.level(nodePacked));
 
                 if (isTarget(nodePacked)) {
                     bestLastNode = node;
@@ -376,13 +369,14 @@ public class Pathfinder implements Runnable {
 
         // Materialise the final path and closest reached tile, then release the large node graph.
         int lastNode = bestLastNode;
+        List<PathStep> result;
         if (lastNode != NodeGraph.NO_NODE) {
-            finalPath = graph.getPathSteps(lastNode);
+            result = graph.getPathSteps(lastNode);
             closestReachedPoint = graph.getClosestTilePosition(lastNode);
             finalCost = graph.cost(lastNode);
         }
         else {
-            finalPath = List.of();
+            result = List.of();
             closestReachedPoint = start;
             finalCost = 0;
         }
@@ -394,6 +388,24 @@ public class Pathfinder implements Runnable {
         if (tentative != null) tentative.clear();
         graph.release();
 
+        // Ignoring a wait gives a lower bound. If this path needs no wait it is already optimal.
+        // Only a winning path that actually needs a wait warrants the multi-label search.
+        TravelCooldowns initial = config.getOutwardCooldowns();
+        int delay = graph.timed ? 0 : new TravelCooldowns(initial, result).extraWaitTicks;
+        if (delay > 0) {
+            int cap = reachedTarget == WorldPointUtil.UNDEFINED ? costCap : (int) Math.min(costCap, finalCost + 2L * delay);
+            Pathfinder retry = new Pathfinder(config, start, targets, cap, heuristic, initial == null ? TravelCooldowns.EMPTY : initial);
+            retry.dynamicCostCap = dynamicCostCap;
+            retry.run(alreadyBanked);
+            result = retry.finalPath;
+            finalCost = retry.finalCost;
+            closestReachedPoint = retry.closestReachedPoint;
+            reachedTarget = retry.reachedTarget;
+            terminationReason = retry.terminationReason;
+            stats.nodesChecked += retry.stats.nodesChecked;
+            stats.transportsChecked += retry.stats.transportsChecked;
+        }
+        finalPath = result;
         stats.end(); // Include cleanup in stats to get the total cost of pathfinding
     }
 

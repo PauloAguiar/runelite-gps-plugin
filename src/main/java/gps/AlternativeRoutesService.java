@@ -1379,7 +1379,7 @@ import static gps.transport.TransportType.*;
         int endpoint = outward.getPath().get(outward.getPath().size() - 1).getPackedPosition();
         RoundTripItems remaining = g.mode.isOwned() ? new RoundTripItems(planningConfig.getRoundTripItems()) : null;
         if (remaining != null && remaining.spend(outward.getPath(), planningConfig.isItemsPacked()) != null) return null;
-        TravelCooldowns cooldowns = new TravelCooldowns(null, outward.getPath());
+        TravelCooldowns cooldowns = new TravelCooldowns(planningConfig.getOutwardCooldowns(), outward.getPath());
         Set<TeleportMethod> exhausted = new HashSet<>();
         while (!g.stale()) {
             PathfinderConfig config = planningConfig.forReturn(remaining, exhausted, cooldowns);
@@ -1591,7 +1591,7 @@ import static gps.transport.TransportType.*;
                 && !availableWithoutBank(config, from.getPackedPosition(), edgeTransport)) {
                 bankGatedTransports.add(edgeTransport);
             }
-            int edgeCost = edgeTransport != null ? CostUnits.fromTicks(edgeTransport.getDuration())
+            int edgeCost = edgeTransport != null ? CostUnits.fromTicks(edgeTransport.getDuration() + to.getWaitTicks())
                 : distanceBetween(from.getPackedPosition(), to.getPackedPosition());
             rawCost += edgeCost;
             if (!methodEdge) legSteps += edgeCost;

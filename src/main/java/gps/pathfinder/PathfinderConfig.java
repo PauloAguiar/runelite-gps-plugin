@@ -291,10 +291,11 @@ import static gps.transport.TransportType.*;
      */
     private PathfinderConfig planningSource;
     @Getter private RoundTripItems roundTripItems;
+    @Setter private Map<Integer, Integer> checkedCharges = Map.of();
 
     /** Captured alongside the owned-mode refresh, on the client thread. */
     public void snapshotRoundTripItems() {
-        roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null);
+        roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null, checkedCharges);
     }
 
     @Getter private TravelCooldowns outwardCooldowns;
@@ -373,6 +374,7 @@ import static gps.transport.TransportType.*;
         this.client = source.client;
         this.config = source.config;
         this.houseFurniture = source.houseFurniture;
+        this.checkedCharges = source.checkedCharges;
         this.transportTypeConfig = new TransportTypeConfig(source.transportTypeConfig);
         this.mapData = source.mapData;
         this.map = ThreadLocal.withInitial(() -> new CollisionMap(this.mapData));
@@ -641,6 +643,7 @@ import static gps.transport.TransportType.*;
         // The house scan lands on the live config, restored at login or rescanned, after the
         // route service's planning copy was made at startup: each refresh takes the current one.
         if (planningSource != null) {
+            checkedCharges = planningSource.checkedCharges;
             pohBuiltPortals = planningSource.pohBuiltPortals;
             pohNexus = planningSource.pohNexus;
         }
@@ -848,6 +851,7 @@ import static gps.transport.TransportType.*;
         // Var requirements repeat the same ids hundreds of times per pass: one client read each.
         varbitValues.clear();
         varPlayerValues.clear();
+        outwardCooldowns = TravelCooldowns.snapshot(client::getVarpValue, System.currentTimeMillis());
         // Item snapshots are per pass (see itemSnapshot); refresh() ends the pass.
         itemSnapshots.clear();
         refreshPassActive = true;
@@ -955,6 +959,8 @@ import static gps.transport.TransportType.*;
                 return items == null ? null : "In your bank: " + items;
             }
             case LOCKED:
+                String charge = chargeDetail(transport);
+                if (charge != null) return charge;
                 return structuralLockDetail(transport);
             default:
                 return null;
@@ -1080,7 +1086,26 @@ import static gps.transport.TransportType.*;
         if (HOT_AIR_BALLOON.equals(type) && balloonStorageCovers(transport.getItemRequirements()))
             return MethodAvailability.AVAILABLE;
         if (CANOE.equals(type) && canoeAxeStored) return MethodAvailability.AVAILABLE;
-        return classifyItems(transport.getItemRequirements(), farePercent(transport));
+        MethodAvailability items = classifyItems(transport.getItemRequirements(), farePercent(transport));
+        if (items == MethodAvailability.MISSING_ITEM && chargeDetail(transport) != null) return MethodAvailability.LOCKED;
+        return items;
+    }
+
+    public boolean chargeUnconfirmed(int id) {
+        return CheckedCharges.tracked(id) && checkedCharges.getOrDefault(id, 0) <= 0;
+    }
+
+    private String chargeDetail(Transport row) {
+        boolean whistle = row.getType() == QUETZAL_WHISTLE;
+        if ((!whistle && !"Chronicle".equals(row.getDisplayInfo())) || row.getItemRequirements() == null) return null;
+        var owned = itemSnapshot(true, true, true, false, true);
+        for (int id : row.getItemRequirements().getRequirements().get(0).getItemIds()) {
+            if (!owned.containsKey(id) || !chargeUnconfirmed(id)) continue;
+            if (checkedCharges.getOrDefault(id, -1) == 0) return whistle
+                ? "No whistle charges. Recharge at Soar Leader Pitri, then choose Check." : "No charges. Add teleport cards to your Chronicle.";
+            return whistle ? "Carry one whistle and choose Check to confirm its charges." : "Carry your Chronicle and choose Check charges.";
+        }
+        return null;
     }
 
     /** Whether an axe is stored at the canoe stations, so a canoe step asks the bank for none. */
@@ -1268,6 +1293,16 @@ import static gps.transport.TransportType.*;
         return false;
     }
 
+    // A timer only delays a search edge. The method catalogue still reports its current status.
+    private boolean routingVarPlayersPass(Transport row) {
+        if (!varPlayerChecks(row)) return true;
+        var timer = TravelCooldowns.timer(row);
+        if (timer == null) return false;
+        for (var gate : row.getVarRequirements())
+            if (gate != timer && gate.isVarPlayer() && !gate.check(varPlayerValues)) return false;
+        return true;
+    }
+
     private boolean useTransport(Transport transport) {
         // Alternative-routes exclusion: the user switched this exact method off for the next search.
         if (!excludedMethods.isEmpty() && excludedMethods.contains(transport.method())) return false;
@@ -1310,7 +1345,7 @@ import static gps.transport.TransportType.*;
             return mountBuilt(transport);
         }
         return mountBuilt(transport) && hasRequiredLevels(transport)
-            && (!transport.isQuestLocked() || completedQuests(transport)) && !varbitChecks(transport) && !varPlayerChecks(transport);
+            && (!transport.isQuestLocked() || completedQuests(transport)) && !varbitChecks(transport) && routingVarPlayersPass(transport);
     }
 
     /**
@@ -1480,24 +1515,12 @@ import static gps.transport.TransportType.*;
         if (pohBuiltPortals == null)
             return isNexusRow(transport);
         if (isNexusRow(transport)) return pohNexus;
-        Integer id = objectIdOf(transport);
+        Integer id = transport.objectId();
         return id != null && pohBuiltPortals.contains(id);
     }
 
     private static boolean isNexusRow(Transport transport) {
         return transport.getObjectInfo() != null && transport.getObjectInfo().contains("Portal Nexus");
-    }
-
-    /** The object id ending a row's "menuOption menuTarget objectID" column, or null. */
-    private static Integer objectIdOf(Transport transport) {
-        String info = transport.getObjectInfo();
-        if (info == null) return null;
-        try {
-            return Integer.parseInt(info.substring(info.lastIndexOf(' ') + 1));
-        }
-        catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /** The house scan: the portal chamber portals seen by object id (null: never scanned) and a nexus. */
@@ -1511,7 +1534,7 @@ import static gps.transport.TransportType.*;
         if (pohPortalNames == null) {
             Map<Integer, String> names = new HashMap<>();
             for (var transport : allTransports) {
-                Integer id = TELEPORTATION_PORTAL_POH.equals(transport.getType()) && !isNexusRow(transport) ? objectIdOf(transport) : null;
+                Integer id = TELEPORTATION_PORTAL_POH.equals(transport.getType()) && !isNexusRow(transport) ? transport.objectId() : null;
                 if (id != null && transport.getDisplayInfo() != null) names.put(id, transport.getDisplayInfo());
             }
             pohPortalNames = Collections.unmodifiableMap(names);
@@ -1535,23 +1558,7 @@ import static gps.transport.TransportType.*;
 
         if (PohMount.fromObject(objectInfo) != null) return usePohMountedItems;
 
-        // Filter jewellery boxes by tier
-        if (JewelleryBoxTier.NONE.equals(pohJewelleryBoxTier)) return false;
-
-        // Basic box (37492): destinations 1-9
-        if (objectInfo.contains("Basic Jewellery Box 37492")) {
-            return true; // All tiers include basic
-        }
-
-        // Fancy box (37501): destinations A-J
-        if (objectInfo.contains("Fancy Jewellery Box 37501"))
-            return JewelleryBoxTier.FANCY.equals(pohJewelleryBoxTier) || JewelleryBoxTier.ORNATE.equals(pohJewelleryBoxTier);
-
-        // Ornate box (37520): destinations K-R
-        if (objectInfo.contains("Ornate Jewellery Box 37520"))
-            return JewelleryBoxTier.ORNATE.equals(pohJewelleryBoxTier);
-
-        return false;
+        return pohJewelleryBoxTier != null && pohJewelleryBoxTier.supports(JewelleryBoxTier.required(objectInfo));
     }
 
     /**
@@ -1696,6 +1703,7 @@ import static gps.transport.TransportType.*;
             int requiredQuantity = scaledQuantity(req, coinPercent);
             if (req.getItemIds() != null) {
                 for (int itemId : req.getItemIds()) {
+                    if (requiredQuantity > 0 && chargeUnconfirmed(itemId)) continue;
                     int quantity = items.getOrDefault(itemId, 0);
                     if (requiredQuantity > 0 && quantity >= requiredQuantity || requiredQuantity == 0 && quantity == 0) {
                         if (CURRENCIES.contains(itemId) && requiredQuantity > currencyThreshold) return false;

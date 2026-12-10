@@ -6,6 +6,9 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 import gps.WorldPointUtil;
+import gps.transport.Transport;
+import gps.transport.TransportType;
+import net.runelite.api.gameval.VarPlayerID;
 
 /**
  * Pins down the cost formulas and flag bookkeeping of the structure-of-arrays node store so a
@@ -156,6 +159,29 @@ public class NodeGraphTest
 
 		assertEquals(c, graph.getClosestTilePosition(teleportDest));
 		assertEquals(b, graph.getClosestTilePosition(abstractNode));
+	}
+
+	@Test
+	public void traceCarriesTheTransportAndItsWaitAcrossAPageBoundary()
+	{
+		int origin = WorldPointUtil.packWorldPoint(3200, 3200, 0);
+		int destination = WorldPointUtil.packWorldPoint(3250, 3250, 0);
+		var row = new Transport.TransportBuilder()
+			.type(TransportType.TELEPORTATION_MINIGAME)
+			.destination(destination).varPlayers(VarPlayerID.SLUG2_REGIONUID + "@20").duration(23).build();
+		NodeGraph graph = new NodeGraph(1, null, TravelCooldowns.EMPTY);
+		int start = graph.createStart(origin);
+		// Fill the first page with siblings; only the last one belongs to our path.
+		while (graph.size() < NodeGraph.PAGE_SIZE - 1) graph.createTile(origin, start, false, 0);
+		int first = graph.createTransport(row, start, 0, false, TravelCooldowns.timer(row));
+		int second = graph.createTransport(row, first, 0, true, TravelCooldowns.timer(row));
+		var steps = graph.getPathSteps(second);
+		assertEquals(3, steps.size());
+		assertEquals(row, steps.get(1).getTransport());
+		assertEquals(0, steps.get(1).getWaitTicks());
+		assertEquals(row, steps.get(2).getTransport());
+		assertEquals(2000, steps.get(2).getWaitTicks());
+		assertEquals(destination, graph.getClosestTilePosition(second));
 	}
 
 	@Test

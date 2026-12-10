@@ -37,6 +37,12 @@ public final class BankPickupRequirements {
     private final Map<Integer, Integer> bankHas = new HashMap<>(), pouchRunes = new HashMap<>();
     private final Integer bankPouch;
 
+    public BankPickupRequirements(Client client, Item[] bankItems, PathfinderConfig config) {
+        this(client, bankItems);
+        if (config != null) playerHas.keySet().removeIf(config::chargeUnconfirmed);
+        bankHas.keySet().removeIf(gps.CheckedCharges::tracked);
+    }
+
     public BankPickupRequirements(Client client, Item[] bankItems) {
         this(collectPlayerItems(client), client, bankItems);
     }
@@ -85,7 +91,7 @@ public final class BankPickupRequirements {
         if (bankItems == null || path == null || pathIndex < 0 || pathIndex >= path.size()
             || !bankLocations.contains(path.get(pathIndex).getPackedPosition())) return new Pickup(List.of(), Set.of());
 
-        var supplies = new BankPickupRequirements(client, bankItems);
+        var supplies = new BankPickupRequirements(client, bankItems, pathfinderConfig);
         var phrases = new LinkedHashSet<String>();
         var itemIds = new LinkedHashSet<Integer>();
         boolean usesFairyRing = false;

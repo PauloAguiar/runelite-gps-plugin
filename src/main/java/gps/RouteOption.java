@@ -160,6 +160,13 @@ import gps.pathfinder.*;
     /** Whether this route is a round trip — see {@link #turnaroundIndex}. */
     public boolean isRoundTrip() { return turnaroundIndex >= 0; }
 
+    /** The arrival step for a method, or -1 when this route has no matching edge metadata. */
+    int methodEdgeAt(int method) {
+        if (method < 0 || method >= methodEdgeIndexes.size() || path == null) return -1;
+        int edge = methodEdgeIndexes.get(method);
+        return edge > 0 && edge < path.size() ? edge : -1;
+    }
+
     /**
      * Tiles walked before the method at {@code index}, or 0 when unknown.
      */

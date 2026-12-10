@@ -37,6 +37,12 @@ public class WildernessChecker {
         return true;
     }
 
+    static int level(int tile) {
+        if (!isInWilderness(tile)) return 0;
+        if (isInLevel30Wilderness(tile)) return 31;
+        return isInLevel20Wilderness(tile) ? 30 : 20;
+    }
+
     public static boolean isInWilderness(Set<Integer> packedPoints) {
         for (int packedPoint : packedPoints) {
             if (isInWilderness(packedPoint)) return true;

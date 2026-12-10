@@ -23,7 +23,7 @@ final class RouteDirections {
      */
     static final double SECONDS_PER_TICK = 0.6;
 
-    private enum StepKind { PLAIN, TRANSPORT, DOOR, OBSTACLE, EMBARK }
+    private enum StepKind { PLAIN, TRANSPORT, DOOR, OBSTACLE, EMBARK, WAIT }
 
     /**
      * One direction step, the route-path index range [start, end] it spans, and its estimated
@@ -51,6 +51,7 @@ final class RouteDirections {
 
         // Boarding is a transport step, completed only once the player is aboard.
         boolean isTransport() { return kind == StepKind.TRANSPORT || isEmbark(); }
+        boolean isWait() { return kind == StepKind.WAIT; }
         boolean isEmbark() { return kind == StepKind.EMBARK; }
         boolean isDoor() { return kind == StepKind.DOOR; }
         boolean isObstacle() { return kind == StepKind.OBSTACLE; }
@@ -100,6 +101,8 @@ final class RouteDirections {
                 walk = 0;
                 TeleportMethod method = route.getMethods().get(nextMethod);
                 int duration = route.getMethodDurations().get(nextMethod);
+                if (to.getWaitTicks() > 0)
+                    steps.add(new Step("Wait for teleport cooldown", i - 1, i - 1, to.getWaitTicks(), StepKind.WAIT));
                 if (SAILING.equals(method.getType())) addSailingSteps(steps, method, duration, i);
                 else {
                     List<String> callouts = itemCallouts(plugin, route, from, to);
@@ -173,7 +176,9 @@ final class RouteDirections {
             int start = step.startIn(path.size());
             int end = step.endIn(path.size(), start);
             int units = Math.max(0, path.get(end).getCost() - path.get(start).getCost());
-            aligned.add(step.withTicks((int) Math.round(units / (double) CostUnits.UNITS_PER_TICK)));
+            int ticks = (int) Math.round(units / (double) CostUnits.UNITS_PER_TICK);
+            if (step.isTransport() && end > start) ticks = Math.max(0, ticks - path.get(end).getWaitTicks());
+            aligned.add(step.isWait() ? step : step.withTicks(ticks));
         }
         return aligned;
     }
@@ -341,6 +346,7 @@ final class RouteDirections {
         Client client = plugin.getClient();
         if (client == null) return List.of();
         Map<Integer, Integer> carried = BankPickupRequirements.collectPlayerItems(client);
+        carried.keySet().removeIf(plugin.getPathfinderConfig()::chargeUnconfirmed);
         Set<Transport> rows = EdgeTransports.forRouteEdge(plugin.getPathfinderConfig(), route, from, to);
         // A canoe paddled with the axe stored at the stations: say what the route is counting on.
         for (var row : rows)
@@ -410,12 +416,11 @@ final class RouteDirections {
     /** The pickup line for ONE of a route's bank methods, or null when it can't resolve. */
     static String pickupLineFor(ShortestPathPlugin plugin, RouteOption route, TeleportMethod method) {
         List<TeleportMethod> methods = route.getMethods();
-        List<Integer> edges = route.getMethodEdgeIndexes();
         List<PathStep> path = route.getPath();
-        for (int m = 0; m < methods.size() && m < edges.size(); m++) {
+        for (int m = 0; m < methods.size(); m++) {
             if (!methods.get(m).equals(method)) continue;
-            int edge = edges.get(m);
-            if (path == null || edge <= 0 || edge >= path.size()) continue;
+            int edge = route.methodEdgeAt(m);
+            if (edge < 0) continue;
             Transport chosen = path.get(edge).getTransport();
             if (chosen != null) {
                 if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(chosen)) continue;
@@ -435,7 +440,7 @@ final class RouteDirections {
     private static String pickupLine(ShortestPathPlugin plugin, List<Transport> rows, String label) {
         if (rows.isEmpty()) return null;
         PathfinderConfig config = plugin.getPathfinderConfig();
-        var supplies = new BankPickupRequirements(plugin.getClient(), config.getBankSnapshot());
+        var supplies = new BankPickupRequirements(plugin.getClient(), config.getBankSnapshot(), config);
         for (var row : rows) {
             Map<Integer, Integer> pickups = supplies.pickupsFor(row, config.farePercent(row));
             if (pickups == null || pickups.isEmpty()) continue;

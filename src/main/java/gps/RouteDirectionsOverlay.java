@@ -63,6 +63,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     // It counts down as the player travels, grows again when backtracking or straying off the
     // path, and mid-ride transports are interpolated separately (see the riding branch).
     private RouteOption progressRoute;
+    private int remainingWaitTicks;
     @Getter(AccessLevel.PACKAGE) private int reachedIndex;
     // Remaining route time (ticks) from each path index, precomputed per route.
     private double[] remainingTicksAt;
@@ -154,7 +155,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         arrivalShowing = false;
         List<RouteDirections.Step> steps = plugin.getRouteDirections(route);
         if (steps.isEmpty()) return null;
-        updateProgress(route, steps);
+        updateProgress(route, steps, now);
         // "About to arrive" needs more than a small ETA — straight-line proximity can undercut
         // walls (the goal one tile away across a fence). It must be EARNED: standing exactly on
         // a path tile in the final stretch, with no unopened door left between here and the end.
@@ -201,6 +202,9 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         for (; i < steps.size() && shown < maxLines; i++, shown++) {
             RouteDirections.Step step = steps.get(i);
             String stepText = i >= current && step.isDoor() ? doorStepText(route, step) : step.getText();
+            int ticks = i == current && step.isWait() && step.getStartIndex() == reachedIndex ? remainingWaitTicks : step.getTicks();
+            String duration = formatTime((int) Math.ceil(ticks * RouteDirections.SECONDS_PER_TICK));
+            if (compact && step.isWait()) stepText += " (" + duration + ")";
             String text = (i + 1) + ". " + stepText;
             Color colour;
             Font font;
@@ -221,8 +225,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 colour = UPCOMING;
                 font = fontOther;
             }
-            lines.add(new Line(text, font, colour,
-                compact ? null : formatTime((int) Math.ceil(step.getTicks() * RouteDirections.SECONDS_PER_TICK))));
+            lines.add(new Line(text, font, colour, compact ? null : duration));
             // The withdraw step's per-item list: indented, un-numbered, no own time.
             for (var detail : step.getDetails()) {
                 if (shown + 1 >= maxLines) break;
@@ -595,11 +598,12 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * route time from it). No same-plane tile at all (e.g. an off-route dungeon detour) freezes the
      * estimate.
      */
-    void updateProgress(RouteOption route, List<RouteDirections.Step> steps) {
+    void updateProgress(RouteOption route, List<RouteDirections.Step> steps, long now) {
         List<PathStep> path = route.getPath();
         if (route != progressRoute) {
             progressRoute = route;
             reachedIndex = 0;
+            remainingWaitTicks = path.size() < 2 ? 0 : path.get(1).getWaitTicks();
             remainingTicksAt = buildRemainingTicks(route, steps);
             liveRemainingTicks = remainingTicksAt.length > 0 ? remainingTicksAt[0] : 0;
         }
@@ -613,7 +617,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
 
         // Rolling speed estimate (tiles/second): faster than any running player means a transport is
         // carrying us — freeze the estimate until we land instead of scoring transient positions.
-        long now = System.currentTimeMillis();
         // The house is a virtual graph tile. Neither entering nor leaving it measures travel speed.
         boolean houseTransition = (playerPacked == PlayerOwnedHouse.LANDING) != (speedSamplePosition == PlayerOwnedHouse.LANDING);
         if (houseTransition || speedSamplePosition == WorldPointUtil.UNDEFINED || now - speedSampleAt >= SPEED_SAMPLE_MILLIS) {
@@ -744,6 +747,14 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             return;
         reachedIndex = selection.index;
         liveRemainingTicks = selection.distance / 2.0 + remainingTicksAt[selection.index];
+        if (reachedIndex + 1 < path.size()) {
+            PathStep next = path.get(reachedIndex + 1);
+            if (next.getWaitTicks() > 0) {
+                // The in-game cooldown keeps running while stationary, or while choosing a different route.
+                remainingWaitTicks = TravelCooldowns.remainingTicks(next.getTransport(), client::getVarpValue, now);
+                liveRemainingTicks += Math.max(0, remainingWaitTicks - selection.distance / 2.0) - next.getWaitTicks();
+            }
+        }
         lastSelectionDistance = selection.distance;
     }
 
@@ -790,6 +801,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      */
     private boolean finished(RouteDirections.Step step) {
         if (step.getEndIndex() > reachedIndex) return false;
+        if (step.isWait() && step.getStartIndex() == reachedIndex) return remainingWaitTicks == 0;
         return !step.isEmbark() || aboard();
     }
 
@@ -841,7 +853,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     private double rideTicks(RouteDirections.Step ride) {
         int start = ride.startIn(remainingTicksAt.length);
         int end = ride.endIn(remainingTicksAt.length, start);
-        return Math.max(0, remainingTicksAt[start] - remainingTicksAt[end]);
+        return Math.max(0, remainingTicksAt[start] - remainingTicksAt[end] - progressRoute.getPath().get(end).getWaitTicks());
     }
 
     static double[] buildRemainingTicks(RouteOption route, List<RouteDirections.Step> steps) {
@@ -860,6 +872,11 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             RouteDirections.Step step = steps.get(s);
             int start = step.startIn(pathSize);
             int end = step.endIn(pathSize, start);
+            if (step.isWait()) {
+                after += step.getTicks();
+                remaining[start] = after;
+                continue;
+            }
             int span = Math.max(1, end - start);
             for (int i = end; i >= start; i--) {
                 double throughStep = step.getTicks() * ((end - i) / (double) span);

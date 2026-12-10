@@ -14,6 +14,19 @@ public class VisitedTilesTest
 	}
 
 	@Test
+	public void unallocatedAndMissingPlanesKeepTheirDifferentVisitedStates()
+	{
+		VisitedTiles visited = new VisitedTiles(collisionMap());
+		assertFalse(visited.get(3200, 3200, 4, false));
+		assertTrue(visited.set(3200, 3200, 0, false));
+		assertTrue(visited.get(3200, 3200, 4, false));
+		assertFalse(visited.set(3200, 3200, 4, false));
+		assertFalse(visited.get(3201, 3200, 0, false));
+		visited.clear();
+		assertFalse(visited.get(3200, 3200, 4, false));
+	}
+
+	@Test
 	public void settingBankedTileAlsoMarksUnbankedTileVisited()
 	{
 		VisitedTiles visited = new VisitedTiles(collisionMap());

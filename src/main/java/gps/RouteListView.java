@@ -286,8 +286,15 @@ final class RouteListView extends JPanel {
                 "This destination isn't reachable; the route stops at the nearest tile GPS can get to."));
         }
         // Each method row reveals its OWN priority control only while the pointer is over that row.
-        for (int m = 0; m < route.getMethods().size(); m++)
+        for (int m = 0; m < route.getMethods().size(); m++) {
+            int edge = route.methodEdgeAt(m);
+            int wait = edge < 0 ? 0 : route.getPath().get(edge).getWaitTicks();
+            if (wait > 0) {
+                String duration = formatDuration((int) Math.ceil(wait * RouteDirections.SECONDS_PER_TICK));
+                methods.add(noteRow("Wait " + duration + " for cooldown", "Time included in this route before the next teleport."));
+            }
             methods.add(methodRow(route.getMethods().get(m), route, route.walkBefore(m)));
+        }
         // One walking row for the WHOLE route: every leg between methods plus the trailing leg;
         // per-method walk counts live in the method tooltips instead of cluttering each row.
         int totalWalk = route.getTrailingWalkSteps();

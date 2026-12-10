@@ -175,6 +175,31 @@ public class BankSnapshotServiceTest
 	}
 
 	@Test
+	public void eachFullOpeningReadsAgainEvenIfTheBankChangedAtADepositBox()
+	{
+		BankSnapshotService service = service();
+		rememberBank = false;
+		when(bank.getItems()).thenReturn(ITEMS);
+		assertTrue(service.needsOpenRead());
+		assertTrue(service.bankOpened(bank, true));
+		assertFalse(service.needsOpenRead());
+		service.bankClosed();
+		when(pathfinderConfig.getBankSnapshot()).thenReturn(ITEMS);
+		Item[] updated = {new Item(995, 101)};
+		when(bank.getItems()).thenReturn(updated);
+		assertFalse(service.bankOpened(bank, false));
+		assertTrue("The deposit box or PIN screen cannot confirm a full bank", service.needsOpenRead());
+		assertTrue("Opening after an outside deposit refreshes routes", service.bankOpened(bank, true));
+		verify(pathfinderConfig).setBankSnapshot(updated);
+		assertFalse(service.needsOpenRead());
+		service.bankClosed();
+		when(pathfinderConfig.getBankSnapshot()).thenReturn(updated);
+		assertTrue(service.needsOpenRead());
+		assertFalse("An unchanged reopening needs no extra route search", service.bankOpened(bank, true));
+		assertFalse(service.needsOpenRead());
+	}
+
+	@Test
 	public void anEmptyBankIsRememberedForTheCharacter()
 	{
 		when(bank.getItems()).thenReturn(new Item[]{new Item(-1, 0)});

@@ -1,6 +1,7 @@
 package gps;
 
 import gps.pathfinder.*;
+import java.util.Arrays;
 import java.util.StringJoiner;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,9 @@ import net.runelite.client.config.*;
     // The RS profile key captured while the bank was seen, so the save still lands in the right
     // profile if it happens after logout (when the current profile is no longer available).
     private String saveProfileKey;
+    private boolean seenThisVisit;
+
+    boolean needsOpenRead() { return !seenThisVisit; }
 
     boolean isKnown() { return source == Source.LIVE || isRestored(); }
 
@@ -55,11 +59,13 @@ import net.runelite.client.config.*;
             return false;
         }
         // Keep a copy, since the client can mutate the same container after the bank closes.
+        boolean refresh = source != Source.LIVE ||
+            (!seenThisVisit && !Arrays.equals(pathfinderConfig.getBankSnapshot(), items));
         pathfinderConfig.setBankSnapshot(items);
-        boolean firstSight = source != Source.LIVE;
+        seenThisVisit = true;
         source = Source.LIVE;
         if (rememberBank.getAsBoolean()) saveProfileKey = configManager.getRSProfileKey();
-        return firstSight;
+        return refresh;
     }
 
     /**
@@ -85,9 +91,14 @@ import net.runelite.client.config.*;
         source = items == null ? Source.UNKNOWN : Source.SAVED;
     }
 
+    void bankClosed() {
+        seenThisVisit = false;
+        persist();
+    }
+
     /** Logout: save the staged snapshot, then forget so the next character does not inherit it. */
     void forget() {
-        persist();
+        bankClosed();
         source = Source.WAITING_FOR_PROFILE;
         pathfinderConfig.clearBank();
     }

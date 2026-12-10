@@ -4,7 +4,6 @@ import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldPlane;
 import static gps.WorldPointUtil.unpackWorldX;
 import static gps.WorldPointUtil.unpackWorldY;
-import static net.runelite.api.Constants.REGION_SIZE;
 
 import java.util.*;
 import gps.*;
@@ -39,7 +38,6 @@ import gps.transport.*;
  */
 public final class DistanceField {
     public static final int UNREACHED = Integer.MAX_VALUE;
-    private static final short EMPTY = -1;
     // Distances are stored as shorts; anything longer than this is indistinguishable from
     // unreached for heuristic purposes (searches never run that far).
     private static final int MAX_DISTANCE = Short.MAX_VALUE - 1;
@@ -54,9 +52,7 @@ public final class DistanceField {
     private static final int[] DX = {-1, 1, 0, 0, -1, 1, -1, 1};
     private static final int[] DY = {0, 0, -1, 1, -1, -1, 1, 1};
 
-    private final SplitFlagMap.RegionExtent regionExtents;
-    private final int widthInclusive;
-    private final short[][] regions;
+    private final RegionCosts costs;
     private final CollisionMap map;
     // Reused scratch for expandWalking's neighbour walkability. The flood is single-threaded per
     // DistanceField instance, so one buffer avoids a boolean[8] allocation on every settled tile —
@@ -73,54 +69,14 @@ public final class DistanceField {
 
     private DistanceField(CollisionMap map) {
         this.map = map;
-        regionExtents = SplitFlagMap.getRegionExtents();
-        widthInclusive = regionExtents.getWidth() + 1;
-        int heightInclusive = regionExtents.getHeight() + 1;
-        regions = new short[widthInclusive * heightInclusive][];
+        costs = new RegionCosts(map);
     }
 
     /** The field value for a packed tile: cost lower bound to the nearest target, or UNREACHED. */
-    public int distance(int packedPosition) {
-        int x = unpackWorldX(packedPosition);
-        int y = unpackWorldY(packedPosition);
-        int plane = unpackWorldPlane(packedPosition);
-        int regionIndex = getRegionIndex(x / REGION_SIZE, y / REGION_SIZE);
-        if (regionIndex < 0 || regionIndex >= regions.length) return UNREACHED;
-        short[] region = regions[regionIndex];
-        if (region == null) return UNREACHED;
-        int index = tileIndex(x, y, plane, region.length);
-        if (index < 0) return UNREACHED;
-        short value = region[index];
-        return value == EMPTY ? UNREACHED : value;
-    }
+    public int distance(int packedPosition) { return costs.distance(packedPosition); }
 
-    /** Relaxes a tile to the given distance; true when it improved (and should be enqueued). */
     private boolean relax(int x, int y, int plane, int distance) {
-        int regionIndex = getRegionIndex(x / REGION_SIZE, y / REGION_SIZE);
-        if (regionIndex < 0 || regionIndex >= regions.length) return false;
-        short[] region = regions[regionIndex];
-        if (region == null) {
-            byte planeCount = map.getRegionPlaneCounts(regionIndex);
-            region = new short[planeCount * REGION_SIZE * REGION_SIZE];
-            Arrays.fill(region, EMPTY);
-            regions[regionIndex] = region;
-        }
-        int index = tileIndex(x, y, plane, region.length);
-        if (index < 0) return false;
-        short clamped = (short) Math.min(distance, MAX_DISTANCE);
-        short current = region[index];
-        if (current != EMPTY && current <= clamped) return false;
-        region[index] = clamped;
-        return true;
-    }
-
-    private int getRegionIndex(int regionX, int regionY) {
-        return (regionX - regionExtents.minX) + (regionY - regionExtents.minY) * widthInclusive;
-    }
-
-    private static int tileIndex(int x, int y, int plane, int regionLength) {
-        int index = (plane * REGION_SIZE + (y % REGION_SIZE)) * REGION_SIZE + (x % REGION_SIZE);
-        return index < regionLength ? index : -1;
+        return costs.improve(x, y, plane, (short) Math.min(distance, MAX_DISTANCE), false);
     }
 
     /**
@@ -260,20 +216,10 @@ public final class DistanceField {
             if (distance(landing) != UNREACHED || !map.isBlocked(x, y, plane)) continue;
             // Forward step-off adjacency from a blocked tile (CollisionMap.getTileNeighbors'
             // isBlocked branch): any unblocked cardinal; diagonals need both flanking cardinals too.
-            boolean westBlocked = map.isBlocked(x - 1, y, plane);
-            boolean eastBlocked = map.isBlocked(x + 1, y, plane);
-            boolean southBlocked = map.isBlocked(x, y - 1, plane);
-            boolean northBlocked = map.isBlocked(x, y + 1, plane);
-            boolean[] stepOpen = {
-                !westBlocked, !eastBlocked, !southBlocked, !northBlocked,
-                !map.isBlocked(x - 1, y - 1, plane) && !westBlocked && !southBlocked,
-                !map.isBlocked(x + 1, y - 1, plane) && !eastBlocked && !southBlocked,
-                !map.isBlocked(x - 1, y + 1, plane) && !westBlocked && !northBlocked,
-                !map.isBlocked(x + 1, y + 1, plane) && !eastBlocked && !northBlocked,
-            };
+            map.walkingDirections(x, y, plane, traversable);
             int best = UNREACHED;
             for (int i = 0; i < 8; i++) {
-                if (!stepOpen[i]) continue;
+                if (!traversable[i]) continue;
                 int neighbour = distance(packWorldPoint(x + DX[i], y + DY[i], plane));
                 if (neighbour != UNREACHED && neighbour + 1 < best) best = neighbour + 1;
             }
@@ -290,37 +236,7 @@ public final class DistanceField {
     private void expandWalking(int packed, int x, int y, int plane, int distance,
         IntDeque fifo, VisitedTiles settled, PathfinderConfig config,
         PrimitiveIntHashMap<Map<Integer, Integer>> reverseTransports) {
-        boolean fromBlocked = map.isBlocked(x, y, plane);
-        if (map.isBlocked(x, y, plane)) {
-            boolean westBlocked = map.isBlocked(x - 1, y, plane);
-            boolean eastBlocked = map.isBlocked(x + 1, y, plane);
-            boolean southBlocked = map.isBlocked(x, y - 1, plane);
-            boolean northBlocked = map.isBlocked(x, y + 1, plane);
-            traversable[0] = !westBlocked;
-            traversable[1] = !eastBlocked;
-            traversable[2] = !southBlocked;
-            traversable[3] = !northBlocked;
-            traversable[4] = !map.isBlocked(x - 1, y - 1, plane) && !westBlocked && !southBlocked;
-            traversable[5] = !map.isBlocked(x + 1, y - 1, plane) && !eastBlocked && !southBlocked;
-            traversable[6] = !map.isBlocked(x - 1, y + 1, plane) && !westBlocked && !northBlocked;
-            traversable[7] = !map.isBlocked(x + 1, y + 1, plane) && !eastBlocked && !northBlocked;
-        }
-        else {
-            // Diagonals composed exactly like CollisionMap's private sw/se/nw/ne: the diagonal is
-            // walkable when all four half-edges around it are.
-            boolean w = map.w(x, y, plane);
-            boolean e = map.e(x, y, plane);
-            boolean s = map.s(x, y, plane);
-            boolean n = map.n(x, y, plane);
-            traversable[0] = w;
-            traversable[1] = e;
-            traversable[2] = s;
-            traversable[3] = n;
-            traversable[4] = s && map.w(x, y - 1, plane) && w && map.s(x - 1, y, plane);
-            traversable[5] = s && map.e(x, y - 1, plane) && e && map.s(x + 1, y, plane);
-            traversable[6] = n && map.w(x, y + 1, plane) && w && map.n(x - 1, y, plane);
-            traversable[7] = n && map.e(x, y + 1, plane) && e && map.n(x + 1, y, plane);
-        }
+        boolean fromBlocked = map.walkingDirections(x, y, plane, traversable);
         for (int i = 0; i < 8; i++) {
             int nx = x + DX[i];
             int ny = y + DY[i];

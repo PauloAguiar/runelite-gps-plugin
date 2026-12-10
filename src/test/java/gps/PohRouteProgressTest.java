@@ -94,7 +94,7 @@ public class PohRouteProgressTest
 	private String instruction()
 	{
 		List<RouteDirections.Step> steps = RouteDirections.build(plugin, route);
-		hud.updateProgress(route, steps);
+		hud.updateProgress(route, steps, System.currentTimeMillis());
 		return hud.currentStep(steps).getText();
 	}
 

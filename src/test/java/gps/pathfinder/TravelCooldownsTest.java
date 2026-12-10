@@ -34,6 +34,101 @@ public class TravelCooldownsTest
 	}
 
 	@Test
+	public void liveTravelTimersRoundUpAtTheTickAndNeverDelayOtherSpells()
+	{
+		long expires = 125 * 60000L;
+		assertEquals(2, TravelCooldowns.remainingTicks(MINIGAME, id -> 105, expires - 601));
+		assertEquals(1, TravelCooldowns.remainingTicks(MINIGAME, id -> 105, expires - 600));
+		assertEquals(0, TravelCooldowns.remainingTicks(MINIGAME, id -> 105, expires));
+		assertEquals(100, TravelCooldowns.remainingTicks(HOME, id -> 96, expires));
+	}
+
+	@Test
+	public void aCheaperArrivalWithASpentTimerCannotHideALaterReadyArrival()
+	{
+		CollisionMap map = mock(CollisionMap.class);
+		when(map.getRegionPlaneCounts(anyInt())).thenReturn((byte) 4);
+		VisitedTiles visited = new VisitedTiles(map);
+		NodeGraph graph = new NodeGraph(16, null, TravelCooldowns.EMPTY);
+		int start = graph.createStart(START);
+		int tile = WorldPointUtil.packWorldPoint(3200, 3260, 0);
+		Transport shortcut = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_MINIGAME)
+			.varPlayers("888@20").destination(tile).duration(10).build();
+		int quick = graph.createTransport(shortcut, start, 0, true, TravelCooldowns.timer(shortcut));
+		int slow = graph.createTile(tile, start, true, 0);
+		assertTrue(graph.cost(quick) < graph.cost(slow));
+		visited.set(quick, graph);
+		assertFalse(visited.get(slow, graph));
+		int earlyMenu = graph.createAbstract(AbstractNodeKind.GLOBAL_TELEPORTS_NORMAL, quick, true, 0);
+		visited.set(earlyMenu, graph);
+		assertFalse(visited.abstractSettled(AbstractNodeKind.GLOBAL_TELEPORTS_NORMAL, slow, graph));
+		int directMenu = graph.createAbstract(AbstractNodeKind.GLOBAL_TELEPORTS_NORMAL, slow, true, 0);
+		assertEquals(0, graph.getPathSteps(graph.createTransport(shortcut, directMenu, 0, true, TravelCooldowns.timer(shortcut)))
+			.get(2).getWaitTicks());
+		int wait = graph.createTransport(shortcut, earlyMenu, -200, true, TravelCooldowns.timer(shortcut));
+		assertEquals(2000, graph.getPathSteps(wait).get(2).getWaitTicks());
+		assertEquals(CostUnits.fromTicks(2000), graph.cost(wait) - graph.cost(earlyMenu));
+	}
+
+	@Test
+	public void coolingHomeAndMinigameTeleportsCompeteWithWalkingWhileOtherGatesStillApply()
+	{
+		checkLiveTimer(TransportType.TELEPORTATION_MINIGAME, VarPlayerID.SLUG2_REGIONUID, 20,
+			WorldPointUtil.packWorldPoint(2442, 3093, 0), WorldPointUtil.packWorldPoint(2444, 3093, 0),
+			WorldPointUtil.packWorldPoint(3222, 3218, 0));
+		checkLiveTimer(TransportType.TELEPORTATION_SPELL, VarPlayerID.AIDE_TELE_TIMER, 30,
+			WorldPointUtil.packWorldPoint(3221, 3218, 0), WorldPointUtil.packWorldPoint(3223, 3218, 0),
+			WorldPointUtil.packWorldPoint(2662, 3305, 0));
+	}
+
+	private void checkLiveTimer(TransportType type, int variable, int minutes, int landing, int nearby, int distant)
+	{
+		Client client = mock(Client.class);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(client.getClientThread()).thenReturn(Thread.currentThread());
+		// The real varplayer stores integer epoch minutes. Keep the live wait between 12 and 72 seconds.
+		long now = System.currentTimeMillis();
+		int lastUse = (int) (now / 60000) - minutes + (now % 60000 < 48000 ? 1 : 2);
+		when(client.getVarpValue(variable)).thenReturn(lastUse);
+		TypeOverrides.only(type);
+		try
+		{
+			PathfinderConfig config = new TestPathfinderConfig(client, new ShortestPathConfig() { }, QuestState.NOT_STARTED, false, false)
+				.copyForPlanning();
+			config.setPlanningMode(false);
+			config.setBypassItemPossession(false);
+			config.refresh();
+			for (Transport row : config.getUsableTeleports(false))
+			{
+				assertNotEquals("Barbarian Assault Minigame Teleport", row.getDisplayInfo());
+				if ("Lumbridge Home Teleport".equals(row.getDisplayInfo())) assertEquals(23, row.getDuration());
+			}
+			Set<Integer> targets = Set.of(landing);
+			SearchHeuristic heuristic = SearchHeuristic.buildWithField(config, DistanceField.build(config, targets));
+			assertNotNull(heuristic);
+			for (int start : new int[]{nearby, distant})
+			{
+				int cost = -1;
+				for (SearchHeuristic order : new SearchHeuristic[]{null, heuristic})
+				{
+					Pathfinder search = new Pathfinder(config, start, targets, Integer.MAX_VALUE, order);
+					search.run();
+					assertTrue(search.getResult().isReached());
+					int wait = search.getPath().stream().mapToInt(PathStep::getWaitTicks).sum();
+					assertEquals("wrong choice for " + type + " from " + start, start == distant, wait > 0);
+					assertTrue(wait <= 120);
+					if (cost >= 0) assertEquals(cost, search.getResult().getTotalCost());
+					cost = search.getResult().getTotalCost();
+				}
+			}
+		}
+		finally
+		{
+			TypeOverrides.clear();
+		}
+	}
+
+	@Test
 	public void bothSearchQueuesKeepTheReturnRoutePlayableAndCanUseARechargedTimer()
 	{
 		Client client = mock(Client.class);
@@ -48,7 +143,7 @@ public class TravelCooldownsTest
 			config.refresh();
 			Set<Integer> target = Set.of(WorldPointUtil.packWorldPoint(2442, 3093, 0));
 			int start = WorldPointUtil.packWorldPoint(2609, 3114, 0);
-			for (int ticks : new int[]{0, 2000})
+			for (int ticks : new int[]{0, 1990, 2000})
 			{
 				PathStep journey = used(new Transport.TransportBuilder().type(TransportType.BOAT).duration(ticks).build());
 				TravelCooldowns outward = new TravelCooldowns(null, List.of(ORIGIN, used(MINIGAME), journey));
@@ -61,8 +156,11 @@ public class TravelCooldownsTest
 					Pathfinder search = new Pathfinder(returning, start, target, Integer.MAX_VALUE, order);
 					search.run();
 					assertTrue(search.getResult().isReached());
-					assertEquals(ticks == 2000, search.getPath().stream().anyMatch(step -> step.getTransport() != null
+					assertEquals(ticks > 0, search.getPath().stream().anyMatch(step -> step.getTransport() != null
 						&& step.getTransport().getType() == TransportType.TELEPORTATION_MINIGAME));
+					int wait = search.getPath().stream().mapToInt(PathStep::getWaitTicks).sum();
+					assertEquals(ticks == 1990 ? 10 : 0, wait);
+					if (ticks > 0) assertEquals(CostUnits.fromTicks(23 + wait), search.getResult().getTotalCost());
 					int cost = search.getResult().getTotalCost();
 					if (expectedCost >= 0) assertEquals(expectedCost, cost);
 					expectedCost = cost;

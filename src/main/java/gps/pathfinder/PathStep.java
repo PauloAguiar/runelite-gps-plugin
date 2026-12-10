@@ -17,11 +17,18 @@ import gps.transport.Transport;
     private final boolean walking;
     private final transient Transport transport;
 
+    /** Time spent at the departure tile before the incoming transport became available. */
+    private final int waitTicks;
+
+    public PathStep(int packed, boolean bank, int cost, boolean walking, Transport transport) {
+        this(packed, bank, cost, walking, transport, 0);
+    }
+
     public static final int UNKNOWN_COST = -1;
 
     public PathStep(int packedPosition, boolean bankVisited, int cost) { this(packedPosition, bankVisited, cost, false, null); }
 
-    public PathStep withState(boolean bank, int newCost) { return new PathStep(packedPosition, bank, newCost, walking, transport); }
+    public PathStep withState(boolean bank, int newCost) { return new PathStep(packedPosition, bank, newCost, walking, transport, waitTicks); }
 
     public PathStep(int packedPosition, boolean bankVisited) { this(packedPosition, bankVisited, UNKNOWN_COST); }
 

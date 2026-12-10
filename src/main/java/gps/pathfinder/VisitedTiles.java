@@ -2,15 +2,16 @@ package gps.pathfinder;
 
 import static net.runelite.api.Constants.REGION_SIZE;
 
-import gps.*;
+import java.util.Arrays;
+import static gps.WorldPointUtil.*;
 
 public class VisitedTiles {
     private final SplitFlagMap.RegionExtent regionExtents;
-    private final int widthInclusive;
 
-    private final VisitedRegion[] visitedRegionsWithoutBank;
-    private final VisitedRegion[] visitedRegionsWithBank;
+    private final long[][] visitedRegionsWithoutBank;
+    private final long[][] visitedRegionsWithBank;
     private final CollisionMap map;
+    private CooldownFrontier timed;
     // Abstract nodes are visited separately from tile nodes because they represent
     // global search states, not map positions.
     private final boolean[] abstractVisitedWithoutBank = new boolean[AbstractNodeKind.values().length];
@@ -19,51 +20,57 @@ public class VisitedTiles {
     public VisitedTiles(CollisionMap map) {
         this.map = map;
         regionExtents = SplitFlagMap.getRegionExtents();
-        widthInclusive = regionExtents.getWidth() + 1;
-        int heightInclusive = regionExtents.getHeight() + 1;
-
-        visitedRegionsWithoutBank = new VisitedRegion[widthInclusive * heightInclusive];
-        visitedRegionsWithBank = new VisitedRegion[widthInclusive * heightInclusive];
+        visitedRegionsWithoutBank = new long[regionExtents.regionCount()][];
+        visitedRegionsWithBank = new long[regionExtents.regionCount()][];
     }
 
     public boolean get(int packedPoint, boolean bankVisited) {
-        int x = WorldPointUtil.unpackWorldX(packedPoint);
-        int y = WorldPointUtil.unpackWorldY(packedPoint);
-        int plane = WorldPointUtil.unpackWorldPlane(packedPoint);
-        return get(x, y, plane, bankVisited);
+        return get(unpackWorldX(packedPoint), unpackWorldY(packedPoint), unpackWorldPlane(packedPoint), bankVisited);
     }
 
     public boolean get(int x, int y, int plane, boolean bankVisited) {
-        VisitedRegion[] visitedRegions = bankVisited ? visitedRegionsWithBank : visitedRegionsWithoutBank;
-        int regionIndex = getRegionIndex(x / REGION_SIZE, y / REGION_SIZE);
+        long[][] visitedRegions = bankVisited ? visitedRegionsWithBank : visitedRegionsWithoutBank;
+        int regionIndex = regionExtents.forTile(x, y);
         if (regionIndex < 0 || regionIndex >= visitedRegions.length) {
             return true; // Region is out of bounds; report that it's been visited to avoid exploring it
             // further
         }
 
-        VisitedRegion region = visitedRegions[regionIndex];
-        if (region == null) return false;
-
-        return region.get(x % REGION_SIZE, y % REGION_SIZE, plane);
+        long[] region = visitedRegions[regionIndex];
+        // An unknown region is unexplored. A missing plane in a known region is out of bounds.
+        return region != null && (plane >= region.length / REGION_SIZE || (region[row(y, plane)] & (1L << (x % REGION_SIZE))) != 0);
     }
 
     public boolean set(int packedPoint, boolean bankVisited) {
-        int x = WorldPointUtil.unpackWorldX(packedPoint);
-        int y = WorldPointUtil.unpackWorldY(packedPoint);
-        int plane = WorldPointUtil.unpackWorldPlane(packedPoint);
-        return set(x, y, plane, bankVisited);
+        return set(unpackWorldX(packedPoint), unpackWorldY(packedPoint), unpackWorldPlane(packedPoint), bankVisited);
     }
 
     public boolean get(int id, NodeGraph graph) {
-        if (graph.isTile(id)) return get(graph.packedPosition(id), graph.bankVisited(id));
-        return getAbstract(graph.abstractKind(id), graph.bankVisited(id));
+        boolean bank = graph.bankVisited(id);
+        if (graph.isTile(id)) {
+            if (get(graph.packedPosition(id), bank)) return true;
+        }
+        else if (getAbstract(graph.abstractKind(id), bank)) return true;
+        return timed != null && timed.dominated(graph.packedPosition(id), graph.isTile(id) ? null : graph.abstractKind(id),
+            bank, graph.cost(id), graph.cooldowns(id), graph);
     }
 
     public boolean getAbstract(AbstractNodeKind abstractKind, boolean bankVisited) {
         return bankVisited ? abstractVisitedWithBank[abstractKind.ordinal()] : abstractVisitedWithoutBank[abstractKind.ordinal()];
     }
 
+    boolean abstractSettled(AbstractNodeKind kind, int tileNode, NodeGraph graph) {
+        boolean bank = graph.bankVisited(tileNode);
+        return getAbstract(kind, bank) || (timed != null && timed.dominated(0, kind, bank, graph.cost(tileNode),
+            graph.cooldowns(tileNode), graph));
+    }
+
     public boolean set(int id, NodeGraph graph) {
+        if (graph.cooldowns(id) != 0) {
+            if (timed == null) timed = new CooldownFrontier();
+            timed.record(id, graph);
+            return true;
+        }
         if (graph.isTile(id)) return set(graph.packedPosition(id), graph.bankVisited(id));
 
         AbstractNodeKind abstractKind = graph.abstractKind(id);
@@ -77,79 +84,39 @@ public class VisitedTiles {
     }
 
     public boolean set(int x, int y, int plane, boolean bankVisited) {
-        int regionIndex = getRegionIndex(x / REGION_SIZE, y / REGION_SIZE);
+        int regionIndex = regionExtents.forTile(x, y);
         if (regionIndex < 0 || regionIndex >= visitedRegionsWithoutBank.length) {
             return false; // Region is out of bounds; report that it's been visited to avoid exploring it
             // further
         }
 
-        if (bankVisited) {
-            boolean unique = setInRegion(visitedRegionsWithBank, regionIndex, x, y, plane);
-            // A banked tile dominates the equivalent unbanked tile, so populate both
-            // buckets.
-            setInRegion(visitedRegionsWithoutBank, regionIndex, x, y, plane);
-            return unique;
-        }
-
-        return setInRegion(visitedRegionsWithoutBank, regionIndex, x, y, plane);
+        // A banked tile also dominates its unbanked counterpart.
+        boolean unique = setInRegion(visitedRegionsWithoutBank, regionIndex, x, y, plane);
+        return bankVisited ? setInRegion(visitedRegionsWithBank, regionIndex, x, y, plane) : unique;
     }
 
-    private boolean setInRegion(VisitedRegion[] visitedRegions, int regionIndex, int x, int y, int plane) {
-        VisitedRegion region = visitedRegions[regionIndex];
+    // One 64-bit word per row of tiles on a plane.
+    private static int row(int y, int plane) { return plane * REGION_SIZE + y % REGION_SIZE; }
+
+    private boolean setInRegion(long[][] visitedRegions, int regionIndex, int x, int y, int plane) {
+        long[] region = visitedRegions[regionIndex];
         if (region == null) {
-            region = new VisitedRegion(map.getRegionPlaneCounts(regionIndex));
+            region = new long[map.getRegionPlaneCounts(regionIndex) * REGION_SIZE];
             visitedRegions[regionIndex] = region;
         }
-        return region.set(x % REGION_SIZE, y % REGION_SIZE, plane);
+        if (plane >= region.length / REGION_SIZE) return false;
+        int row = row(y, plane);
+        long bit = 1L << (x % REGION_SIZE);
+        boolean unique = (region[row] & bit) == 0;
+        region[row] |= bit;
+        return unique;
     }
 
     public void clear() {
-        for (int i = 0; i < visitedRegionsWithoutBank.length; ++i) {
-            visitedRegionsWithoutBank[i] = null;
-            visitedRegionsWithBank[i] = null;
-        }
-        for (int i = 0; i < abstractVisitedWithoutBank.length; i++) {
-            abstractVisitedWithoutBank[i] = false;
-            abstractVisitedWithBank[i] = false;
-        }
-    }
-
-    private int getRegionIndex(int regionX, int regionY) {
-        return (regionX - regionExtents.minX) + (regionY - regionExtents.minY) * widthInclusive;
-    }
-
-    private static class VisitedRegion {
-        // This assumes a row is at most 64 tiles and fits in a long
-        private final long[] planes;
-        private final byte planeCount;
-
-        VisitedRegion(byte planeCount) {
-            this.planeCount = planeCount;
-            this.planes = new long[planeCount * REGION_SIZE];
-        }
-
-        // Sets a tile as visited in the tile bitset
-        // Returns true if the tile is unique and hasn't been seen before or false if it
-        // was seen before
-        public boolean set(int x, int y, int plane) {
-            if (plane >= planeCount)
-                // Plane is out of bounds; report that it has been visited to avoid further
-                // exploration
-                return false;
-            int index = y + plane * REGION_SIZE;
-            boolean unique = (planes[index] & (1L << x)) == 0;
-            planes[index] |= 1L << x;
-            return unique;
-        }
-
-        public boolean get(int x, int y, int plane) {
-            if (plane >= planeCount)
-                // This check is necessary since we check visited tiles before checking the
-                // collision map, e.g. the node
-                // at (2816, 3455, 1) will check its neighbour to the north which is in a new
-                // region with no plane = 1
-                return true;
-            return (planes[y + plane * REGION_SIZE] & (1L << x)) != 0;
-        }
+        timed = null;
+        Arrays.fill(visitedRegionsWithoutBank, null);
+        Arrays.fill(visitedRegionsWithBank, null);
+        Arrays.fill(abstractVisitedWithoutBank, false);
+        Arrays.fill(abstractVisitedWithBank, false);
     }
 }

@@ -33,17 +33,23 @@ public final class RoundTripItems {
     private final BankPickupRequirements spells;
 
     public RoundTripItems(Client client, Item[] bankItems) {
-        this(BankPickupRequirements.collectPlayerItems(client), bankItems, client::getVarbitValue, client);
+        this(client, bankItems, Map.of());
+    }
+
+    public RoundTripItems(Client client, Item[] bankItems, Map<Integer, Integer> checked) {
+        this(BankPickupRequirements.collectPlayerItems(client), bankItems, client::getVarbitValue, client, checked);
     }
 
     public RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit) {
-        this(carried, bankItems, readVarbit, null);
+        this(carried, bankItems, readVarbit, null, Map.of());
     }
 
-    private RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit, Client client) {
+    private RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit, Client client, Map<Integer, Integer> checked) {
         spells = new BankPickupRequirements(new HashMap<>(carried), client, bankItems);
-        carried.forEach((id, count) -> heldUses.put(id, (long) count * PER_COPY.getOrDefault(id, 1)));
+        carried.forEach((id, count) -> heldUses.put(id, CheckedCharges.tracked(id) ? (long) checked.getOrDefault(id, 0)
+            : (long) count * PER_COPY.getOrDefault(id, 1)));
         BankPickupRequirements.addItems(bank, bankItems);
+        bank.keySet().removeIf(CheckedCharges::tracked); // a banked copy has no verified balance
         for (int id = 5672; id <= 5684; id++) balances.put(id, readVarbit.applyAsInt(id));
         for (int id : new int[]{6056, 6035, 1574}) balances.put(id, readVarbit.applyAsInt(id));
         balances.put(BOOKOFSCROLLS_WATSON_LOWBITS, readVarbit.applyAsInt(BOOKOFSCROLLS_WATSON_HIGHBITS) * 256
@@ -121,7 +127,7 @@ public final class RoundTripItems {
             }
             heldUses.put(id, held - 1);
             // No readable per-copy balance for this device. Avoid promising a second charge.
-            if (!PER_COPY.containsKey(id)) for (int variant : ids)
+            if (!CheckedCharges.tracked(id) && !PER_COPY.containsKey(id)) for (int variant : ids)
                 if (variant != HG_QUETZALWHISTLE_PERFECTED_INFINITE) unmeasuredUsed.add(variant);
         }
         return null;

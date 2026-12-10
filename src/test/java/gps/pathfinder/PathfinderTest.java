@@ -60,6 +60,7 @@ public class PathfinderTest
 	@Mock
 	ShortestPathConfig config;
 	private PathfinderConfig pathfinderConfig;
+	private Map<Integer, Integer> checkedCharges = Map.of();
 
 	@After
 	public void clearTypeOverrides()
@@ -908,7 +909,8 @@ public class PathfinderTest
 	{
 
 		// Setup whistle in inventory
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 
 		// With whistle cost threshold, platform should be preferred
 		when(config.costQuetzalWhistle()).thenReturn(10);
@@ -932,7 +934,8 @@ public class PathfinderTest
 	{
 
 		// Setup whistle in inventory
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 
 		// Even with zero additional whistle cost
 		when(config.costQuetzalWhistle()).thenReturn(0);
@@ -994,7 +997,8 @@ public class PathfinderTest
 	public void testQuetzalWhistleCostBoundary()
 	{
 
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 		int nearAldarinPlatform = WorldPointUtil.packWorldPoint(1390, 2901, 0); // 1 tile away
 		int hunterGuild = WorldPointUtil.packWorldPoint(1585, 3053, 0);
 
@@ -1022,7 +1026,8 @@ public class PathfinderTest
 	public void testWhistleUsedFromFarAway()
 	{
 
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 		// Zero differential so the whistle is clearly the cheapest option
 		when(config.costQuetzalWhistle()).thenReturn(0);
 		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY);
@@ -1055,7 +1060,8 @@ public class PathfinderTest
 	{
 		when(config.costConsumableTeleportationItems()).thenReturn(6);
 		when(config.costQuetzalWhistle()).thenReturn(0);
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY);
 
 		int nearAldarin = WorldPointUtil.packWorldPoint(1390, 2901, 0);
@@ -1562,7 +1568,7 @@ public class PathfinderTest
 		when(client.getClientThread()).thenReturn(Thread.currentThread());
 		when(client.getBoostedSkillLevel(any(Skill.class))).thenReturn(skillLevel);
 		when(config.useTeleportationItems()).thenReturn(useTeleportationItems);
-
+		pathfinderConfig.setCheckedCharges(checkedCharges);
 		pathfinderConfig.refresh();
 	}
 

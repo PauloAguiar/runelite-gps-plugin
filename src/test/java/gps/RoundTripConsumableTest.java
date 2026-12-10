@@ -293,17 +293,52 @@ public class RoundTripConsumableTest
 			.filter(row -> row.getType() == TransportType.QUETZAL_WHISTLE).findFirst().orElseThrow();
 		PathStep step = new PathStep(whistle.getDestination(), false, 4, false, whistle);
 		RoundTripItems finite = new RoundTripItems(Map.of(HG_QUETZALWHISTLE_BASIC, 1), null, id -> 0);
-		assertNull(finite.spend(List.of(step)));
+		assertNotNull(finite.spend(List.of(step)));
 		assertFalse(finite.available(whistle, false));
 		RoundTripItems upgraded = new RoundTripItems(Map.of(HG_QUETZALWHISTLE_BASIC, 1),
 			items(HG_QUETZALWHISTLE_PERFECTED_INFINITE), id -> 0);
-		assertNull(upgraded.spend(List.of(step)));
+		assertNotNull(upgraded.spend(List.of(step)));
 		assertNull(upgraded.spend(Collections.nCopies(3, step), true));
 		assertEquals(Map.of(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1), upgraded.pickups());
 		RoundTripItems banked = new RoundTripItems(Map.of(), new Item[]{new Item(HG_QUETZALWHISTLE_BASIC, 1),
 			new Item(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1)}, id -> 0);
 		assertNull(banked.spend(Collections.nCopies(3, step), true));
 		assertEquals(upgraded.pickups(), banked.pickups());
+	}
+
+	@Test
+	public void measuredWhistleFundsExactlyItsReportedUsesAndUnmeasuredCopiesStayInPlanning() {
+		TypeOverrides.only(TransportType.QUETZAL_WHISTLE);
+		when(bag.getItems()).thenReturn(items(HG_QUETZALWHISTLE_BASIC));
+		PathfinderConfig routes = live.copyForPlanning();
+		routes.setPlanningMode(false);
+		routes.setBypassItemPossession(false);
+		Transport whistle = Arrays.stream(live.getAllTransports())
+			.filter(row -> "Quetzal whistle: Hunter Guild".equals(row.getDisplayInfo())).findFirst().orElseThrow();
+		PathStep step = new PathStep(whistle.getDestination(), false, 4, false, whistle);
+		for (int count : new int[]{-1, 0, 2, 1}) {
+			Map<Integer, Integer> checked = count < 0 ? Map.of() : Map.of(HG_QUETZALWHISTLE_BASIC, count);
+			live.setCheckedCharges(checked);
+			routes.refresh();
+			List<Transport> usable = Arrays.asList(routes.getUsableTeleports(false));
+			assertEquals("Hunter Guild with " + count + " known charges", count > 0, usable.contains(whistle));
+			assertFalse("Charges alone cannot unlock an unbuilt landing site", usable.stream()
+				.anyMatch(row -> "Quetzal whistle: Cam Torum".equals(row.getDisplayInfo())));
+			assertEquals(count > 0 ? MethodAvailability.AVAILABLE : MethodAvailability.LOCKED,
+				routes.getMethodAvailability().get(whistle.method()));
+			RoundTripItems supply = new RoundTripItems(client, items(HG_QUETZALWHISTLE_BASIC), checked);
+			for (int use = 0; use < count; use++) assertNull(supply.spend(List.of(step)));
+			assertFalse(supply.available(whistle, true));
+		}
+		live.setCheckedCharges(Map.of(HG_QUETZALWHISTLE_BASIC, 0));
+		Item[] alternatives = {new Item(HG_QUETZALWHISTLE_BASIC, 1), new Item(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1)};
+		live.setBankSnapshot(alternatives);
+		routes.setConsiderBank(true);
+		routes.refresh();
+		assertEquals(MethodAvailability.IN_BANK, routes.getMethodAvailability().get(whistle.method()));
+		var pickup = new gps.transport.BankPickupRequirements(client, alternatives, routes);
+		assertEquals(Map.of(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1), pickup.pickupsFor(whistle, 100));
+
 	}
 
 	@Test
@@ -337,6 +372,32 @@ public class RoundTripConsumableTest
 	private static Item[] items(int id)
 	{
 		return new Item[]{new Item(id, 1)};
+	}
+
+	@Test
+	public void bankAwareRoundTripIncludesTheLiveHomeWaitInItsActualEta() throws Exception
+	{
+		TypeOverrides.only(TransportType.TELEPORTATION_SPELL, TransportType.TELEPORTATION_ITEM);
+		long now = System.currentTimeMillis();
+		int minute = (int) (now / 60000L);
+		when(client.getVarpValue(net.runelite.api.gameval.VarPlayerID.AIDE_TELE_TIMER))
+			.thenReturn(minute - 30 + (now % 60000 < 48000 ? 1 : 2));
+		live.setBankSnapshot(items(RING_ONE));
+		int lumbridge = WorldPointUtil.packWorldPoint(3221, 3218, 0);
+		List<RouteOption> routes = loops(CASTLE_WARS, lumbridge, OWNED_WITH_BANK);
+		RouteOption loop = routes.stream().filter(route -> uses(route, "Lumbridge Home Teleport") == 1
+			&& uses(route, "Ring of dueling") == 1).findFirst().orElseThrow();
+		assertTrue(loop.isViaBank());
+		assertTrue(loop.isRoundTrip());
+		assertTrue(loop.getPath().stream().mapToInt(PathStep::getWaitTicks).sum() > 0);
+		int expected = 0;
+		for (int i = 1; i < loop.getPath().size(); i++)
+		{
+			PathStep step = loop.getPath().get(i);
+			expected += step.getTransport() == null ? WorldPointUtil.distanceBetween(loop.getPath().get(i - 1).getPackedPosition(), step.getPackedPosition())
+				: 2 * (step.getTransport().getDuration() + step.getWaitTicks());
+		}
+		assertEquals(expected, loop.getRawCost());
 	}
 
 	@Test
