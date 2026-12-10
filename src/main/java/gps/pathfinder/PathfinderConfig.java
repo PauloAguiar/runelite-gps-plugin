@@ -232,14 +232,6 @@ import static gps.transport.TransportType.*;
      * requirements — 56 Magic and Pandemonium. With it, any mooring can host an embark. */
     private boolean assumeSummonBoat;
 
-    private static final int[][] BOAT_VARBITS = {
-        {VarbitID.SAILING_BOAT_1_OWNED, VarbitID.SAILING_BOAT_1_PORT, VarbitID.SAILING_BOAT_1_NAME_2},
-        {VarbitID.SAILING_BOAT_2_OWNED, VarbitID.SAILING_BOAT_2_PORT, VarbitID.SAILING_BOAT_2_NAME_2},
-        {VarbitID.SAILING_BOAT_3_OWNED, VarbitID.SAILING_BOAT_3_PORT, VarbitID.SAILING_BOAT_3_NAME_2},
-        {VarbitID.SAILING_BOAT_4_OWNED, VarbitID.SAILING_BOAT_4_PORT, VarbitID.SAILING_BOAT_4_NAME_2},
-        {VarbitID.SAILING_BOAT_5_OWNED, VarbitID.SAILING_BOAT_5_PORT, VarbitID.SAILING_BOAT_5_NAME_2},
-    };
-
     /** The moorings that may host an embark under the boat-location gate, or empty when the
      * gate stands down (summon assumed, or no boat seen) — leg synthesis must offer these. */
     public Set<Integer> gatedBoatMoorings() { return boatSeen && !assumeSummonBoat ? boatMoorings : Set.of(); }
@@ -247,12 +239,10 @@ import static gps.transport.TransportType.*;
     private void refreshBoatLocations() {
         Set<Integer> moorings = new HashSet<>();
         boolean seen = false;
-        for (var boat : BOAT_VARBITS) {
-            // The owned varbit alone is unreliable (Where's My Boat's field lesson); a set
-            // name descriptor also proves ownership, and covers Port Sarim's port id 0.
-            if (client.getVarbitValue(boat[0]) <= 0 && client.getVarbitValue(boat[2]) <= 0) continue;
+        for (var boat : SailingPorts.BoatSlot.ALL) {
+            if (!boat.owned(client)) continue;
             seen = true;
-            moorings.addAll(SailingPorts.portMoorings(client.getVarbitValue(boat[1])));
+            moorings.addAll(SailingPorts.portMoorings(boat.port(client)));
         }
         boatSeen = seen;
         boatStateFresh = true;

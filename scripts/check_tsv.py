@@ -35,7 +35,10 @@ import glob
 # ---------------------------------------------------------------------------
 # Constants matching TransportRecord.Fields and destination TSV headers
 # ---------------------------------------------------------------------------
+BOAT_SLOT_FIELDS = {"owned", "port", "namePrefix", "nameDescriptor", "nameNoun", "hull"}
+
 KNOWN_COLUMNS = {
+    *BOAT_SLOT_FIELDS, "slot",
     "Origin",
     "Destination",
     "menuOption menuTarget objectID",
@@ -261,6 +264,8 @@ def validate_plane(value):
 
 # Map column name → validator function
 COLUMN_VALIDATORS = {
+    **dict.fromkeys(BOAT_SLOT_FIELDS, validate_integer),
+    "slot": validate_integer,
     "x":                validate_integer,
     "y":                validate_integer,
     "plane":            validate_plane,

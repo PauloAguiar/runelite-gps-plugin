@@ -2,7 +2,10 @@ package gps;
 
 import java.io.*;
 import java.util.*;
-import java.util.*;
+import java.util.stream.Collectors;
+import net.runelite.api.Client;
+
+import static gps.transport.parser.TsvParser.resourceRows;
 
 /**
  * The game's boat-location registry: SAILING_BOAT_N_PORT varbit values joined to this
@@ -14,7 +17,32 @@ public final class SailingPorts {
     public static final int PORT_CAPSIZED = 254;
     public static final int PORT_BOTTLED = 255;
 
-    private static volatile SailingPorts instance;
+    /** The per-boat fields used by both the berth display and the route planner. */
+    public static final class BoatSlot {
+        public static final List<BoatSlot> ALL = resourceRows("/sailing-boat-slots.tsv").stream()
+            .map(BoatSlot::new).collect(Collectors.toUnmodifiableList());
+        static final Set<Integer> TRACKED = ALL.stream().flatMapToInt(slot -> Arrays.stream(slot.fields))
+            .boxed().collect(Collectors.toUnmodifiableSet());
+
+        final int number;
+        private final int[] fields;
+
+        private BoatSlot(String[] row) {
+            number = Integer.parseInt(row[0]);
+            fields = Arrays.stream(row, 1, row.length).mapToInt(Integer::parseInt).toArray();
+        }
+
+        // A named boat still belongs to the player when the owned flag lags, even in port 0.
+        public boolean owned(Client client) { return client.getVarbitValue(fields[0]) > 0 || namePart(client, 1) > 0; }
+
+        public int port(Client client) { return client.getVarbitValue(fields[1]); }
+
+        int namePart(Client client, int part) { return client.getVarbitValue(fields[2 + part]); }
+
+        BoatHull hull(Client client) { return BoatHull.fromVarbit(client.getVarbitValue(fields[5])); }
+    }
+
+    private static final SailingPorts PORTS = new SailingPorts();
 
     private final Map<Integer, String> names = new HashMap<>();
     /** Packed mooring land tiles per port id; first entry is the primary berth. */
@@ -37,25 +65,13 @@ public final class SailingPorts {
         }
     }
 
-    private static SailingPorts get() {
-        SailingPorts loaded = instance;
-        if (loaded == null) {
-            synchronized (SailingPorts.class) {
-                loaded = instance;
-                if (loaded == null) instance = loaded = new SailingPorts();
-            }
-        }
-        return loaded;
-    }
-
     /** Packed mooring land tiles of the port, empty for capsized/bottled/unknown ids. */
-    public static List<Integer> portMoorings(int portId) { return get().moorings.getOrDefault(portId, List.of()); }
+    public static List<Integer> portMoorings(int portId) { return PORTS.moorings.getOrDefault(portId, List.of()); }
 
     /** Display name for a port id; capsized/bottled and unknown ids get honest fallbacks. */
     public static String portName(int portId) {
         if (portId == PORT_CAPSIZED) return "capsized";
         if (portId == PORT_BOTTLED) return "in a bottle";
-        String name = get().names.get(portId);
-        return name != null ? name : "port " + portId;
+        return PORTS.names.getOrDefault(portId, "port " + portId);
     }
 }

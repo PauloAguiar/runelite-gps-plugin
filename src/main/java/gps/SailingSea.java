@@ -310,36 +310,51 @@ import static gps.transport.TransportType.*;
         return cost >= 0 ? cost : boxDistance(sea, start, goal, 600);
     }
 
+    /** Identical bounds and passable moves for estimating a sea leg and drawing its track. */
+    private static final class SearchBox {
+        private final SailingSea sea;
+        final int west, south, width, height, start, goal;
+
+        SearchBox(SailingSea sea, int from, int to, int margin) {
+            this.sea = sea;
+            int startX = from % sea.width, goalX = to % sea.width;
+            int startY = from / sea.width, goalY = to / sea.width;
+            west = Math.max(0, Math.min(startX, goalX) - margin);
+            south = Math.max(0, Math.min(startY, goalY) - margin);
+            // Clamp the padding before adding it: MAX_VALUE requests the full ocean.
+            width = Math.min(sea.width - 1, Math.max(startX, goalX) + Math.min(margin, sea.width)) - west + 1;
+            height = Math.min(sea.height - 1, Math.max(startY, goalY) + Math.min(margin, sea.height)) - south + 1;
+            start = (startY - south) * width + startX - west;
+            goal = (goalY - south) * width + goalX - west;
+        }
+
+        int neighbour(int x, int y, int[] move) {
+            int nx = x + move[0], ny = y + move[1];
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height
+                || !bit(sea, west + nx, south + ny) || obstacleAtGrid(sea, west + nx, south + ny)
+                || knightBlocked(sea, west + x, south + y, move[0], move[1])) return -1;
+            return ny * width + nx;
+        }
+    }
+
     /** Box-bounded Dijkstra cost from start to goal grid index, or -1 when unconnected. */
     private static int boxDistance(SailingSea sea, int start, int goal, int margin) {
-        int x0 = Math.max(0, Math.min(start % sea.width, goal % sea.width) - margin);
-        int y0 = Math.max(0, Math.min(start / sea.width, goal / sea.width) - margin);
-        int x1 = Math.min(sea.width - 1, Math.max(start % sea.width, goal % sea.width) + margin);
-        int y1 = Math.min(sea.height - 1, Math.max(start / sea.width, goal / sea.width) + margin);
-        int boxWidth = x1 - x0 + 1;
-        int boxHeight = y1 - y0 + 1;
-        var dist = new int[boxWidth * boxHeight];
+        SearchBox box = new SearchBox(sea, start, goal, margin);
+        var dist = new int[box.width * box.height];
         Arrays.fill(dist, Integer.MAX_VALUE);
-        int boxStart = (start / sea.width - y0) * boxWidth + (start % sea.width - x0);
-        int boxGoal = (goal / sea.width - y0) * boxWidth + (goal % sea.width - x0);
         var queue = new LongHeap();
-        dist[boxStart] = 0;
-        queue.push(boxStart);
+        dist[box.start] = 0;
+        queue.push(box.start);
         while (!queue.isEmpty()) {
             long head = queue.pop();
             int index = (int) (head & 0xFFFFFFFFL);
             if ((int) (head >>> 32) > dist[index]) continue;
-            if (index == boxGoal) return dist[index];
-            int x = index % boxWidth;
-            int y = index / boxWidth;
+            if (index == box.goal) return dist[index];
+            int x = index % box.width;
+            int y = index / box.width;
             for (var move : MOVES) {
-                int nx = x + move[0];
-                int ny = y + move[1];
-                if (nx < 0 || ny < 0 || nx >= boxWidth || ny >= boxHeight || !bit(sea, x0 + nx, y0 + ny)
-                    || obstacleAtGrid(sea, x0 + nx, y0 + ny) || knightBlocked(sea, x0 + x, y0 + y, move[0], move[1])) {
-                    continue;
-                }
-                int next = ny * boxWidth + nx;
+                int next = box.neighbour(x, y, move);
+                if (next < 0) continue;
                 if (dist[index] + move[2] < dist[next]) {
                     dist[next] = dist[index] + move[2];
                     queue.push((long) dist[next] << 32 | next);
@@ -688,46 +703,33 @@ import static gps.transport.TransportType.*;
     }
 
     private static int[] computeSeaPathInBox(SailingSea sea, int start, int goal, int margin) {
-        int x0 = margin >= sea.width ? 0 : Math.max(0, Math.min(start % sea.width, goal % sea.width) - margin);
-        int y0 = margin >= sea.height ? 0 : Math.max(0, Math.min(start / sea.width, goal / sea.width) - margin);
-        int x1 = margin >= sea.width ? sea.width - 1 : Math.min(sea.width - 1, Math.max(start % sea.width, goal % sea.width) + margin);
-        int y1 = margin >= sea.height ? sea.height - 1 : Math.min(sea.height - 1, Math.max(start / sea.width, goal / sea.width) + margin);
-        int boxWidth = x1 - x0 + 1;
-        int boxHeight = y1 - y0 + 1;
-        var dist = new int[boxWidth * boxHeight];
-        var parent = new int[boxWidth * boxHeight];
+        SearchBox box = new SearchBox(sea, start, goal, margin);
+        var dist = new int[box.width * box.height];
+        var parent = new int[box.width * box.height];
         Arrays.fill(dist, Integer.MAX_VALUE);
         Arrays.fill(parent, -1);
-        int boxStart = (start / sea.width - y0) * boxWidth + (start % sea.width - x0);
-        int boxGoal = (goal / sea.width - y0) * boxWidth + (goal % sea.width - x0);
-        byte[] shore = shoreDistances(sea, x0, y0, boxWidth, boxHeight);
-        var parentMove = new byte[boxWidth * boxHeight];
+        byte[] shore = shoreDistances(sea, box.west, box.south, box.width, box.height);
+        var parentMove = new byte[box.width * box.height];
         Arrays.fill(parentMove, (byte) -1);
         var queue = new LongHeap();
-        dist[boxStart] = 0;
-        queue.push(boxStart);
+        dist[box.start] = 0;
+        queue.push(box.start);
         while (!queue.isEmpty()) {
             long head = queue.pop();
             int index = (int) (head & 0xFFFFFFFFL);
             if ((int) (head >>> 32) > dist[index]) continue;
-            if (index == boxGoal) break;
-            int x = index % boxWidth;
-            int y = index / boxWidth;
+            if (index == box.goal) break;
+            int x = index % box.width;
+            int y = index / box.width;
             for (int m = 0; m < MOVES.length; m++) {
                 int[] move = MOVES[m];
-                int nx = x + move[0];
-                int ny = y + move[1];
-                if (nx < 0 || ny < 0 || nx >= boxWidth || ny >= boxHeight || !bit(sea, x0 + nx, y0 + ny)
-                    || obstacleAtGrid(sea, x0 + nx, y0 + ny)) {
-                    continue;
-                }
-                if (knightBlocked(sea, x0 + x, y0 + y, move[0], move[1])) continue;
+                int next = box.neighbour(x, y, move);
+                if (next < 0) continue;
                 // Distance-optimal paths GRAZE obstacles (tangents are shortest) and
                 // stair-step for free, so pure Dijkstra hugs every coastline and wiggles.
                 // The graded shore penalty pushes tracks into open water wherever it is
                 // free; the turn tax makes straight runs win every tie. Track aesthetics
                 // only: durations come from the un-penalised wet flood and boxDistance.
-                int next = ny * boxWidth + nx;
                 int step = move[2] + SHORE_PENALTIES[shore[next]] + (parentMove[index] >= 0 && parentMove[index] != m ? TURN_PENALTY : 0);
                 if (dist[index] + step < dist[next]) {
                     dist[next] = dist[index] + step;
@@ -737,10 +739,10 @@ import static gps.transport.TransportType.*;
                 }
             }
         }
-        if (dist[boxGoal] == Integer.MAX_VALUE) return null;
+        if (dist[box.goal] == Integer.MAX_VALUE) return null;
         List<Integer> waypoints = new ArrayList<>();
-        for (int at = boxGoal; at != -1; at = parent[at])
-            waypoints.add(packWorldPoint(sea.minX + x0 + at % boxWidth, sea.minY + y0 + at / boxWidth, 0));
+        for (int at = box.goal; at != -1; at = parent[at])
+            waypoints.add(packWorldPoint(sea.minX + box.west + at % box.width, sea.minY + box.south + at / box.width, 0));
         Collections.reverse(waypoints);
         return smoothTrack(sea, waypoints);
     }
