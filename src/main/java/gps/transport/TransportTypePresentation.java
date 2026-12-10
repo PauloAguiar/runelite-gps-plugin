@@ -36,6 +36,7 @@ public final class TransportTypePresentation {
         row(CANOE,                  "Canoes",             "Canoe",          "Canoes",                  null);
         row(CHARTER_SHIP,           "Boats & ships",      "Charter ship",   "Charter ships",           null);
         row(SHIP,                   "Boats & ships",      "Ship",           "Ships",                   null);
+        row(EAGLE,                  "Eagles",             "Eagle",          "Eagles",                  Quest.EAGLES_PEAK);
         row(SAILING,                "Other",              null,             NO_TRAVEL_OPTION,          null);
         row(FAIRY_RING,             "Fairy rings",        null,             "Fairy rings",             null);
         row(GNOME_GLIDER,           "Gnome gliders",      "Glider",         "Gnome gliders",           Quest.THE_GRAND_TREE);

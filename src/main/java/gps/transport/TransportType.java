@@ -19,6 +19,7 @@ import gps.*;
     BOAT("/transports/boats.tsv", "useBoats", null, "costBoats", ShortestPathConfig::costBoats),
     CANOE("/transports/canoes.tsv", "useCanoes", null, "costCanoes", ShortestPathConfig::costCanoes),
     CHARTER_SHIP("/transports/charter_ships.tsv", "useCharterShips", null, "costCharterShips", ShortestPathConfig::costCharterShips),
+    EAGLE("/transports/eagles.tsv", "useEagles", null, "costTransports", ShortestPathConfig::costTransports),
     SHIP("/transports/ships.tsv", "useShips", null, "costShips", ShortestPathConfig::costShips),
     SAILING("/transports/sailing.tsv", "useSailing", ShortestPathConfig::useSailing, "costSailing", ShortestPathConfig::costSailing),
     FAIRY_RING("/transports/fairy_rings.tsv", "useFairyRings", null, "costFairyRings", ShortestPathConfig::costFairyRings, 6),
