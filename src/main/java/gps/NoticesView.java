@@ -141,7 +141,7 @@ final class NoticesView extends JPanel {
         ShortestPathConfig cfg = plugin.getGpsConfig();
         if (cfg.usePoh() && cfg.pohSmartDetect() && !plugin.isPohScanned()) {
             warnings.add(banner(RouteIcons.BANNER_WARNING, "House furniture not detected",
-                "Enter your house once to auto-detect its teleport furniture.",
+                "Use Rescan my house in your own house to save its teleport furniture.",
                 BANNER_WARN_ACCENT));
         }
         if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced()) {

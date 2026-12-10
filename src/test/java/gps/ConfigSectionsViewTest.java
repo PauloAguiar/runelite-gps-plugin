@@ -1,5 +1,8 @@
 package gps;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.event.MouseEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -7,6 +10,11 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.ui.ColorScheme;
 import org.junit.Test;
@@ -14,7 +22,12 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Panel series P2: the configuration sections' header chips, out of the panel class. The
@@ -85,6 +98,50 @@ public class ConfigSectionsViewTest
 		assertEquals("Use my house for routes", TestConfigKeys.item("usePoh").name());
 		assertEquals("Warn below", TestConfigKeys.item("balloonLogWarningThreshold").name());
 		assertEquals("Keep sailing while at the helm", TestConfigKeys.item("sailingKeepSailing").name());
+	}
+
+	@Test
+	public void savedHousesOfferTheRescanActionWithoutTheInactivePreviewToggle() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
+			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			Runnable refresh = () -> { };
+			ConfigSectionsView view = new ConfigSectionsView(plugin, refresh, refresh);
+			Component header = view.sections().get(0).getComponent(0);
+			header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false));
+			String preview = TestConfigKeys.item("pohSmartDetect").name();
+			assertTrue(button(view.sections().get(0), preview) instanceof JCheckBox);
+
+			when(plugin.hasConfirmedHouse()).thenReturn(true);
+			when(plugin.isPohScanned()).thenReturn(true);
+			JPanel saved = view.sections().get(0);
+			assertNull("A confirmed house has no passive preview", button(saved, preview));
+			AbstractButton rescan = button(saved, "Rescan my house");
+			assertTrue(rescan instanceof JButton);
+			rescan.doClick(0);
+			verify(plugin).rescanPoh();
+		});
+	}
+
+	private static AbstractButton button(Container parent, String text)
+	{
+		for (Component child : parent.getComponents())
+		{
+			if (child instanceof AbstractButton)
+			{
+				AbstractButton control = (AbstractButton) child;
+				if (control.getText() != null && control.getText().contains(text)) return control;
+			}
+			if (child instanceof Container)
+			{
+				AbstractButton found = button((Container) child, text);
+				if (found != null) return found;
+			}
+		}
+		return null;
 	}
 
 }

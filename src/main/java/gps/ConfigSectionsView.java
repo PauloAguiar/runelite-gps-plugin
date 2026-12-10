@@ -124,24 +124,23 @@ import static gps.PanelWidgets.wrappedLabel;
 
         body.add(iconRow("house_portal", 0, toggle("usePoh", 0, true)));
 
-        // Passive visits preview furniture. An explicit rescan saves the character's choices.
-        body.add(iconRow("house_portal", 18, toggle("pohSmartDetect", 0, true)));
+        boolean confirmed = plugin.hasConfirmedHouse();
+        if (!confirmed) body.add(iconRow("house_portal", 18, toggle("pohSmartDetect", 0, true)));
         JButton rescan = new JButton(plugin.isPohRescanPending() ? "Rescanning house…" : "Rescan my house");
         rescan.setEnabled(!plugin.isPohRescanPending());
         rescan.setToolTipText("Check rooms, portals and mounted teleports. A completed rescan replaces this character’s furniture choices.");
         rescan.addActionListener(e -> plugin.rescanPoh());
         body.add(iconRow("house_portal", 18, rescan));
-        body.add(note("Stand near the exit portal in your fully loaded house with building mode off. Open the nexus menu to refresh its destinations.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("Rescanning replaces manual furniture choices. Stand by your exit portal with building mode off. Open the nexus menu to refresh its destinations.", ColorScheme.MEDIUM_GRAY_COLOR));
         String message = plugin.houseRescanMessage();
         if (message != null) body.add(note(message, ColorScheme.LIGHT_GRAY_COLOR));
-        else if (!plugin.isPohRescanPending() && !plugin.hasConfirmedHouse())
-            body.add(note("Rescan to confirm which mounted teleports this character has.", ColorScheme.MEDIUM_GRAY_COLOR));
         if (plugin.getGpsConfig().pohSmartDetect() || plugin.isPohScanned()) {
             List<String> detected = plugin.getDetectedPohFurniture();
-            if (!plugin.isPohScanned()) body.add(warningBanner("Enter your house once to auto-detect its furniture."));
+            if (!plugin.isPohScanned()) body.add(warningBanner("Enter your house to preview its teleport furniture."));
             else if (detected.isEmpty())
-                body.add(note("No auto-detectable furniture found in your house.", ColorScheme.MEDIUM_GRAY_COLOR));
-            else body.add(note((plugin.hasConfirmedHouse() ? "Saved furniture: " : "Seen during house visits: ") + String.join(", ", detected), ColorScheme.LIGHT_GRAY_COLOR));
+                body.add(note(confirmed ? "Your last rescan found no teleport furniture." : "No teleport furniture seen yet.", ColorScheme.MEDIUM_GRAY_COLOR));
+            else body.add(note((confirmed ? "Last house scan<br>" : "Seen during house visits<br>")
+                + PanelWidgets.escapeHtml(String.join(", ", detected)), ColorScheme.LIGHT_GRAY_COLOR));
         }
 
         List<String> nexus = plugin.nexusDestinations();

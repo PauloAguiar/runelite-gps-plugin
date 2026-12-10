@@ -50,8 +50,8 @@ public interface ShortestPathConfig extends Config {
         description = "Route only through the farmable spirit trees you have grown, read from the travel menu; off assumes all of them")
     default boolean spiritTreeSmartMode() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Auto-detect furniture", position = 155, section = sectionSettings,
-        description = "Preview furniture during visits. Rescan my house saves this character’s furniture. Turn this off to use earlier manual choices.")
+    @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Preview furniture on visits", position = 155, section = sectionSettings,
+        description = "Preview teleport furniture before your first saved scan. Turn this off to use earlier manual choices.")
     default boolean pohSmartDetect() { return true; }
 
     @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners", position = 157, section = sectionSettings,
