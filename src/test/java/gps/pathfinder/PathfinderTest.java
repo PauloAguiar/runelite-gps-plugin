@@ -117,6 +117,46 @@ public class PathfinderTest
 	}
 
 	@Test
+	public void lunarScrollAndBankerCarryThePlayerFromOutsideToTheWesternDock()
+	{
+		int grandExchange = WorldPointUtil.packWorldPoint(3165, 3487, 0);
+		int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		setupInventory(new Item(ItemID.TELEPORTSCROLL_LUNARISLE, 1));
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of(VarbitID.LUNAR_QUEST_MAIN, 200));
+
+		Pathfinder trip = runPathfinder(grandExchange, dock);
+		List<PathStep> path = trip.getPath();
+		assertEquals(grandExchange, path.get(0).getPackedPosition());
+		assertEquals(dock, lastTile(trip));
+		List<PathStep> rides = new ArrayList<>();
+		for (PathStep step : path)
+		{
+			if (step.getTransport() != null)
+			{
+				rides.add(step);
+			}
+		}
+		assertEquals(2, rides.size());
+		PathStep scroll = rides.get(0);
+		assertEquals(1, path.indexOf(scroll));
+		assertTrue(scroll.getTransport().isType(TransportType.TELEPORTATION_ITEM));
+		assertTrue(scroll.getTransport().hasDisplayInfo("Lunar isle teleport"));
+		assertEquals(WorldPointUtil.packWorldPoint(2094, 3913, 0), scroll.getPackedPosition());
+
+		PathStep banker = rides.get(1);
+		assertEquals(Integer.valueOf(3843), banker.getTransport().objectId());
+		int arrival = path.indexOf(banker);
+		assertTrue(arrival > 2);
+		assertTrue(path.subList(2, arrival).stream().allMatch(PathStep::isWalking));
+		assertTrue(Set.of(WorldPointUtil.packWorldPoint(2097, 3919, 0), WorldPointUtil.packWorldPoint(2098, 3919, 0))
+			.contains(path.get(arrival - 1).getPackedPosition()));
+		assertEquals(WorldPointUtil.packWorldPoint(2630, 3678, 0), banker.getPackedPosition());
+		assertTrue(arrival < path.size() - 1);
+		assertTrue(path.subList(arrival + 1, path.size()).stream().allMatch(PathStep::isWalking));
+	}
+
+	@Test
 	public void lunarReturnOrbNeedsTheClaimedRewardAndRemainsAvailableWithTheSealWorn()
 	{
 		final int orbNorth = WorldPointUtil.packWorldPoint(2101, 3918, 0);
