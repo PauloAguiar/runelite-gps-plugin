@@ -3,12 +3,14 @@ package gps;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Rectangle;
+import java.awt.image.BufferedImage;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +26,8 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import net.runelite.client.config.ConfigItem;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.util.AsyncBufferedImage;
 import net.runelite.client.ui.ColorScheme;
 import org.junit.Test;
 
@@ -32,8 +36,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -202,7 +207,6 @@ public class ConfigSectionsViewTest
 			panel.setSize(242, 400);
 			RouteOption walk = new RouteOption(List.of(), List.of(), List.of(), List.of(), 20, 20, true, Set.of(), List.of(), 20);
 			panel.displayRoutes(Collections.nCopies(8, walk), List.of(), Map.of(), Set.of(), false, true);
-			press(label(panel, "Travel options").getParent());
 			press(label(panel, "Player-owned house").getParent());
 			press(label(panel, "Wilderness").getParent());
 			press(label(panel, "Planted spirit trees").getParent());
@@ -210,6 +214,9 @@ public class ConfigSectionsViewTest
 			JLabel trees = label(panel, "Planted spirit trees");
 			JScrollPane options = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, trees);
 			assertNotNull("Expanded options need a scrolling viewport", options);
+			int searchY = SwingUtilities.convertPoint(label(panel, "Go to a place"), 0, 0, panel).y;
+			int routeY = SwingUtilities.convertPoint(label(panel, "Routes (8)"), 0, 0, panel).y;
+			assertTrue("Destination search and routes precede settings", searchY < routeY && routeY < options.getY());
 			assertTrue(options.getVerticalScrollBar().isVisible());
 			assertFalse("Section changes must trigger layout of the sibling route list", options.isValidateRoot());
 			assertFalse(options.getHorizontalScrollBar().isVisible());
@@ -232,6 +239,78 @@ public class ConfigSectionsViewTest
 			press(label(panel, "Travel options").getParent());
 			layoutTree(panel);
 			assertFalse("Collapsed controls fit without a scrollbar", options.getVerticalScrollBar().isVisible());
+		});
+	}
+
+	@Test
+	public void fiveLogStacksFitAboveTheNextSectionAtNarrowWidths() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			ShortestPathConfig config = mock(ShortestPathConfig.class);
+			when(plugin.getGpsConfig()).thenReturn(config);
+			when(config.useHotAirBalloons()).thenReturn(true);
+			when(config.balloonSmartMode()).thenReturn(true);
+			when(config.balloonStorageSynced()).thenReturn(true);
+			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			when(plugin.getBalloonStoredCounts()).thenReturn(new int[]{0, 1, 2, 3, 4});
+			var images = mock(ItemManager.class);
+			when(plugin.getItemManager()).thenReturn(images);
+			var sprite = new AsyncBufferedImage(null, 36, 32, BufferedImage.TYPE_INT_ARGB);
+			when(images.getImage(anyInt(), anyInt(),
+				eq(true))).thenReturn(sprite);
+			ConfigSectionsView view = new ConfigSectionsView(plugin, () -> { }, () -> { });
+			press(view.sections().get(4).getComponent(0));
+			JPanel section = view.sections().get(4);
+			JPanel banner = view.balloonLowBanner(List.of(BalloonLogStorage.TYPE_NAMES));
+			for (JPanel panel : List.of(section, banner))
+			{
+				for (int width : new int[]{170, 200, 225})
+				{
+					panel.setSize(width, panel.getPreferredSize().height);
+					layoutTree(panel);
+					for (String type : BalloonLogStorage.TYPE_NAMES)
+					{
+						JLabel stack = find(panel, JLabel.class, item -> item.getToolTipText() != null
+							&& item.getToolTipText().endsWith(" " + type + " logs in storage"));
+						assertNotNull(type, stack);
+						assertTrue(type + " fully visible at " + width, stack.getVisibleRect().width >= 36
+							&& stack.getVisibleRect().height >= 32);
+					}
+				}
+			}
+		});
+	}
+
+	@Test
+	public void reopeningRemembersTheMainHeadingAndClosesNestedSections() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
+			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			var preferences = new HashMap<String, Boolean>();
+			when(plugin.configValue("travelOptionsCollapsed", Boolean.class))
+				.thenAnswer(call -> preferences.get("travelOptionsCollapsed"));
+			doAnswer(call -> preferences.put(call.getArgument(0), call.getArgument(1)))
+				.when(plugin).setPanelConfig(eq("travelOptionsCollapsed"), anyBoolean());
+			ShortestPathPanel panel = new ShortestPathPanel(plugin);
+			panel.onActivate();
+			assertNotNull(label(panel, "Player-owned house"));
+			press(label(panel, "Player-owned house").getParent());
+			assertNotNull(button(panel, "Rescan my house"));
+			panel.onDeactivate();
+			panel.onActivate();
+			assertNull(button(panel, "Rescan my house"));
+			press(label(panel, "Travel options").getParent());
+			assertNull(label(panel, "Player-owned house"));
+			ShortestPathPanel restarted = new ShortestPathPanel(plugin);
+			restarted.onActivate();
+			assertNull(label(restarted, "Player-owned house"));
+			press(label(restarted, "Travel options").getParent());
+			assertNotNull(label(new ShortestPathPanel(plugin), "Player-owned house"));
 		});
 	}
 

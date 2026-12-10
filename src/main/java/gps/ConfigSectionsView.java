@@ -43,6 +43,12 @@ import static gps.PanelWidgets.wrappedLabel;
     private boolean sailingExpanded;
     private boolean spiritTreeExpanded;
 
+    void collapse() {
+        pohExpanded = furnitureExpanded = nexusExpanded = false;
+        wildernessExpanded = walkingExpanded = bankExpanded = false;
+        balloonExpanded = sailingExpanded = spiritTreeExpanded = false;
+    }
+
     /** The sections, freshly built, in display order. */
     List<JPanel> sections() {
         return List.of(poh(), wilderness(), walking(), bank(), balloon(), sailing(), spiritTree());
@@ -84,13 +90,19 @@ import static gps.PanelWidgets.wrappedLabel;
      * is visible even while the balloon section is collapsed. Shows the low types as item icons.
      */
     JPanel balloonLowBanner(List<String> lowTypes) {
+        return NoticesView.warning("logs", plugin::routeToBalloon, logStacks(lowTypes));
+    }
+
+    private JPanel logStacks(List<String> types) {
+        var grid = new JPanel(new GridLayout(0, 3, 2, 2));
+        grid.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        grid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        grid.setBorder(new EmptyBorder(0, 14, 2, 0));
         int[] counts = plugin.getBalloonStoredCounts();
-        var icons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
-        icons.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        for (int i = 0; i < BalloonLogStorage.TYPE_NAMES.length; i++) {
-            if (lowTypes.contains(BalloonLogStorage.TYPE_NAMES[i])) icons.add(logIcon(i, counts[i]));
-        }
-        return NoticesView.warning("logs", plugin::routeToBalloon, icons);
+        for (int i = 0; i < counts.length; i++)
+            if (types.contains(BalloonLogStorage.TYPE_NAMES[i])) grid.add(logIcon(i, counts[i]));
+        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, grid.getPreferredSize().height));
+        return grid;
     }
 
     private JPanel shell(String title, String tooltip, boolean expanded, Runnable toggle, String stateText, Color stateColor) {
@@ -290,14 +302,7 @@ import static gps.PanelWidgets.wrappedLabel;
             }
             else {
                 body.add(note("Log storage:", ColorScheme.LIGHT_GRAY_COLOR));
-                int[] counts = plugin.getBalloonStoredCounts();
-                var storageRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
-                storageRow.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-                storageRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-                storageRow.setBorder(new EmptyBorder(0, 14, 2, 0));
-                for (int i = 0; i < counts.length; i++) storageRow.add(logIcon(i, counts[i]));
-                storageRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, storageRow.getPreferredSize().height));
-                body.add(storageRow);
+                body.add(logStacks(List.of(BalloonLogStorage.TYPE_NAMES)));
             }
         }
 
@@ -469,6 +474,7 @@ import static gps.PanelWidgets.wrappedLabel;
      */
     private JLabel logIcon(int typeIndex, int count) {
         var icon = new JLabel();
+        icon.setPreferredSize(new Dimension(36, 32));
         icon.setToolTipText(count + " " + BalloonLogStorage.TYPE_NAMES[typeIndex] + " logs in storage");
         plugin.getItemManager().getImage(BalloonLogStorage.ITEM_IDS[typeIndex], count, true).addTo(icon);
         return icon;

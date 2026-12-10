@@ -124,6 +124,14 @@ final class MethodCatalogView {
         }
     }
 
+    void collapse() {
+        expanded = false;
+        expandedCategories.clear();
+        slotCollapsed();
+        filter = Filter.ALL;
+        search.setText("");
+    }
+
     /** The enclosing Travel options section collapsed: the rows box is gone with it. */
     void slotCollapsed() {
         rowsPanel = null;

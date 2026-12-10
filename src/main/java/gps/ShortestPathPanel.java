@@ -9,10 +9,9 @@ import net.runelite.client.ui.*;
 
 /**
  * The GPS side panel: the composition of its views and the render that keeps them current.
- * Top to bottom: the header (title, actions, mode picker; see PanelHeaderView), the Travel
- * options slot (configuration sections and the method catalog; see TravelOptionsView), the
+ * Top to bottom: the header (title, actions, mode picker; see PanelHeaderView), the
  * "Go to" destination search (see DestinationSearchView), the notices strip (see NoticesView),
- * and the scrolling route list (see RouteListView). The route cards and the catalog share one
+ * the scrolling route list and Travel options at the bottom. The route cards and the catalog share one
  * exclusion set: a route's method menu and the catalog row flip the same state. Built on the
  * tile-packs style: small icon controls with hover states and tooltips (see PanelWidgets).
  */
@@ -48,36 +47,42 @@ public class ShortestPathPanel extends PluginPanel {
         var top = new ScrollableBox(new BorderLayout());
         top.setBackground(ColorScheme.DARK_GRAY_COLOR);
         top.add(header, BorderLayout.NORTH);
-        var belowHeader = new JPanel(new BorderLayout());
-        belowHeader.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        belowHeader.add(travelOptions, BorderLayout.NORTH);
-        belowHeader.add(destinationSearch, BorderLayout.CENTER);
-        top.add(belowHeader, BorderLayout.CENTER);
+        top.add(destinationSearch, BorderLayout.CENTER);
         top.add(notices, BorderLayout.SOUTH);
-        var controls = new JScrollPane(top, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+        var bottom = new ScrollableBox(new BorderLayout());
+        bottom.add(travelOptions, BorderLayout.NORTH);
+        add(sidebarScroll(top, false), BorderLayout.NORTH);
+        add(routeList, BorderLayout.CENTER);
+        add(sidebarScroll(bottom, true), BorderLayout.SOUTH);
+
+        render();
+    }
+
+    private JScrollPane sidebarScroll(ScrollableBox content, boolean footer) {
+        var pane = new JScrollPane(content, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
             ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER) {
-            // A section expanding must also lay out the sibling route list.
             @Override public boolean isValidateRoot() { return false; }
 
             @Override public Dimension getPreferredSize() {
                 Dimension size = super.getPreferredSize();
                 Insets padding = ShortestPathPanel.this.getInsets();
                 int available = ShortestPathPanel.this.getHeight() - padding.top - padding.bottom;
-                // Keep short controls at their natural height. On overflow, let the results use up
-                // to half the sidebar and let controls use all of it when there are no results.
                 if (available > 0) {
-                    int routesHeight = Math.min(available / 2, routeList.getPreferredSize().height);
-                    size.height = Math.min(size.height, available - routesHeight);
+                    int limit = available / 2;
+                    if (footer) {
+                        int top = header.getPreferredSize().height + destinationSearch.getPreferredSize().height
+                            + notices.getPreferredSize().height;
+                        int routes = Math.min(available / 3, routeList.getPreferredSize().height);
+                        limit = Math.max(available / 3, available - Math.min(top, limit) - routes);
+                    }
+                    size.height = Math.min(size.height, limit);
                 }
                 return size;
             }
         };
-        controls.setBorder(BorderFactory.createEmptyBorder());
-        controls.getVerticalScrollBar().setUnitIncrement(16);
-        add(controls, BorderLayout.NORTH);
-        add(routeList, BorderLayout.CENTER);
-
-        render();
+        pane.setBorder(BorderFactory.createEmptyBorder());
+        pane.getVerticalScrollBar().setUnitIncrement(16);
+        return pane;
     }
 
     /**
@@ -86,6 +91,7 @@ public class ShortestPathPanel extends PluginPanel {
      * Opening it re-checks the auto-compute decision (a budget that grew meanwhile is widened).
      */
     @Override public void onActivate() {
+        travelOptions.openPanel();
         plugin.setAltPanelVisible(true);
     }
 

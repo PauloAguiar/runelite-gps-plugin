@@ -19,6 +19,7 @@ import static gps.PanelWidgets.sectionShell;
  * cursor kept being replaced).
  */
 final class TravelOptionsView extends JPanel {
+    private final ShortestPathPlugin plugin;
     private final ConfigSectionsView sections;
     private final MethodCatalogView catalog;
     private boolean expanded;
@@ -29,6 +30,8 @@ final class TravelOptionsView extends JPanel {
     private boolean builtCatalogExpanded;
 
     TravelOptionsView(ShortestPathPlugin plugin, Runnable refreshAll) {
+        this.plugin = plugin;
+        expanded = mainSectionOpen();
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(ColorScheme.DARK_GRAY_COLOR);
         sections = new ConfigSectionsView(plugin, this::rebuild, refreshAll);
@@ -36,6 +39,26 @@ final class TravelOptionsView extends JPanel {
             revalidate();
             repaint();
         });
+    }
+
+    private boolean mainSectionOpen() {
+        return !Boolean.TRUE.equals(plugin.configValue("travelOptionsCollapsed", Boolean.class));
+    }
+
+    void openPanel() {
+        expanded = mainSectionOpen();
+        sections.collapse();
+        catalog.collapse();
+        rebuild();
+    }
+
+    private void toggle() {
+        expanded = !expanded;
+        plugin.setPanelConfig("travelOptionsCollapsed", !expanded);
+        if (!expanded) {
+            sections.collapse();
+            catalog.collapse();
+        }
     }
 
     /** Whether the inputs changed since the slot was last built. */
@@ -78,7 +101,7 @@ final class TravelOptionsView extends JPanel {
         List<TeleportMethod> methods = catalog.catalog();
         JPanel section = sectionShell("Travel options",
             "Everything routing may use: your house, wilderness policy, bank, balloons and the travel methods",
-            expanded, () -> expanded = !expanded,
+            expanded, this::toggle,
             methods.isEmpty() ? "" : catalog.enabledCount() + "/" + methods.size(),
             ColorScheme.LIGHT_GRAY_COLOR, true, this::rebuild);
         if (!expanded) {
