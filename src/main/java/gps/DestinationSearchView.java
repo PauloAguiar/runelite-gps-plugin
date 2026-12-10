@@ -66,7 +66,7 @@ final class DestinationSearchView extends JPanel {
         buildFavoriteEditor();
         // Above the "Go to a place" header: saving a favourite is its own little task, not part
         // of the search flow below it.
-        add(fullWidth(favoriteEditor));
+        add(favoriteEditor);
         add(searchHeader("Go to a place", new IconActionLabel(FAVORITE.icon, FAVORITE_HOVER.icon,
             sidebarText("favoritePosition"), this::toggleFavoriteEditor)));
         buildSearchField();
@@ -415,7 +415,7 @@ final class DestinationSearchView extends JPanel {
     }
 
     private void favoriteInputError(String message) {
-        favoriteError.setText(message);
+        favoriteError.setText(wrapHtml(escapeHtml(message), METHOD_TEXT_WIDTH));
         favoriteError.setVisible(true);
         favoriteEditor.revalidate();
     }
