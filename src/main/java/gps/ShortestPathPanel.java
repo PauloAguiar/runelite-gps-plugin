@@ -22,8 +22,6 @@ public class ShortestPathPanel extends PluginPanel {
     private final DestinationSearchView destinationSearch;
     private final NoticesView notices;
     private final RouteListView routeList;
-    private final JPanel results = new JPanel(new BorderLayout());
-    private final JScrollPane options;
 
     // Cached last render input so expand/collapse can re-render without a round-trip to the plugin.
     private List<RouteOption> cachedRoutes = List.of();
@@ -54,11 +52,8 @@ public class ShortestPathPanel extends PluginPanel {
         var bottom = new ScrollableBox(new BorderLayout());
         bottom.add(travelOptions, BorderLayout.NORTH);
         add(sidebarScroll(top, false), BorderLayout.NORTH);
-        options = sidebarScroll(bottom, true);
-        results.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        results.add(routeList, BorderLayout.CENTER);
-        results.add(options, BorderLayout.SOUTH);
-        add(results, BorderLayout.CENTER);
+        add(routeList, BorderLayout.CENTER);
+        add(sidebarScroll(bottom, true), BorderLayout.SOUTH);
 
         render();
     }
@@ -151,14 +146,7 @@ public class ShortestPathPanel extends PluginPanel {
     public void focusSearch() { destinationSearch.focusSearch(); }
 
     private void render() {
-        boolean hasRoutes = cachedHasTarget || cachedCalculating || !cachedRoutes.isEmpty();
-        // With no route, place settings directly after the warnings so spare room falls below them.
-        if (routeList.isVisible() != hasRoutes) {
-            routeList.setVisible(hasRoutes);
-            results.remove(options);
-            results.add(options, hasRoutes ? BorderLayout.SOUTH : BorderLayout.NORTH);
-            results.revalidate();
-        }
+        routeList.setVisible(cachedHasTarget || cachedCalculating || !cachedRoutes.isEmpty());
         header.refresh();
         // The Bank quick button badges itself while a click would add a stop to a route.
         destinationSearch.showBankStop(plugin.bankClickAddsStop());

@@ -259,6 +259,7 @@ public class ConfigSectionsViewTest
 				"Route to the GE spirit tree", "Route to a balloon station");
 			panel.setSize(242, 1050);
 			layoutTree(panel);
+			assertTravelOptionsAtBottom(panel);
 			for (String action : actions)
 			{
 				AbstractButton target = button(panel, action);
@@ -283,17 +284,33 @@ public class ConfigSectionsViewTest
 			JLabel heading = label(panel, "Routes (8)");
 			assertNotNull(heading);
 			assertTrue("A search restores the route list", heading.getHeight() > 0 && heading.getVisibleRect().height == heading.getHeight());
+			assertTravelOptionsAtBottom(panel);
 			press(find(panel, JLabel.class, item -> "Travel options".equals(item.getText())).getParent());
 			layoutTree(panel);
 			assertNull(label(panel, "Player-owned house"));
 			panel.displayRoutes(List.of(), List.of(), Map.of(), Set.of(), false, false);
 			panel.setSize(242, 1050);
 			layoutTree(panel);
+			assertTravelOptionsAtBottom(panel);
 			assertNull("Clearing a target keeps Travel options collapsed", label(panel, "Player-owned house"));
 			lastWarning = button(panel, "Route to a balloon station");
 			assertEquals("Clearing the destination returns space to warnings",
 				lastWarning.getHeight(), lastWarning.getVisibleRect().height);
 		});
+	}
+
+	private static void assertTravelOptionsAtBottom(ShortestPathPanel panel)
+	{
+		TravelOptionsView options = find(panel, TravelOptionsView.class, view -> true);
+		JScrollPane pane = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, options);
+		int bottom = panel.getHeight() - panel.getInsets().bottom;
+		assertEquals("The settings viewport stays at the bottom of the sidebar", bottom,
+			SwingUtilities.convertPoint(pane, 0, pane.getHeight(), panel).y);
+		if (!pane.getVerticalScrollBar().isVisible())
+		{
+			assertEquals("No blank space below settings when they fit", bottom,
+				SwingUtilities.convertPoint(options, 0, options.getHeight(), panel).y);
+		}
 	}
 
 	@Test
