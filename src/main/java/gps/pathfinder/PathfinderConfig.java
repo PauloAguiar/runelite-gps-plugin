@@ -757,17 +757,17 @@ import static gps.transport.TransportType.*;
     private boolean satisfiesBankDestinationRequirements(int tile) {
         DestinationRequirements dr = bankRequirements.get(tile);
         if (dr == null || dr.isEmpty()) return true;
-        // Without their seal, Lunar diplomats can bank only at Jack's eastern booth after Dream Mentor,
-        // or at any booth once they have claimed the elite Fremennik reward.
-        if (dr.getQuests().contains(Quest.LUNAR_DIPLOMACY) && varbitValue(VarbitID.FREMENNIK_ELITE_REWARD) == 0
-            && !itemSnapshot(ItemSource.CARRIED).containsKey(ItemID.LUNAR_SEAL_OF_PASSAGE)
-            && !(tile == WorldPointUtil.packWorldPoint(2099, 3919, 0) && questFinished(Quest.DREAM_MENTOR))) return false;
         if (nextMissingLevel(dr.getSkillLevels(), 0, false) >= 0) return false;
         for (var quest : dr.getQuests()) {
             if (!questFinished(quest)) return false;
         }
         for (var req : dr.getVarbits()) {
             if (!req.checkWith(client::getVarbitValue)) return false;
+            // Without their seal, Lunar diplomats can bank only at Jack's eastern booth after Dream Mentor,
+            // or at any booth once they have claimed the elite Fremennik reward.
+            if (req.getId() == VarbitID.LUNAR_QUEST_MAIN && varbitValue(VarbitID.FREMENNIK_ELITE_REWARD) == 0
+                && !itemSnapshot(ItemSource.CARRIED).containsKey(ItemID.LUNAR_SEAL_OF_PASSAGE)
+                && !(tile == WorldPointUtil.packWorldPoint(2099, 3919, 0) && questFinished(Quest.DREAM_MENTOR))) return false;
         }
         for (var req : dr.getVarPlayers()) {
             if (!req.checkWith(client::getVarpValue)) return false;
