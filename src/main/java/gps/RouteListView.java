@@ -74,44 +74,76 @@ final class RouteListView extends JPanel {
         relayout(headerHolder);
         listPanel.removeAll();
         if (hasTarget && plugin.previousPickUnavailable()) listPanel.add(wrappedLabel(sidebarText("previousPick")));
-        showSections(groups, selected, targets);
+        if (hasTarget || !groups.isEmpty()) showSections(groups, selected, targets, calculating);
         relayout(listPanel);
     }
 
-    private void showSections(List<RouteCardGroup> groups, RouteOption selected, Set<Integer> targets) {
+    private void showSections(List<RouteCardGroup> groups, RouteOption selected, Set<Integer> targets, boolean calculating) {
         var mode = plugin.getRoutesMode();
         var sections = com.google.common.collect.ArrayListMultimap.<String, RouteCardGroup>create();
         RouteOption primary = routes.stream().filter(r -> r.fromHere(mode)).findFirst().orElse(null);
         boolean reaches = primary != null && plugin.routeReachesTarget(primary);
         String primaryTitle = !reaches ? "Closest point found" : routes.stream().anyMatch(r -> r.fromHere(mode)
             && plugin.routeReachesTarget(r) && r.etaSeconds() < primary.etaSeconds()) ? "Recommended" : "Fastest from here";
-        RouteOption spotlight = OwnedRoutes.fasterIfPacked(routes, primary, plugin::routeReachesTarget);
         for (var group : groups) {
             var route = group.first;
-            String section = route == primary ? primaryTitle : route == spotlight ? "Faster if packed"
-                : route.fromHere(mode) ? "Other routes from here" : route.isOncePacked() ? "Once packed" : "Planning only";
-            sections.put(section, group);
-        }
-        for (String name : List.of(primaryTitle, "Other routes from here", "Faster if packed", "Once packed", "Planning only")) {
-            var members = sections.get(name);
-            if (members.isEmpty()) continue;
-            JPanel body = listPanel;
-            if (name.equals(primaryTitle) || name.equals("Faster if packed")) {
-                var title = smallLabel(name, BRAND_ORANGE);
-                if ("Recommended".equals(name)) title.setToolTipText(sidebarText("recommended"));
+            if (route == primary) {
+                var title = smallLabel(primaryTitle, BRAND_ORANGE);
+                if ("Recommended".equals(primaryTitle)) title.setToolTipText(sidebarText("recommended"));
                 listPanel.add(title);
+                listPanel.add(card(group, selected, targets));
+                listPanel.add(verticalGap(5));
             }
             else {
-                members.sort(Comparator.<RouteCardGroup, Boolean>comparing(g -> !plugin.routeReachesTarget(g.first))
-                    .thenComparingInt(g -> g.first.getRawCost()));
-                body = column(DARK_GRAY_COLOR);
-                listPanel.add(disclosure(name, name + " (" + members.size() + ")", body));
-                listPanel.add(body);
+                String section = route.fromHere(mode) ? "Other routes from here"
+                    : route.needsHost() ? "Needs a host"
+                    : route.isOncePacked() ? "packed" : "missing";
+                sections.put(section, group);
             }
-            for (var group : members) {
-                body.add(card(group, selected, targets));
-                body.add(verticalGap(5));
-            }
+        }
+        for (String name : List.of("Other routes from here", "Needs a host")) {
+            var members = sections.get(name);
+            if (members.isEmpty()) continue;
+            var body = column(DARK_GRAY_COLOR);
+            listPanel.add(disclosure(name, name + " (" + members.size() + ")", body));
+            listPanel.add(body);
+            addCards(body, members, selected, targets);
+        }
+        if (mode == AlternativeRoutesMode.OWNED_INVENTORY) return;
+        boolean open = plugin.isGearPlanningOpen();
+        var gear = routeButton(sidebarText("gearTitle"));
+        gear.setIcon(open ? CHEVRON_DOWN.icon : CHEVRON_RIGHT.icon);
+        gear.addActionListener(e -> plugin.setGearPlanningOpen(!open));
+        listPanel.add(gear);
+        if (!open) return;
+        boolean includeMissing = plugin.isMissingGearIncluded();
+        String caption = sidebarText("gearMissing");
+        var missing = check(wrapHtml(caption, 115), includeMissing, plugin::setMissingGearIncluded);
+        missing.setFont(getRunescapeSmallFont());
+        missing.setOpaque(false);
+        missing.setFocusPainted(true);
+        missing.getAccessibleContext().setAccessibleName(caption);
+        listPanel.add(missing);
+        var owned = sections.get("packed");
+        var locked = sections.get("missing");
+        if (owned.isEmpty() && (!includeMissing || locked.isEmpty())) {
+            listPanel.add(wrappedLabel(sidebarText(calculating || plugin.isGearPlanningBusy() ? "gearSearching" : "gearNone")));
+            return;
+        }
+        listPanel.add(wrappedLabel(sidebarText("gearTiming")));
+        addCards(listPanel, owned, selected, targets);
+        if (includeMissing && !locked.isEmpty()) {
+            listPanel.add(smallLabel(sidebarText("gearUnavailable"), BRAND_ORANGE));
+            addCards(listPanel, locked, selected, targets);
+        }
+    }
+
+    private void addCards(JPanel body, List<RouteCardGroup> members, RouteOption selected, Set<Integer> targets) {
+        members.sort(Comparator.<RouteCardGroup, Boolean>comparing(g -> !plugin.routeReachesTarget(g.first))
+            .thenComparingInt(g -> g.first.getRawCost()));
+        for (var group : members) {
+            body.add(card(group, selected, targets));
+            body.add(verticalGap(5));
         }
     }
 
@@ -197,7 +229,7 @@ final class RouteListView extends JPanel {
         AlternativeRoutesMode mode = plugin.getRoutesMode();
         boolean hypothetical = mode == AlternativeRoutesMode.ALL_EVERYTHING && !route.isUsableNow();
         String time = RouteDirections.formatDuration(route.etaSeconds());
-        var eta = new JLabel(route.isOncePacked() ? time + " once packed" : time, CLOCK.icon, SwingConstants.LEADING);
+        var eta = new JLabel(time + (route.isOncePacked() ? " if packed" : route.isViaBank() ? " with bank stop" : ""), CLOCK.icon, SwingConstants.LEADING);
         eta.setIconTextGap(3);
         pad(eta, 0, SHOW.icon.getIconWidth(), 0, 0);
         eta.setFont(getRunescapeBoldFont());
@@ -377,7 +409,11 @@ final class RouteListView extends JPanel {
             var details = new StringJoiner("");
             for (String line : RouteDirections.pickupLines(plugin, route))
                 details.add(sidebarText("pickupLine", escapeHtml(line)));
-            if (details.length() > 0) SwingUtilities.invokeLater(() -> label.setToolTipText(sidebarText("pickupList", details, bankStatus(route, "<br>"))));
+            if (details.length() > 0) {
+                String heading = sidebarText(route.isOncePacked() ? "packedSupplies" : "bankSupplies");
+                String tooltip = sidebarText("pickupList", heading, details, bankStatus(route, "<br>"));
+                SwingUtilities.invokeLater(() -> label.setToolTipText(tooltip));
+            }
         });
         return label;
     }

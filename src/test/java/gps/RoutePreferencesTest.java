@@ -79,10 +79,10 @@ public class RoutePreferencesTest
 			List.of(ferry.method()), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
 		var options = List.of(paid, viaFerry, twoStops, reusable);
 		var neutral = preferences(Map.of(), 0);
-		assertSame(reusable, RouteOption.fastestUsable(options, r -> true));
+		assertSame(reusable, TestRoutePages.fastestUsable(options, r -> true));
 		assertEquals(List.of(reusable, paid, viaFerry, twoStops), neutral.sorted(options));
 		assertSame(paid, preferences(Map.of(tablet, MethodPriority.PREFER_2), 0).sorted(options).get(0));
-		assertSame(paid, RouteOption.fastestUsable(List.of(twoStops, paid), r -> true));
+		assertSame(paid, TestRoutePages.fastestUsable(List.of(twoStops, paid), r -> true));
 		assertSame(paid, neutral.sorted(List.of(route(12, box), paid)).get(0));
 	}
 
@@ -173,17 +173,18 @@ public class RoutePreferencesTest
 			.thenReturn(15, null, null);
 		EventBus events = new EventBus();
 		events.register(plugin);
-		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
-		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_PREPARED,
+		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_PREPARED);
+		int profile = 0;
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK,
 			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY))
 		{
 			events.post(new ProfileChanged());
 			assertEquals(expected, plugin.getRoutesMode());
-			boolean firstProfile = expected == AlternativeRoutesMode.OWNED_PREPARED;
+			boolean firstProfile = profile++ == 0;
 			assertEquals(firstProfile ? 1 : 0, plugin.getFavoriteDestinations().size());
 			assertEquals(firstProfile ? 15 : 0, plugin.getBankPreferenceSeconds());
 		}
-		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_WITH_BANK");
+		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_PREPARED");
 		verify(configManager).setConfiguration(eq(GROUP), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
 	}
 
@@ -227,7 +228,7 @@ public class RoutePreferencesTest
 	{
 		TeleportMethod cape = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Cape", 6);
 		RouteOption baseline = route(100);
-		baseline.markRecommended();
+		baseline.markUsableNow();
 		RouteOption preferred = route(110, cape);
 		preferred.markUsableNow();
 		assertEquals(preferred, preferences(Map.of(cape, MethodPriority.PREFER_3), 0)
@@ -243,26 +244,6 @@ public class RoutePreferencesTest
 		RouteOption usable = route(100);
 		usable.markUsableNow();
 		assertEquals(List.of(usable, planned), preferences.sorted(List.of(planned, usable)));
-	}
-
-	@Test
-	public void dwarvenMineShowsOneFasterOwnedShortcutBelowTheReadyJewelleryBox()
-	{
-		RoutePreferences preferences = preferences(Map.of(), 0);
-		RouteOption box = route(80); // 24s to Dwarven Mine
-		box.markRecommended();
-		RouteOption ready = route(140); // 42s via another built fixture
-		ready.markUsableNow();
-		RouteOption lassar = route(70, new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Lassar tablet", 1));
-		lassar.markOncePacked(); // 21s after packing
-		RouteOption otherPacked = route(75);
-		otherPacked.markOncePacked();
-		RouteOption unowned = route(40);
-		RouteOption stopsShort = route(35);
-		stopsShort.markOncePacked();
-		var routes = preferences.sorted(List.of(unowned, otherPacked, ready, stopsShort, lassar, box));
-		OwnedRoutes.showFasterPackedShortcut(routes, r -> r != stopsShort);
-		assertEquals(List.of(box, lassar, ready), routes.subList(0, 3));
 	}
 
 	@Test

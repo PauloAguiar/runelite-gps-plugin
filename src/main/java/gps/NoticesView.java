@@ -10,7 +10,7 @@ import lombok.RequiredArgsConstructor;
 import net.runelite.client.ui.*;
 
 import static gps.HostedHouseVisit.Kind.*;
-import static gps.transport.parser.TsvParser.resourceRows;
+import static gps.transport.parser.TsvParser.resourceIndex;
 import static gps.PanelWidgets.*;
 
 /**
@@ -22,10 +22,7 @@ import static gps.PanelWidgets.*;
  * the common "routes found" case, the strip collapses entirely.
  */
 final class NoticesView extends JPanel {
-    private static final Map<String, String[]> TEXT = new HashMap<>();
-    static {
-        for (var row : resourceRows("/notice-text.tsv")) TEXT.put(row[0], row);
-    }
+    private static final Map<String, String[]> TEXT = resourceIndex("/notice-text.tsv", row -> row);
 
     /** The section already names the feature. Show its instructions and action in the available width. */
     static JPanel setupHelp(String key, Runnable action) {
@@ -119,10 +116,12 @@ final class NoticesView extends JPanel {
         // A live destination (or its routes) supersedes any lingering arrival banner.
         if (hasTarget) showingArrival = false;
         removeAll();
-        Status status = status(calculating, !routes.isEmpty(), routes.stream().noneMatch(plugin::routeReachesTarget),
+        AlternativeRoutesMode mode = plugin.getRoutesMode();
+        boolean anyReady = routes.stream().anyMatch(route -> route.fromHere(mode));
+        boolean reaches = routes.stream().anyMatch(route -> route.fromHere(mode) && plugin.routeReachesTarget(route));
+        Status status = status(calculating, anyReady, !reaches,
             plugin.getUnreachableCause() == AlternativeRoutesService.UnreachableCause.MISSING_UNLOCKS,
-            hasTarget, showingArrival, arrivalImmediate,
-            plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING);
+            hasTarget, showingArrival, arrivalImmediate, mode == AlternativeRoutesMode.ALL_EVERYTHING);
         if (status != null && hasTarget && plugin.getUnreachableCause() == AlternativeRoutesService.UnreachableCause.SEARCH_LIMIT)
             status = statusText("searchLimit", Kind.WARNING);
         if (status != null) add(banner(status.kind.icon, status.text, status.kind.accent, null));

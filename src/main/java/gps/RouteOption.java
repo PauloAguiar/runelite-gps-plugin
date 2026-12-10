@@ -2,7 +2,6 @@ package gps;
 
 import gps.transport.*;
 import java.util.*;
-import java.util.function.Predicate;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.AccessLevel;
@@ -131,7 +130,6 @@ import gps.pathfinder.*;
         return bankTransports == null ? List.of() : bankTransports;
     }
 
-    private boolean recommended;
     private boolean usableNow;
     private boolean oncePacked;
     @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
@@ -160,17 +158,13 @@ import gps.pathfinder.*;
         return spentSupplies;
     }
 
-    static RouteOption fastestUsable(List<RouteOption> routes, Predicate<RouteOption> reaches) {
-        return routes.stream().filter(route -> !route.needsHost()).filter(reaches).min(BY_COST).orElse(null);
-    }
+
 
     boolean fromHere(AlternativeRoutesMode mode) {
         return !oncePacked && !needsHost() && (!mode.showsPlanningRoutes() || usableNow);
     }
 
     boolean needsHost() { return methods.contains(HostedHouse.BOARD_ENTRY); }
-
-    void markRecommended() { recommended = true; markUsableNow(); }
 
     int etaSeconds() { return (int) Math.ceil(rawCost * CostUnits.SECONDS_PER_UNIT); }
 

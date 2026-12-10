@@ -175,7 +175,7 @@ public class AllBankRecommendationTest
 		assertTrue(page.get(0).isUsableNow());
 		assertTrue(uses(page.get(0), "Portal Nexus: Falador"));
 		assertFalse(page.get(0).isOncePacked());
-		RouteOption preview = page.stream().filter(r -> uses(r, "Falador tablet")).findFirst().orElseThrow();
+		RouteOption preview = page.stream().filter(r -> r.isOncePacked() && uses(r, "Falador tablet")).findFirst().orElseThrow();
 		assertTrue(preview.isOncePacked());
 		assertFalse(preview.isViaBank());
 		assertFalse(preview.getPath().stream().anyMatch(step -> step.isBankVisited()));
@@ -211,7 +211,7 @@ public class AllBankRecommendationTest
 		assertTrue(box.isUsableNow());
 		for (String method : List.of("Varrock tablet: GE", "Varrock Teleport: GE"))
 		{
-			RouteOption preview = page.stream().filter(r -> uses(r, method)).findFirst().orElseThrow();
+			RouteOption preview = page.stream().filter(r -> r.isOncePacked() && uses(r, method)).findFirst().orElseThrow();
 			assertTrue(preview.isOncePacked());
 			assertFalse(preview.isUsableNow());
 			assertEquals(nexus.etaSeconds(), preview.etaSeconds());
@@ -245,7 +245,7 @@ public class AllBankRecommendationTest
 			if (mode == OWNED_PREPARED)
 			{
 				assertTrue(nexus.isUsableNow());
-				RouteOption shortcut = page.get(1);
+				RouteOption shortcut = page.stream().filter(RouteOption::isOncePacked).findFirst().orElseThrow();
 				assertTrue(uses(shortcut, "Varrock tablet: GE") || uses(shortcut, "Varrock Teleport: GE"));
 				assertTrue(shortcut.isOncePacked());
 				assertEquals(5, shortcut.etaSeconds());
@@ -258,8 +258,7 @@ public class AllBankRecommendationTest
 			if (mode == OWNED_PREPARED)
 			{
 				assertTrue(box.isUsableNow());
-				assertTrue(page.indexOf(box) > 1);
-				assertTrue(page.subList(2, page.indexOf(box)).stream().allMatch(RouteOption::isUsableNow));
+				assertTrue(page.subList(0, page.indexOf(box)).stream().allMatch(RouteOption::isUsableNow));
 			}
 		}
 		doReturn(JewelleryBoxTier.NONE).when(config).pohJewelleryBoxTier();
@@ -267,14 +266,15 @@ public class AllBankRecommendationTest
 	}
 
 	@Test
-	public void fromTheHouseToDwarvenMineShowsTheFasterBankedLassarTabletSecond() throws Exception
+	public void dwarvenMineKeepsTheLiveBoxRecommendationWhenMissingGearIsIncluded() throws Exception
 	{
 		int mine = WorldPointUtil.packWorldPoint(3016, 3441, 0);
 		Set<Integer> entrance = Destinations.walkableTargets(live.getMap(), mine, live::isTransportOrigin);
 		TypeOverrides.only(TransportType.TELEPORTATION_BOX, TransportType.TELEPORTATION_PORTAL_POH, TransportType.TELEPORTATION_ITEM);
 		live.setBankSnapshot(new Item[]{new Item(12780, 1)});
 		List<RouteOption> page = routes(PlayerOwnedHouse.LANDING, entrance, OWNED_PREPARED);
-		RouteOption first = page.get(0), shortcut = page.get(1);
+		RouteOption first = page.get(0);
+		RouteOption shortcut = page.stream().filter(RouteOption::isOncePacked).findFirst().orElseThrow();
 		assertTrue(first.isUsableNow());
 		assertTrue(uses(first, "C: Edgeville Monastery"));
 		assertEquals(24, first.etaSeconds());
@@ -283,7 +283,10 @@ public class AllBankRecommendationTest
 		assertTrue(shortcut.isOncePacked());
 		assertFalse(shortcut.isViaBank());
 		assertTrue(shortcut.etaSeconds() < first.etaSeconds());
-		assertTrue(page.stream().skip(2).anyMatch(RouteOption::isUsableNow));
+		var expanded = routes(PlayerOwnedHouse.LANDING, entrance, ALL_EVERYTHING);
+		assertEquals(first.getMethods(), expanded.get(0).getMethods());
+		assertTrue(expanded.stream().anyMatch(r -> r.isOncePacked() && uses(r, "Lassar tablet")));
+		assertTrue(expanded.stream().anyMatch(r -> !r.isUsableNow() && !r.isOncePacked()));
 	}
 
 	@Test
@@ -342,11 +345,15 @@ public class AllBankRecommendationTest
 		assertTrue(page.get(0).isUsableNow());
 		assertFalse(page.get(0).needsHost());
 		assertTrue(page.stream().anyMatch(RouteOption::needsHost));
+		var one = TestRoutePages.load(service, HostedHouse.BOARD, Set.of(WorldPointUtil.packWorldPoint(2440, 3090, 0)),
+			Set.of(), OWNED_INVENTORY, 1, false, 2, null);
+		assertTrue(one.get(0).isUsableNow());
+		assertTrue(one.stream().anyMatch(r -> r.needsHost() && !r.isUsableNow()));
 	}
 
 	private static void assertSameRecommendation(RouteOption planning, List<RouteOption> usable)
 	{
-		RouteOption first = RouteOption.fastestUsable(usable, r -> RouteVerdicts.reachesTarget(r, Set.of(VARROCK_SQUARE), 2));
+		RouteOption first = TestRoutePages.fastestUsable(usable, r -> RouteVerdicts.reachesTarget(r, Set.of(VARROCK_SQUARE), 2));
 		assertNotNull(first);
 		assertEquals(planning.getTotalCost(), first.getTotalCost());
 		assertEquals(planning.getMethods(), first.getMethods());
@@ -370,16 +377,8 @@ public class AllBankRecommendationTest
 
 	private List<RouteOption> routes(int start, Set<Integer> targets, AlternativeRoutesMode mode, Set<TeleportMethod> excluded) throws Exception
 	{
-		CompletableFuture<List<RouteOption>> result = new CompletableFuture<>();
-		service.generate(start, targets, excluded, mode, 10, 3, false, 2,
-			(page, catalog, unavailable, done) -> {
-				if (done)
-				{
-					lastAvailability = unavailable;
-					result.complete(page);
-				}
-			});
-		return result.get(45, TimeUnit.SECONDS);
+		return TestRoutePages.load(service, start, targets, excluded, mode, 10, false, 2,
+			(page, catalog, unavailable, done) -> { if (done) lastAvailability = unavailable; });
 	}
 
 	private static boolean uses(RouteOption route, String label)

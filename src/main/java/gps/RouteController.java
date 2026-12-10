@@ -7,6 +7,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 
+import static gps.AlternativeRoutesMode.*;
+
 /**
  * The alternative-routes generation (plan step L35, out of the plugin class): when a generation
  * runs (auto on a target-set change, the panel's Find routes, show more, a mode change), what it
@@ -26,24 +28,35 @@ import net.runelite.api.*;
     private final CatalogRefresher catalogRefresh = new CatalogRefresher();
     // The async generator; created at startup with the planning copy, null before and after.
     private AlternativeRoutesService service;
-    // New profiles show planning alternatives below the fastest usable route.
-    private static final AlternativeRoutesMode DEFAULT_MODE = AlternativeRoutesMode.OWNED_PREPARED;
-    private volatile AlternativeRoutesMode mode = DEFAULT_MODE;
+    // Gear estimates live outside the navigation session. Updating these cannot replace the HUD route.
+    private AlternativeRoutesService gearService;
+    private volatile int gearRequest, liveRequest;
+    private volatile List<RouteOption> suggestions = List.of();
+    @lombok.Getter private volatile boolean missingGearIncluded, gearPlanningBusy;
+    private volatile AlternativeRoutesMode mode = OWNED_WITH_BANK;
     private volatile List<TeleportMethod> catalog = new ArrayList<>();
     // Catalog methods the player cannot use in the current mode, mapped to why (the panel markers).
     private volatile Map<TeleportMethod, MethodAvailability> unavailable = Map.of();
-    // Whether the GPS side panel is shown (sidebar tab selected). It no longer changes how much a
-    // generation does (see routeLimitFor); opening the panel re-checks the auto-compute decision.
+    // Optional gear estimates and background catalog updates only run while the sidebar is visible.
     private volatile boolean panelVisible;
 
     /** Startup, before the panel exists: the saved mode, the generator, the page budget. */
     void start(AlternativeRoutesService generator) {
-        mode = savedMode();
+        loadMode();
         service = generator;
         session.setLimit(defaultLimit());
     }
 
     void shutdown() {
+        liveRequest++;
+        gearRequest++;
+        panelVisible = false;
+        suggestions = List.of();
+        gearPlanningBusy = false;
+        if (gearService != null) {
+            gearService.shutdown();
+            gearService = null;
+        }
         if (service != null) {
             service.shutdown();
             service = null;
@@ -56,9 +69,9 @@ import net.runelite.api.*;
     AlternativeRoutesMode mode() { return mode; }
 
     AlternativeRoutesMode bankMode() {
-        if (mode != AlternativeRoutesMode.OWNED_INVENTORY) return mode;
-        AlternativeRoutesMode bank = choices.loadBankMode();
-        return bank == null || bank == AlternativeRoutesMode.OWNED_INVENTORY ? DEFAULT_MODE : bank;
+        if (mode != OWNED_INVENTORY) return mode;
+        AlternativeRoutesMode bank = choices.loadMode(ChoiceStore.CONFIG_KEY_BANK_MODE);
+        return bank == null || bank == OWNED_INVENTORY ? OWNED_WITH_BANK : bank;
     }
 
     List<TeleportMethod> catalog() { return catalog; }
@@ -67,21 +80,75 @@ import net.runelite.api.*;
 
     /** Panel (EDT) entry point: routing state is client-thread owned, so hop over (invoke runs inline when already there). */
     void setMode(AlternativeRoutesMode newMode) {
+        plugin.getClientThread().invoke(() -> changeMode(newMode));
+    }
+
+    private AlternativeRoutesMode liveMode() { return mode == OWNED_INVENTORY ? mode : OWNED_WITH_BANK; }
+
+    private void changeMode(AlternativeRoutesMode next) {
+        if (next == null || next == mode) return;
+        AlternativeRoutesMode previousScope = liveMode();
+        if (next == OWNED_INVENTORY) choices.saveMode(ChoiceStore.CONFIG_KEY_BANK_MODE, mode);
+        else if (next.showsPlanningRoutes()) missingGearIncluded = next == ALL_EVERYTHING;
+        else choices.rememberMissingGear(missingGearIncluded); // keep the checkbox when a legacy Everything view closes
+        choices.saveMode(ChoiceStore.CONFIG_KEY_MODE, next);
+        mode = next;
+        if (previousScope != liveMode()) trigger(session.lastStart(), session.lastTargetsCopy());
+        else refreshGear();
+    }
+
+    void setGearPlanningOpen(boolean open) {
         plugin.getClientThread().invoke(() -> {
-            if (newMode == null || mode == newMode) return;
-            if (newMode == AlternativeRoutesMode.OWNED_INVENTORY) choices.saveBankMode(mode);
-            choices.saveRoutesMode(newMode);
-            applyMode(newMode);
+            if (mode != OWNED_INVENTORY)
+                changeMode(open ? planningMode(missingGearIncluded) : OWNED_WITH_BANK);
         });
     }
 
-    void restoreMode() { applyMode(savedMode()); }
+    void setMissingGearIncluded(boolean include) {
+        plugin.getClientThread().invoke(() -> {
+            if (mode.showsPlanningRoutes()) changeMode(planningMode(include));
+        });
+    }
 
-    private AlternativeRoutesMode savedMode() { return Objects.requireNonNullElse(choices.loadRoutesMode(), DEFAULT_MODE); }
+    private static AlternativeRoutesMode planningMode(boolean include) { return include ? ALL_EVERYTHING : OWNED_PREPARED; }
 
-    private void applyMode(AlternativeRoutesMode newMode) {
-        mode = newMode;
+    private void loadMode() {
+        mode = Objects.requireNonNullElse(choices.loadMode(ChoiceStore.CONFIG_KEY_MODE), OWNED_WITH_BANK);
+        AlternativeRoutesMode bank = bankMode();
+        missingGearIncluded = bank == ALL_EVERYTHING || bank == OWNED_WITH_BANK && choices.rememberedMissingGear();
+    }
+
+    void restoreMode() {
+        loadMode();
         trigger(session.lastStart(), session.lastTargetsCopy());
+    }
+
+    private void refreshGear() {
+        int request = ++gearRequest;
+        suggestions = List.of();
+        if (gearService != null) gearService.cancel();
+        Set<Integer> targets = session.lastTargets();
+        gearPlanningBusy = service != null && panelVisible && mode.showsPlanningRoutes() && !targets.isEmpty();
+        refreshPanel();
+        if (!gearPlanningBusy || session.inFlight()) return;
+        if (gearService == null) gearService = plugin.createRouteGenerator();
+        gearService.generateGear(session.lastStart(), targets, exclusions.copy(), missingGearIncluded, session.limit(), session.costMultiple(),
+            plugin.isRoundTripWanted(), plugin.routeEndpointTolerance(), (rows, methods, locks, done) -> {
+                if (!done) return;
+                plugin.getClientThread().invoke(() -> {
+                    if (request != gearRequest) return;
+                    suggestions = List.copyOf(rows);
+                    gearPlanningBusy = false;
+                    refreshPanel();
+                });
+            });
+    }
+
+    List<RouteOption> panelRoutes() {
+        var live = session.routes();
+        var gear = suggestions;
+        if (gear.isEmpty() || !mode.showsPlanningRoutes()) return live;
+        return com.google.common.collect.ImmutableList.<RouteOption>builder().addAll(live).addAll(gear).build();
     }
 
     /**
@@ -155,31 +222,34 @@ import net.runelite.api.*;
      * decision, so a generation that ran under a smaller budget is widened.
      */
     void setPanelVisible(boolean visible) {
+        if (panelVisible == visible) return;
         panelVisible = visible;
-        if (visible) plugin.getClientThread().invokeLater(this::maybeAutoCompute);
+        plugin.getClientThread().invokeLater(() -> {
+            if (panelVisible != visible || service == null) return;
+            int previous = liveRequest;
+            if (visible) maybeAutoCompute();
+            if (previous == liveRequest && mode.showsPlanningRoutes()) refreshGear();
+        });
     }
 
     /** Starts a generation for {@code targets} from {@code start}; with no target, the catalog alone streams. */
     void trigger(int start, Set<Integer> targets) {
         if (service == null) return;
-        Set<Integer> ends = (targets == null) ? new HashSet<>() : new HashSet<>(targets);
+        Set<Integer> ends = targets == null ? Set.of() : Set.copyOf(targets);
         // The session clears the committed route for a NEW destination (so the overlay stays blank
         // until the fresh routes settle) and keeps it for the same one; the previous routes go
         // immediately (the catalog stays) and the new ones stream in as they are found.
-        session.begin(start, ends, mode, plugin.isRoundTripWanted());
+        int request = ++liveRequest;
+        var liveMode = liveMode();
+        session.begin(start, ends, liveMode, plugin.isRoundTripWanted());
         // Snapshot the exclusions this generation runs with, so the panel can flag the route list as
         // stale once the user toggles methods afterwards (recalculation is manual via Refresh).
         exclusions.markGenerated();
-        List<TeleportMethod> currentCatalog = catalog;
-        boolean hasTarget = !ends.isEmpty();
-        ShortestPathPanel panel = plugin.panel();
-        if (panel != null) {
-            Map<TeleportMethod, MethodAvailability> currentUnavailable = unavailable;
-            SwingUtilities.invokeLater(() ->
-                panel.displayRoutes(List.of(), currentCatalog, currentUnavailable, plugin.getUserExclusions(), true, hasTarget));
-        }
-        service.generate(start, ends, exclusions.live(), mode, session.limit(), session.costMultiple(),
-            plugin.isRoundTripWanted(), plugin.routeEndpointTolerance(), this::onUpdate);
+        refreshGear();
+        service.generate(start, ends, exclusions.live(), liveMode, session.limit(), session.costMultiple(),
+            plugin.isRoundTripWanted(), plugin.routeEndpointTolerance(), (rows, methods, locks, done) -> plugin.getClientThread().invoke(() -> {
+                if (request == liveRequest && service != null) onUpdate(rows, methods, locks, done);
+            }));
     }
 
     /** A generation's stream (partial lists as routes are found) and its settle ({@code done}). */
@@ -196,17 +266,16 @@ import net.runelite.api.*;
             session.settle(ordered, service.wasMoreLikely(), AlternativeRoutesService.MAX_ROUTES_CAP, plugin::displayedRouteProgress);
             // The displayed route just settled: publish it to other plugins (postTransports).
             messages.postTransports();
+            if (gearPlanningBusy) {
+                refreshGear();
+                return;
+            }
         }
         else
             // Mid-stream updates deliberately do NOT clear a stale selection: the overlay keeps
             // drawing the picked route steadily while the new list streams in.
             session.stream(ordered);
-        boolean hasTarget = !session.lastTargets().isEmpty();
-        SwingUtilities.invokeLater(() -> {
-            ShortestPathPanel panel = plugin.panel();
-            if (panel != null)
-                panel.displayRoutes(ordered, newCatalog, newUnavailable, plugin.getUserExclusions(), !done, hasTarget);
-        });
+        refreshPanel();
     }
 
     private int selectionRequest;
@@ -215,12 +284,12 @@ import net.runelite.api.*;
     void select(RouteOption route, Set<Integer> targets) {
         plugin.getClientThread().invoke(() -> {
             int request = ++selectionRequest;
-            if (!plugin.getPathTargets().equals(targets) || !session.contains(route, targets)) return;
+            if (!targets.equals(plugin.getPathTargets()) || !targets.equals(session.lastTargets()) || !panelRoutes().contains(route)) return;
             if (!route.isOncePacked() || route.needsHost()) {
                 selectReady(route, targets);
                 return;
             }
-            if (route.isRoundTrip() || !route.isReached()) return;
+            if (route.isRoundTrip() || !RouteVerdicts.reachesTarget(route, targets, plugin.routeEndpointTolerance())) return;
             int start = plugin.altStart();
             if (start == session.lastStart()) {
                 for (var ready : session.routes()) {
@@ -230,25 +299,29 @@ import net.runelite.api.*;
                     }
                 }
             }
-            Set<TeleportMethod> excluded = Set.copyOf(exclusions.live());
+            Set<TeleportMethod> excluded = exclusions.copy();
+            int journey = liveRequest;
             service.searchPackedTrip(start, route, excluded, complete -> plugin.getClientThread().invoke(() -> {
-                if (request != selectionRequest || !session.contains(route, targets) || !targets.equals(plugin.getPathTargets())) return;
+                if (request != selectionRequest || journey != liveRequest || !targets.equals(plugin.getPathTargets())) return;
                 if (plugin.altStart() != start || !excluded.equals(exclusions.live())) return;
                 if (complete == null) {
                     plugin.bankForRoute(route);
                     return;
                 }
-                session.showBankTrip(route, complete);
+                var page = new ArrayList<>(session.routes());
+                page.add(complete);
+                session.stream(plugin.sortByEffectiveOrder(page));
                 selectReady(complete, targets);
             }));
         });
     }
 
+
     private void selectReady(RouteOption route, Set<Integer> targets) {
         if (session.select(route, targets)) {
             plugin.armJourney();
             messages.postTransports();
-            refreshPanel(false);
+            refreshPanel();
         }
     }
 
@@ -281,20 +354,19 @@ import net.runelite.api.*;
             recompute();
             return;
         }
-        service.refreshCatalog(mode, (newCatalog, newUnavailable) -> {
+        int request = liveRequest;
+        service.refreshCatalog(liveMode(), (newCatalog, newUnavailable) -> plugin.getClientThread().invoke(() -> {
+            if (request != liveRequest || service == null) return;
             catalog = newCatalog;
             unavailable = newUnavailable;
-            refreshPanel(session.inFlight());
-        });
+            refreshPanel();
+        }));
     }
 
     /** Pushes the current routes and catalog to the panel (EDT). */
-    void refreshPanel(boolean calculating) {
-        boolean hasTarget = !session.lastTargets().isEmpty();
+    void refreshPanel() {
         ShortestPathPanel panel = plugin.panel();
-        if (panel != null) {
-            SwingUtilities.invokeLater(() ->
-                panel.displayRoutes(session.routes(), catalog, unavailable, plugin.getUserExclusions(), calculating, hasTarget));
-        }
+        if (panel != null) SwingUtilities.invokeLater(() ->
+            panel.displayRoutes(panelRoutes(), catalog, unavailable, plugin.getUserExclusions(), session.inFlight(), !session.lastTargets().isEmpty()));
     }
 }

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.junit.Test;
@@ -45,12 +46,13 @@ public class RouteListViewTest
 	}
 
 	@Test
-	public void onlyThePreparedEstimateSaysOncePackedEvenWhenItIsSelected() throws Exception
+	public void readyAndPackedEstimatesAreSeparateAndBankingRequiresAnExplicitClick() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
 			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			RouteOption actual = costing(16);
 			actual.markUsableNow();
@@ -61,9 +63,9 @@ public class RouteListViewTest
 			List<String> labels = new ArrayList<>();
 			collectLabels(view, labels);
 			assertTrue(labels.contains("Fastest from here"));
-			assertTrue(labels.contains("Faster if packed"));
+			assertTrue(visibleButton(view, PanelWidgets.sidebarText("gearTitle")) != null);
 			assertTrue(labels.contains("5s"));
-			assertTrue(labels.contains("3s once packed"));
+			assertTrue(labels.contains("3s if packed"));
 			assertFalse(labels.contains("3s"));
 			when(plugin.needsBankSync()).thenReturn(true);
 			view.show(List.of(actual, prepared), actual, false, true, Map.of());
@@ -80,12 +82,95 @@ public class RouteListViewTest
 	}
 
 	@Test
+	public void planningControlsWorkWithoutAnyRoutesAndLeaveNavigationAlone() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
+			var view = new RouteListView(plugin, (parent, method) -> { });
+			view.show(List.of(), null, false, true, Map.of());
+			String title = PanelWidgets.sidebarText("gearTitle");
+			assertNull(visibleCheck(view));
+			visibleButton(view, title).doClick(0);
+			verify(plugin).setGearPlanningOpen(true);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			view.show(List.of(), null, false, true, Map.of());
+			JCheckBox missing = visibleCheck(view);
+			assertEquals("Include items and unlocks I'm missing", missing.getAccessibleContext().getAccessibleName());
+			assertFalse(missing.isSelected());
+			for (int width : new int[]{192, 225, 242})
+			{
+				view.setSize(width, 250);
+				layoutTree(view);
+				assertTrue(missing.getWidth() >= missing.getPreferredSize().width);
+				assertTrue(missing.getHeight() >= missing.getPreferredSize().height);
+			}
+			missing.doClick(0);
+			verify(plugin).setMissingGearIncluded(true);
+			visibleButton(view, title).doClick(0);
+			verify(plugin).setGearPlanningOpen(false);
+			verify(plugin, never()).selectRoute(any(), anySet());
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			view.show(List.of(), null, false, true, Map.of());
+			assertNull(visibleButton(view, title));
+		});
+	}
+
+	@Test
+	public void missingUnlocksAreOptInAndComeAfterOwnedGearEvenIfFaster() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.ALL_EVERYTHING);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			var prepared = costing(70);
+			prepared.markOncePacked();
+			var jewelleryBox = costing(80);
+			jewelleryBox.markUsableNow();
+			var missing = costing(13);
+			var view = new RouteListView(plugin, (parent, method) -> { });
+			List<RouteOption> routes = List.of(jewelleryBox, missing, prepared);
+			view.show(routes, jewelleryBox, false, true, Map.of());
+			var labels = new ArrayList<String>();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("24s"));
+			assertTrue(labels.contains("21s if packed"));
+			assertFalse(labels.contains("4s"));
+			when(plugin.isMissingGearIncluded()).thenReturn(true);
+			view.show(routes, jewelleryBox, false, true, Map.of());
+			labels.clear();
+			collectLabels(view, labels);
+			assertTrue(labels.indexOf("4s") > labels.indexOf("21s if packed"));
+			assertTrue(labels.contains(PanelWidgets.sidebarText("gearUnavailable")));
+		});
+	}
+
+	private static JCheckBox visibleCheck(Container parent)
+	{
+		for (Component c : parent.getComponents())
+		{
+			if (!c.isVisible()) continue;
+			if (c instanceof JCheckBox) return (JCheckBox) c;
+			if (c instanceof Container)
+			{
+				var found = visibleCheck((Container) c);
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	@Test
 	public void groupedChoicesKeepTheirOwnMapAndPriorityActionsAcrossRefresh() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
 			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
 			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			int landing = WorldPointUtil.packWorldPoint(3165, 3479, 0);
@@ -155,6 +240,7 @@ public class RouteListViewTest
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
 			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
@@ -182,7 +268,7 @@ public class RouteListViewTest
 						group.getWidth() >= group.getPreferredSize().width && group.getHeight() >= group.getPreferredSize().height);
 					Integer readyClock = clockX(view, view, "7s");
 					assertTrue("Ready route clock is visible", readyClock != null);
-					assertEquals("The clocks share a column", readyClock, clockX(view, view, "5s once packed"));
+					assertEquals("The clocks share a column", readyClock, clockX(view, view, "5s if packed"));
 					assertEquals(click == 1, visibleButton(view, "Bank for spell") != null);
 					group.doClick(0);
 				}
@@ -214,12 +300,13 @@ public class RouteListViewTest
 	}
 
 	@Test
-	public void otherRoutesExpandInTimeOrderBeforeThePackingTip() throws Exception
+	public void usableAlternativesExpandInTimeOrderAboveTheGearSection() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
 			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.isGearPlanningOpen()).thenReturn(true);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			var primary = costing(10);
 			var slower = costing(100);
@@ -231,7 +318,7 @@ public class RouteListViewTest
 			view.show(List.of(primary, packed, slower, quicker), primary, false, true, Map.of());
 			var labels = new ArrayList<String>();
 			collectLabels(view, labels);
-			assertTrue(labels.contains("Faster if packed"));
+			assertTrue(visibleButton(view, PanelWidgets.sidebarText("gearTitle")) != null);
 			assertFalse(labels.contains("21s"));
 			assertFalse(labels.contains("30s"));
 			visibleButton(view, "Other routes from here (2)").doClick(0);
@@ -239,7 +326,7 @@ public class RouteListViewTest
 			collectLabels(view, labels);
 			assertTrue(labels.contains("21s"));
 			assertTrue(labels.indexOf("30s") > labels.indexOf("21s"));
-			assertTrue("Usable alternatives precede the packing tip", labels.indexOf("Faster if packed") > labels.indexOf("30s"));
+			assertTrue("Usable alternatives precede packing estimates", labels.indexOf("2s if packed") > labels.indexOf("30s"));
 		});
 	}
 
@@ -314,7 +401,7 @@ public class RouteListViewTest
 			assertTrue(house.needsHost());
 			var direct = costing(20);
 			direct.markUsableNow();
-			assertSame(direct, RouteOption.fastestUsable(List.of(house, direct), r -> true));
+			assertSame(direct, TestRoutePages.fastestUsable(List.of(house, direct), r -> true));
 			for (List<RouteOption> routes : List.of(List.of(house, direct), List.of(direct, house))) {
 				var view = new RouteListView(plugin, (parent, method) -> { });
 				view.show(routes, house, false, true, Map.of());
@@ -322,7 +409,7 @@ public class RouteListViewTest
 				collectLabels(view, labels);
 				assertTrue(labels.contains("Fastest from here"));
 				assertFalse(labels.contains("Needs host"));
-				visibleButton(view, "Planning only (1)").doClick(0);
+				visibleButton(view, "Needs a host (1)").doClick(0);
 				labels.clear();
 				collectLabels(view, labels);
 				assertTrue(labels.contains("Needs host"));

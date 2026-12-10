@@ -3,7 +3,7 @@ package gps;
 import gps.transport.Transport;
 import gps.transport.TransportType;
 import gps.transport.parser.VarRequirement;
-import static gps.transport.parser.TsvParser.resourceRows;
+import static gps.transport.parser.TsvParser.resourceIndex;
 import java.util.*;
 import net.runelite.api.*;
 import net.runelite.api.vars.AccountType;
@@ -89,8 +89,7 @@ import static net.runelite.api.gameval.VarbitID.*;
 
     /** Reuse real furniture destinations and visitor unlocks; personal slots and shortcuts never transfer. */
     public static void addRoutes(Map<Integer, Set<Transport>> rows) {
-        Map<String, String[]> guestGates = new HashMap<>();
-        for (String[] gate : resourceRows("/poh/guest-portal-requirements.tsv")) guestGates.put(gate[0], gate);
+        var guestGates = resourceIndex("/poh/guest-portal-requirements.tsv", row -> row);
         Set<Transport> exits = new HashSet<>();
         for (var group : rows.values()) for (var row : group) {
             if (!PlayerOwnedHouse.isInside(row.getOrigin())) continue;

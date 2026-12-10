@@ -156,16 +156,6 @@ final class RouteSession {
         return lastTargets.equals(targets) && routes.get().contains(route);
     }
 
-    /** A one-off search found the real bank trip for a tip that was already on the page. */
-    void showBankTrip(RouteOption tip, RouteOption route) {
-        routes.updateAndGet(page -> {
-            var next = new ArrayList<>(page);
-            int index = next.indexOf(tip);
-            if (index >= 0) next.set(index, route);
-            return next;
-        });
-    }
-
     boolean select(RouteOption route, Set<Integer> targets) {
         if (!contains(route, targets) || !route.fromHere(mode)) return false;
         pickReplaced = false;

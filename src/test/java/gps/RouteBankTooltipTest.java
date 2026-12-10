@@ -50,14 +50,22 @@ public class RouteBankTooltipTest
 		{
 			font = Font.createFont(Font.TRUETYPE_FONT, resource).deriveFont(16f);
 		}
-		for (boolean restored : new boolean[]{true, false})
+		for (boolean packed : new boolean[]{false, true})
 		{
-			when(plugin.isBankRestored()).thenReturn(restored);
-			when(plugin.needsBankSync()).thenReturn(!restored);
+			if (packed)
+			{
+				trip.markOncePacked();
+				when(plugin.isGearPlanningOpen()).thenReturn(true);
+				when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			}
+			when(plugin.isBankRestored()).thenReturn(!packed);
+			when(plugin.needsBankSync()).thenReturn(packed);
 			List<JLabel> markers = new ArrayList<>();
 			SwingUtilities.invokeAndWait(() -> {
 				var view = new RouteListView(plugin, (c, m) -> { });
 				view.show(List.of(trip), trip, false, true, Map.of());
+				String time = "9s" + (packed ? " if packed" : " with bank stop");
+				assertTrue("The time states which trip it covers", hasLabel(view, time));
 				findMarkers(view, markers);
 			});
 			// The client callback queues the resolved item names for the next pass on the EDT.
@@ -78,8 +86,8 @@ public class RouteBankTooltipTest
 					{
 						throw new AssertionError(e);
 					}
-					String status = PanelWidgets.sidebarText(restored ? "savedItems" : "partialItems");
-					assertTrue(rendered.contains("Withdraws at a bank:"));
+					String status = PanelWidgets.sidebarText(!packed ? "savedItems" : "partialItems");
+					assertTrue(rendered.contains(packed ? "Supplies to bring:" : "Withdraws at a bank:"));
 					assertTrue(rendered.contains("Varrock teleport"));
 					assertTrue(rendered.contains(status));
 					assertEquals("All text must have glyphs in the bundled tooltip face", -1, font.canDisplayUpTo(rendered));
@@ -87,6 +95,17 @@ public class RouteBankTooltipTest
 				}
 			});
 		}
+	}
+
+	private static boolean hasLabel(Container root, String text)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (!child.isVisible()) continue;
+			if (child instanceof JLabel && text.equals(((JLabel) child).getText())) return true;
+			if (child instanceof Container && hasLabel((Container) child, text)) return true;
+		}
+		return false;
 	}
 
 	private static void findMarkers(Container root, List<JLabel> markers)

@@ -109,61 +109,81 @@ import static gps.transport.TransportType.*;
         generate(start, targets, userExclusions, mode, maxRoutes, costMultiple, roundTrip, -1, listener);
     }
 
-    /**
-     * An arrival tolerance enables the sidebar's usable-first recommendation in All. A negative
-     * value requests just the selected mode's alternatives (also used by the route benchmarks).
-     */
+    /** With a tolerance, only confirmed owned trips may be recommended for navigation. */
     void generate(int start, Set<Integer> targets, Set<TeleportMethod> userExclusions,
         AlternativeRoutesMode mode, int maxRoutes, int costMultiple, boolean roundTrip, int arrivalTolerance,
         ResultListener listener) {
         int gen = generation.incrementAndGet();
-        Set<Integer> targetsCopy = new HashSet<>(targets);
-        Set<TeleportMethod> userExclusionsCopy = new HashSet<>(userExclusions);
+        Set<Integer> ends = Set.copyOf(targets);
+        Set<TeleportMethod> exclusions = new HashSet<>(userExclusions);
+        boolean live = !mode.showsPlanningRoutes() && arrivalTolerance >= 0;
+        boolean offerHost = live && exclusions.add(HostedHouse.BOARD_ENTRY);
         executor.submit(() -> {
-            ResultListener updates = listener;
             try {
                 if (gen != generation.get()) return;
                 int limit = Math.max(1, Math.min(maxRoutes, MAX_ROUTES_CAP));
-                OwnedRoutes owned = null;
-                if (mode.showsPlanningRoutes() && arrivalTolerance >= 0 && !targetsCopy.isEmpty()) {
-                    if (canResume(start, targetsCopy, userExclusionsCopy, mode, limit, costMultiple, roundTrip)
-                        && resumeState.arrivalTolerance == arrivalTolerance && (resumeState.limit >= 3 || resumeState.limit == limit)) {
-                        owned = resumeState.ownedRoutes;
+                Generation page = prepare(gen, start, ends, exclusions, mode, limit, costMultiple, roundTrip, live ? arrivalTolerance : -1, listener);
+                if (page != null && !page.stale()) {
+                    if (!searchPage(page) || page.stale()) return;
+                    if (offerHost && page.catalog.contains(HostedHouse.BOARD_ENTRY)) {
+                        var permitted = new HashSet<>(exclusions);
+                        permitted.remove(HostedHouse.BOARD_ENTRY);
+                        page.host = hostAlternative(page, permitted);
                     }
-                    else {
-                        resumeState = null;
-                        owned = usableRoutes(gen, start, targetsCopy, userExclusionsCopy, limit, costMultiple, roundTrip, arrivalTolerance);
-                    }
-                    if (gen != generation.get()) return;
-                    if (owned != null) {
-                        OwnedRoutes snapshot = owned;
-                        updates = (routes, catalog, unavailable, done) -> {
-                            var page = snapshot.rank(routes);
-                            if (page.size() > limit) {
-                                page.subList(limit, page.size()).clear();
-                                if (done) lastGenerationMoreLikely = true;
-                            }
-                            listener.onUpdate(page, catalog, unavailable, done);
-                        };
-                    }
-                }
-                Generation page = prepare(gen, start, targetsCopy, userExclusionsCopy, mode, limit, costMultiple, roundTrip, updates);
-                if (page != null && owned != null) page.houseRoute = owned.recommendation;
-                if (page != null && searchPage(page) && !page.stale()) {
-                    finish(page);
-                    if (!roundTrip && resumeState != null) {
-                        resumeState.arrivalTolerance = arrivalTolerance;
-                        resumeState.ownedRoutes = owned;
-                    }
+                    if (!page.stale()) finish(page);
                 }
             }
             catch (Exception e) {
                 log.warn("Alternative route generation failed", e);
-                // Without a terminal update the plugin keeps altGenerationInFlight forever and
-                // the panel sits on "Finding the best route". emit() itself drops stale gens.
-                emit(gen, updates, List.of(), List.of(), Map.of(), true);
+                emit(gen, listener, List.of(), List.of(), Map.of(), true);
             }
         });
+    }
+
+    /** Estimates with gear already packed. Always search owned gear before optional missing gear. */
+    void generateGear(int start, Set<Integer> targets, Set<TeleportMethod> userExclusions, boolean includeMissing,
+        int maxRoutes, int costMultiple, boolean roundTrip, int tolerance, ResultListener listener) {
+        int gen = generation.incrementAndGet();
+        Set<Integer> ends = Set.copyOf(targets);
+        Set<TeleportMethod> exclusions = new HashSet<>(userExclusions);
+        exclusions.add(HostedHouse.BOARD_ENTRY);
+        int limit = Math.max(1, Math.min(maxRoutes, MAX_ROUTES_CAP));
+        executor.submit(() -> {
+            List<RouteOption> suggestions = new ArrayList<>();
+            try {
+                OwnedRoutes owned = null;
+                for (var mode : List.of(AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.ALL_EVERYTHING)) {
+                    if (gen != generation.get()) return;
+                    if (!includeMissing && mode == AlternativeRoutesMode.ALL_EVERYTHING) break;
+                    var page = prepare(gen, start, ends, exclusions, mode, limit, costMultiple, roundTrip, -1, null);
+                    if (page == null || !searchPage(page) || page.stale()) break;
+                    finish(page);
+                    if (owned == null) {
+                        planningConfig.rebuildAvailabilityWithExclusions(exclusions);
+                        owned = new OwnedRoutes(planningConfig.getTransportAvailability(false),
+                            planningConfig.getTransportAvailability(true), planningConfig.getRoundTripItems());
+                    }
+                    for (var r : page.routes) {
+                        if (RouteVerdicts.reachesTarget(r, page.ends, tolerance)
+                            && suggestions.stream().noneMatch(r::sameJourney)
+                            && owned.withDifferentGear(r, mode == AlternativeRoutesMode.ALL_EVERYTHING)) suggestions.add(r);
+                    }
+                }
+                suggestions.sort(Comparator.comparing((RouteOption r) -> !r.isOncePacked()).thenComparing(RouteOption.BY_COST));
+            }
+            catch (Exception e) {
+                log.warn("Gear comparison failed", e);
+            }
+            emit(gen, listener, suggestions, List.of(), Map.of(), true);
+        });
+    }
+
+    /** An unconfirmed host is a separate suggestion and never consumes a live navigation slot. */
+    private RouteOption hostAlternative(Generation g, Set<TeleportMethod> exclusions) {
+        planningConfig.rebuildAvailabilityWithExclusions(exclusions);
+        var route = confirmedPath(g.gen, planningConfig, g.start, g.ends);
+        if (route == null || !route.needsHost()) return null;
+        return g.roundTrip ? completeRoundTrip(g, route, Set.of(g.start), null) : route;
     }
 
     public void cancel() { generation.incrementAndGet(); }
@@ -185,8 +205,7 @@ import static gps.transport.TransportType.*;
             try {
                 resumeState = null;
                 if (!refreshOnClientThread(planningConfig, null, mode)) return;
-                List<TeleportMethod> catalog = new ArrayList<>(planningConfig.getMethodCatalog());
-                listener.onCatalog(catalog, notUsable(catalog));
+                listener.onCatalog(List.copyOf(planningConfig.getMethodCatalog()), notUsable());
             }
             catch (Exception e) {
                 log.warn("Catalog refresh failed", e);
@@ -199,14 +218,10 @@ import static gps.transport.TransportType.*;
      * use straight from the inventory to WHY (missing item/level/quest, in the bank, not unlocked),
      * mode-independently. The panel counts banked items in modes that can visit a bank.
      */
-    private Map<TeleportMethod, MethodAvailability> notUsable(List<TeleportMethod> catalog) {
-        Map<TeleportMethod, MethodAvailability> statuses = planningConfig.getMethodAvailability();
-        Map<TeleportMethod, MethodAvailability> notUsable = new HashMap<>();
-        for (var method : catalog) {
-            MethodAvailability status = statuses.getOrDefault(method, MethodAvailability.AVAILABLE);
-            if (status != MethodAvailability.AVAILABLE) notUsable.put(method, status);
-        }
-        return Collections.unmodifiableMap(notUsable);
+    private Map<TeleportMethod, MethodAvailability> notUsable() {
+        var statuses = new HashMap<>(planningConfig.getMethodAvailability());
+        statuses.values().removeIf(status -> status == MethodAvailability.AVAILABLE);
+        return Collections.unmodifiableMap(statuses);
     }
 
     /** One bounded owned search on an explicit packing click. A missing match leaves guidance to the nearest bank. */
@@ -224,19 +239,10 @@ import static gps.transport.TransportType.*;
                     skip.addAll(excluded);
                     skip.add(HostedHouse.BOARD_ENTRY);
                     config.rebuildAvailabilityWithExclusions(skip);
-                    // A single requested trip has its own deadline, independent of the alternatives-page budget.
-                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-                    var finder = new Pathfinder(config, start, end);
-                    finder.setDynamicCostCap(() -> gen != generation.get() || System.nanoTime() >= deadline ? -1 : Integer.MAX_VALUE);
-                    finder.run();
-                    var result = finder.getResult();
-                    if (result.isReached()) {
-                        var path = result.getPathSteps();
-                        var route = scanMethods(config, path).route(path, result.getTotalCost(), true);
-                        if (route.matchesPackingTip(tip)) {
-                            route.markUsableNow();
-                            match = route;
-                        }
+                    var route = confirmedPath(gen, config, start, end);
+                    if (route != null && route.matchesPackingTip(tip)) {
+                        route.markUsableNow();
+                        match = route;
                     }
                 }
             }
@@ -247,50 +253,23 @@ import static gps.transport.TransportType.*;
         });
     }
 
+    /** Price a single optional journey without running another alternatives enumeration. */
+    private RouteOption confirmedPath(int gen, PathfinderConfig config, int start, Set<Integer> ends) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        var finder = new Pathfinder(config, start, ends);
+        finder.setDynamicCostCap(() -> gen != generation.get() || System.nanoTime() >= deadline ? -1 : Integer.MAX_VALUE);
+        finder.run();
+        var result = finder.getResult();
+        if (!result.isReached()) return null;
+        var path = result.getPathSteps();
+        return scanMethods(config, path).route(path, result.getTotalCost(), true);
+    }
+
     public void shutdown() {
         executor.shutdownNow();
         seedExecutor.shutdownNow();
         cachedField = null;
         cachedFieldKey = null;
-    }
-
-    private OwnedRoutes usableRoutes(int gen, int start, Set<Integer> targets,
-        Set<TeleportMethod> exclusions, int limit, int costMultiple, boolean roundTrip, int tolerance) {
-        // One search compares the no-bank path with paths that reach a bank and pay the pickup cost.
-        // Bank-only methods become available after that stop. For a round trip compare complete loops.
-        // A host advertisement cannot confirm that someone will be available when the player arrives.
-        Set<TeleportMethod> confirmed = new HashSet<>(exclusions);
-        confirmed.add(HostedHouse.BOARD_ENTRY);
-        Generation owned = prepare(gen, start, targets, confirmed, AlternativeRoutesMode.OWNED_WITH_BANK,
-            roundTrip ? limit : Math.min(3, limit), costMultiple, roundTrip, null);
-        if (owned == null || owned.stale()) return null;
-        List<RouteOption> candidates = owned.routes;
-        if (roundTrip) {
-            if (!searchPage(owned) || owned.stale()) return null;
-            candidates = buildRoundTrips(owned, candidates);
-        }
-        else {
-            buildField(owned);
-            startWalkSearch(owned);
-            if (!runChain(owned)) return null;
-            addHouseAlternative(owned);
-        }
-        Set<Integer> ends = owned.ends;
-        Predicate<RouteOption> reaches = route -> RouteVerdicts.reachesTarget(route, ends, tolerance);
-        RouteOption first = RouteOption.fastestUsable(candidates, reaches);
-        List<RouteOption> ready = new ArrayList<>();
-        if (first != null) {
-            first.markRecommended();
-            ready.add(first);
-            candidates.stream().filter(r -> r != first && !r.needsHost()).filter(reaches)
-                .sorted(RouteOption.BY_COST).limit(2).forEach(r -> {
-                    r.markUsableNow();
-                    ready.add(r);
-                });
-        }
-        planningConfig.rebuildAvailabilityWithExclusions(confirmed);
-        return new OwnedRoutes(ready, first, reaches, planningConfig.getTransportAvailability(false),
-            planningConfig.getTransportAvailability(true), planningConfig.getRoundTripItems());
     }
 
     private boolean searchPage(Generation g) {
@@ -306,7 +285,7 @@ import static gps.transport.TransportType.*;
     /** Keep a second exit through the same house even after the chain has excluded its entrance. */
     private void addHouseAlternative(Generation g) {
         if (g.limit < 2 || g.routes.isEmpty() || g.stale() || g.targetProvablyUnreachable) return;
-        RouteOption first = g.houseRoute != null ? g.houseRoute : g.routes.get(0);
+        RouteOption first = g.routes.get(0);
         if (!usesHouseExit(first)) return;
         List<TeleportMethod> methods = first.getMethods();
         Set<TeleportMethod> exclusions = new HashSet<>(g.catalog);
@@ -348,9 +327,10 @@ import static gps.transport.TransportType.*;
      */
     private Generation prepare(int gen, int start, Set<Integer> targets,
         Set<TeleportMethod> userExclusions, AlternativeRoutesMode mode, int limit, int costMultiple,
-        boolean roundTrip, ResultListener listener) {
+        boolean roundTrip, int arrivalTolerance, ResultListener listener) {
         Set<Integer> ends = new HashSet<>(targets);
         var g = new Generation(gen, start, ends, userExclusions, mode, limit, costMultiple, roundTrip);
+        g.arrivalTolerance = arrivalTolerance;
         g.updates = listener;
         g.rawTargets = new HashSet<>(targets);
 
@@ -433,7 +413,7 @@ import static gps.transport.TransportType.*;
             // found nothing (capture 20260823-215617, on the first cut of this filter).
             hopBaselineTeleports = teleportHopBaseline(planningConfig, userExclusions);
             g.catalog = new ArrayList<>(planningConfig.getMethodCatalog());
-            g.unavailable = notUsable(g.catalog);
+            g.unavailable = notUsable();
             if (ends.isEmpty()) {
                 g.publish(List.of(), true);
                 return null;
@@ -922,7 +902,7 @@ import static gps.transport.TransportType.*;
         final boolean roundTrip;
         ResultListener updates;
         int arrivalTolerance = -1;
-        OwnedRoutes ownedRoutes;
+        RouteOption host;
         final GenTimer timer = new GenTimer();
         List<TeleportMethod> catalog;
         Map<TeleportMethod, MethodAvailability> unavailable;
@@ -957,13 +937,19 @@ import static gps.transport.TransportType.*;
         int bestRemaining = -1;
         /** The cheapest pure-sail continuation seen at the helm (the keep-sailing baseline). */
         RouteOption bestSail;
-        RouteOption houseRoute;
 
         /** Whether a newer generation has superseded this one. */
         boolean stale() { return gen != generation.get(); }
 
         void publish(List<RouteOption> page, boolean done) {
-            emit(gen, updates, new ArrayList<>(page), catalog, unavailable, done);
+            if (updates == null) return;
+            List<RouteOption> visible = new ArrayList<>(page);
+            if (arrivalTolerance >= 0) {
+                visible.forEach(RouteOption::markUsableNow);
+                visible.sort(Comparator.comparing((RouteOption r) -> RouteVerdicts.endTooFar(r, ends, arrivalTolerance)).thenComparing(RouteOption.BY_COST));
+                if (host != null && done) visible.add(host);
+            }
+            emit(gen, updates, visible, catalog, unavailable, done);
         }
 
         /** Reserve a distinct route, replacing only an eligible, costlier entry on a full page. */

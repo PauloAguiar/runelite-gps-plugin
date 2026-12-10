@@ -1,7 +1,6 @@
 package gps;
 
 import java.awt.*;
-import java.util.Objects;
 import javax.swing.*;
 import javax.swing.border.*;
 import net.runelite.client.util.*;
@@ -15,7 +14,7 @@ import static gps.RouteIcons.Glyph.*;
 /**
  * The panel header (panel series P5, out of the panel class): the GPS title with the Report an
  * issue button, the GitHub and Discord marks and the burger of occasional actions; the copy box
- * the issue report fills; the two route buttons and planning menu; and the
+ * the issue report fills; the two route buttons; and the
  * bank-contents warning that belongs with the mode it explains. Report, GitHub and Discord stay
  * in the header row by the owner's decision (reverted from the burger on 2026-09-07).
  */
@@ -30,12 +29,6 @@ final class PanelHeaderView extends JPanel {
     // The "bank contents unknown" warning, sitting directly under the mode buttons (it is about
     // the "+ Bank" mode) rather than down in the notices strip. Repopulated on each refresh.
     private final JPanel modeBankWarning = column(DARK_GRAY_COLOR);
-    private static final AlternativeRoutesMode[] BANK_MODES = {
-        AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.ALL_EVERYTHING
-    };
-    private final JComboBox<String> planning = new JComboBox<>();
-    private final JPanel planningRow = new JPanel(new BorderLayout(2, 0));
-    private boolean refreshing;
     private final JButton inventory = new JButton("Inventory"), bank = new JButton("+ Bank");
 
     PanelHeaderView(ShortestPathPlugin plugin) {
@@ -52,20 +45,6 @@ final class PanelHeaderView extends JPanel {
         JPanel modeRow = modeRow();
         modeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         controls.add(modeRow);
-        planningRow.setOpaque(false);
-        planningRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        var label = new JLabel("Planning routes");
-        label.setLabelFor(planning);
-        label.setFont(getRunescapeSmallFont());
-        planningRow.add(label, BorderLayout.WEST);
-        for (var option : BANK_MODES) planning.addItem(option.getLabel());
-        planning.setFont(getRunescapeSmallFont());
-        planning.setToolTipText(sidebarText("planning"));
-        planning.addActionListener(e -> {
-            if (!refreshing) plugin.setRoutesMode(BANK_MODES[planning.getSelectedIndex()]);
-        });
-        planningRow.add(planning);
-        controls.add(planningRow);
 
         // The bank-contents warning belongs with the mode buttons it explains (+ Bank mode).
         insetRow(modeBankWarning, 6, 0, 0, 0);
@@ -76,18 +55,10 @@ final class PanelHeaderView extends JPanel {
 
     /** The mode buttons' highlight and the bank-contents warning, from the plugin's current state. */
     void refresh() {
-        AlternativeRoutesMode mode = Objects.requireNonNullElse(plugin.getRoutesMode(), AlternativeRoutesMode.OWNED_PREPARED);
-        boolean allowBank = mode != AlternativeRoutesMode.OWNED_INVENTORY;
+        boolean allowBank = plugin.getRoutesMode() != AlternativeRoutesMode.OWNED_INVENTORY;
         styleModeButton(inventory, !allowBank);
         styleModeButton(bank, allowBank);
-        if (allowBank && !mode.getLabel().equals(planning.getSelectedItem())) {
-            refreshing = true;
-            planning.setSelectedItem(mode.getLabel());
-            refreshing = false;
-        }
-        planningRow.setVisible(allowBank);
 
-        // All + Bank choices can recommend a stop at the bank.
         modeBankWarning.removeAll();
         if (allowBank && plugin.needsBankSync())
             modeBankWarning.add(NoticesView.warning("bank", () -> plugin.goToNearestBank(false)));

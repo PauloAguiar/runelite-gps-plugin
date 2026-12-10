@@ -14,8 +14,6 @@ import java.util.Map;
 import gps.transport.TransportType;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import net.runelite.api.*;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarbitID;
@@ -570,10 +568,6 @@ public class RoundTripConsumableTest
 
 	private List<RouteOption> plan(int start, int destination, AlternativeRoutesMode mode, boolean loop) throws Exception
 	{
-		CompletableFuture<List<RouteOption>> done = new CompletableFuture<>();
-		gps.generate(start, Set.of(destination), Set.of(), mode, 5, 3, loop, 0, (routes, catalog, unavailable, finished) -> {
-			if (finished) done.complete(routes);
-		});
-		return done.get(60, TimeUnit.SECONDS);
+		return TestRoutePages.load(gps, start, Set.of(destination), Set.of(), mode, 5, loop, 0, null);
 	}
 }

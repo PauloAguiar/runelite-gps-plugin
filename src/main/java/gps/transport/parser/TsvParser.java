@@ -3,7 +3,7 @@ package gps.transport.parser;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.function.Consumer;
+import java.util.function.*;
 
 /**
  * Parses TSV file contents into TransportRecord objects.
@@ -16,6 +16,13 @@ import java.util.function.Consumer;
 public class TsvParser {
     private static final String DELIM_COLUMN = "\t";
     private static final String PREFIX_COMMENT = "#";
+
+    /** Index a named game-data table by its first column, retaining file order. */
+    public static <T> Map<String, T> resourceIndex(String path, Function<String[], T> value) {
+        Map<String, T> rows = new LinkedHashMap<>();
+        for (String[] row : resourceRows(path)) rows.put(row[0], value.apply(row));
+        return rows;
+    }
 
     /** Plain-header game data tables. Leading comments are allowed and trailing empty cells are significant. */
     public static List<String[]> resourceRows(String path) {

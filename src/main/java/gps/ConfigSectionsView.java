@@ -525,25 +525,6 @@ import static net.runelite.client.ui.ColorScheme.*;
 
     private boolean enabled(String key) { return Boolean.TRUE.equals(plugin.configValue(key, Boolean.class)); }
 
-    private static JCheckBox check(String label, boolean selected, Consumer<Boolean> change) {
-        var box = new JCheckBox(label, selected);
-        box.setBackground(DARKER_GRAY_COLOR);
-        box.setForeground(LIGHT_GRAY_COLOR);
-        box.setAlignmentX(Component.LEFT_ALIGNMENT);
-        box.setFocusPainted(false);
-        // The look-and-feel's box is nearly invisible on the dark background: use the catalog's
-        // toggle glyphs instead (green check = on, grey cross = off, red on hover), dimmed while
-        // disabled.
-        box.setIcon(Glyph.CROSS.icon);
-        box.setRolloverIcon(Glyph.CROSS_HOVER.icon);
-        box.setSelectedIcon(Glyph.CHECK.icon);
-        box.setRolloverSelectedIcon(Glyph.CHECK_HOVER.icon);
-        box.setDisabledIcon(Glyph.CROSS_DIM.icon);
-        box.setDisabledSelectedIcon(UIManager.getLookAndFeel().getDisabledIcon(box, Glyph.CHECK.icon));
-        box.addActionListener(e -> change.accept(box.isSelected()));
-        return box;
-    }
-
     /** A "Bias (seconds)" spinner row: minus 120 to 120 in steps of 5, wired to the given setter. */
     private JPanel biasSpinner(String section, int value, IntConsumer setter) {
         return spinnerRow(get(section + ".bias"), get(section + ".biasTip"), value, -120, 120, 5, 0, v -> {

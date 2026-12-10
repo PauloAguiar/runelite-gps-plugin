@@ -15,7 +15,7 @@ import net.runelite.client.ui.components.IconTextField;
 import static gps.RouteIcons.*;
 import static gps.RouteIcons.Glyph.*;
 import static net.runelite.client.ui.ColorScheme.*;
-import static gps.transport.parser.TsvParser.resourceRows;
+import static gps.transport.parser.TsvParser.*;
 import static net.runelite.client.ui.FontManager.*;
 
 /**
@@ -54,12 +54,8 @@ final class PanelWidgets {
     // (consumes a charge or the item), so the two read apart in a route card.
     static final Color CHARGED_ITEM_DOT = new Color(0xF2C14E);   // amber
 
-    private static final Map<String, Color> CATEGORY_COLOURS = new HashMap<>();
-
-    static {
-        for (var row : resourceRows("/category-colours.tsv"))
-            CATEGORY_COLOURS.put(row[0], new Color(Integer.parseInt(row[1], 16)));
-    }
+    private static final Map<String, Color> CATEGORY_COLOURS =
+        resourceIndex("/category-colours.tsv", row -> new Color(Integer.parseInt(row[1], 16)));
 
     static final Color PERMANENT_ITEM_DOT = CATEGORY_COLOURS.get("Items");
 
@@ -166,6 +162,25 @@ final class PanelWidgets {
         label.setPreferredSize(new Dimension(CONTROL_SIZE, CONTROL_SIZE));
         label.setHorizontalAlignment(SwingConstants.CENTER);
         return label;
+    }
+
+    static JCheckBox check(String label, boolean selected, Consumer<Boolean> change) {
+        var box = new JCheckBox(label, selected);
+        box.setBackground(DARKER_GRAY_COLOR);
+        box.setForeground(LIGHT_GRAY_COLOR);
+        box.setAlignmentX(Component.LEFT_ALIGNMENT);
+        box.setFocusPainted(false);
+        // The look-and-feel's box is nearly invisible on the dark background: use the catalog's
+        // toggle glyphs instead (green check = on, grey cross = off, red on hover), dimmed while
+        // disabled.
+        box.setIcon(CROSS.icon);
+        box.setRolloverIcon(CROSS_HOVER.icon);
+        box.setSelectedIcon(CHECK.icon);
+        box.setRolloverSelectedIcon(CHECK_HOVER.icon);
+        box.setDisabledIcon(CROSS_DIM.icon);
+        box.setDisabledSelectedIcon(UIManager.getLookAndFeel().getDisabledIcon(box, CHECK.icon));
+        box.addActionListener(e -> change.accept(box.isSelected()));
+        return box;
     }
 
     /** Shared subtle-button chrome: small font, outline, tight padding, hand cursor, hover lift. */

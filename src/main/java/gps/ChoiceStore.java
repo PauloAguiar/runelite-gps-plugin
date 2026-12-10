@@ -8,6 +8,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.config.*;
 
+import static gps.AlternativeRoutesMode.*;
+
 /**
  * The persisted user choices (plan step L15, out of the plugin class): the excluded methods, the
  * routes mode, the search history and the favourite destinations, each as one config value.
@@ -77,22 +79,13 @@ import net.runelite.client.config.*;
         return exclusions;
     }
 
-    void saveRoutesMode(AlternativeRoutesMode mode) {
-        put(CONFIG_KEY_MODE, mode.name());
-    }
+    void saveMode(String key, AlternativeRoutesMode mode) { put(key, mode.name()); }
 
-    void saveBankMode(AlternativeRoutesMode mode) {
-        put(CONFIG_KEY_BANK_MODE, mode.name());
-    }
+    boolean rememberedMissingGear() { return Boolean.parseBoolean(get("includeMissingGear")); }
 
-    AlternativeRoutesMode loadBankMode() {
-        return decodeRoutesMode(get(CONFIG_KEY_BANK_MODE));
-    }
+    void rememberMissingGear(boolean include) { put("includeMissingGear", String.valueOf(include)); }
 
-    /** The persisted routes mode, or null when none was saved (the plugin keeps its default). */
-    AlternativeRoutesMode loadRoutesMode() {
-        return decodeRoutesMode(get(CONFIG_KEY_MODE));
-    }
+    AlternativeRoutesMode loadMode(String key) { return decodeRoutesMode(get(key)); }
 
     /** A mode by name, the legacy 3-mode names mapped onto the Owned/All split, else null. */
     static AlternativeRoutesMode decodeRoutesMode(String value) {
@@ -103,13 +96,13 @@ import net.runelite.client.config.*;
         catch (IllegalArgumentException e) {
             switch (value) {
                 case "AVAILABLE":
-                    return AlternativeRoutesMode.OWNED_INVENTORY;
+                    return OWNED_INVENTORY;
                 case "AVAILABLE_WITH_BANK":
-                    return AlternativeRoutesMode.OWNED_WITH_BANK;
+                    return OWNED_WITH_BANK;
                 case "ALL_TELEPORTS":
                 case "ALL_UNLOCKED":
                     // The unlocked-only middle mode was folded into All.
-                    return AlternativeRoutesMode.ALL_EVERYTHING;
+                    return ALL_EVERYTHING;
                 default:
                     log.warn("Unknown alternative-routes mode '{}'", value);
                     return null;

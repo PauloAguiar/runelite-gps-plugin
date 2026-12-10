@@ -102,7 +102,7 @@ public class ShortestPathPlugin extends Plugin {
     // The search box's recent selections and the saved favourites (see SearchMemory).
     private final SearchMemory searchMemory = new SearchMemory(choices);
     // The methods the user excluded (see MethodExclusions): a change persists and refreshes the panel.
-    private final MethodExclusions exclusions = new MethodExclusions(choices, () -> this.routes.refreshPanel(this.session.inFlight()));
+    private final MethodExclusions exclusions = new MethodExclusions(choices, () -> this.routes.refreshPanel());
     // The alternative-routes session (see RouteSession): the page, the pick, the displayed route,
     // the in-flight flag, the last generation's inputs and the "more" budget. The limit is
     // initialised from config in startUp (config is not injected at field-init time).
@@ -203,7 +203,7 @@ public class ShortestPathPlugin extends Plugin {
         overlayManager.add(routeWidgetOverlay);
 
         loadProfileChoices();
-        routes.start(new AlternativeRoutesService(clientThread, pathfinderConfig.copyForPlanning()));
+        routes.start(createRouteGenerator());
         altPanel = new ShortestPathPanel(this);
         sidebar = new SidebarButton(clientToolbar, NavigationButton.builder().tooltip("GPS").icon(RouteIcons.gpsPin()).priority(70)
             .panel(altPanel).build());
@@ -223,7 +223,7 @@ public class ShortestPathPlugin extends Plugin {
 
         hotkeys.register(keyManager, mouseManager);
         // Plugins enabled later are caught by the PluginChanged/ExternalPluginsChanged events.
-        companions = new CompanionPlugins(pluginManager, configManager, this, () -> routes.refreshPanel(session.inFlight()));
+        companions = new CompanionPlugins(pluginManager, configManager, this, routes::refreshPanel);
         companions.refresh();
     }
 
@@ -1114,15 +1114,12 @@ public class ShortestPathPlugin extends Plugin {
     /** Stable re-sort of the current list (tiers changed): display-only, no regeneration. */
     private void resortRoutesByPriority() {
         session.reorder(this::sortByEffectiveOrder);
-        routes.refreshPanel(session.inFlight());
+        routes.refreshPanel();
     }
 
     /** Apply the same recommendation rule to new results and to a change in sidebar preferences. */
     List<RouteOption> sortByEffectiveOrder(List<RouteOption> options) {
-        List<RouteOption> sorted = preferences.sorted(options, this::routeReachesTarget);
-        AlternativeRoutesMode mode = getRoutesMode();
-        if (mode != null && mode.showsPlanningRoutes()) OwnedRoutes.showFasterPackedShortcut(sorted, this::routeReachesTarget);
-        return sorted;
+        return preferences.sorted(options, this::routeReachesTarget);
     }
 
     // The house location and balloon unlock varbits the panel shows (see PanelVarbits), cached each tick.
@@ -1352,8 +1349,10 @@ public class ShortestPathPlugin extends Plugin {
         return tiles == null ? Set.of() : tiles;
     }
 
+    List<RouteOption> panelRoutes() { return routes.panelRoutes(); }
+
     public void selectRoute(int index) {
-        List<RouteOption> page = session.routes();
+        List<RouteOption> page = panelRoutes();
         if (index >= 0 && index < page.size()) selectRoute(page.get(index), getPathTargets());
     }
 
@@ -1492,6 +1491,14 @@ public class ShortestPathPlugin extends Plugin {
     public boolean isRouteListStale() { return exclusions.isStale(); }
 
     public AlternativeRoutesMode getRoutesMode() { return routes.mode(); }
+
+    AlternativeRoutesService createRouteGenerator() { return new AlternativeRoutesService(clientThread, pathfinderConfig.copyForPlanning()); }
+
+    boolean isGearPlanningOpen() { return routes.mode().showsPlanningRoutes(); }
+    void setGearPlanningOpen(boolean open) { routes.setGearPlanningOpen(open); }
+    boolean isMissingGearIncluded() { return routes.isMissingGearIncluded(); }
+    void setMissingGearIncluded(boolean include) { routes.setMissingGearIncluded(include); }
+    boolean isGearPlanningBusy() { return routes.isGearPlanningBusy(); }
 
     AlternativeRoutesMode getBankRoutesMode() { return routes.bankMode(); }
 

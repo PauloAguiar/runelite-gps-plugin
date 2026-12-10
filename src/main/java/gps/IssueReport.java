@@ -1,6 +1,7 @@
 package gps;
 
 import java.util.*;
+import static java.util.stream.Collectors.joining;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
 import net.runelite.api.gameval.InventoryID;
@@ -18,12 +19,11 @@ import net.runelite.api.gameval.InventoryID;
     String body() {
         RouteSession session = plugin.session();
         ShortestPathConfig config = plugin.getGpsConfig();
-        List<String> targets = new ArrayList<>();
-        for (int target : session.lastTargets()) targets.add(pointText(target));
+        String targets = session.lastTargets().stream().map(IssueReport::pointText).collect(joining("; "));
         var out = new Formatter(Locale.ROOT);
         format(out, "header", BuildInfo.pluginVersion(), BuildInfo.buildCommit(), plugin.getRoutesMode(),
             session.limit(), session.costMultiple(), pointText(session.lastStart()),
-            targets.isEmpty() ? "(none)" : String.join("; ", targets),
+            targets.isEmpty() ? "(none)" : targets,
             ConfigOverrides.override("avoidWilderness", config.avoidWilderness()),
             ConfigOverrides.override("costBankPickup", config.costBankPickup()));
 
@@ -40,19 +40,16 @@ import net.runelite.api.gameval.InventoryID;
         }
         Set<TeleportMethod> userExclusions = plugin.getUserExclusions();
         if (!userExclusions.isEmpty()) {
-            List<String> excluded = new ArrayList<>();
-            for (var method : userExclusions) excluded.add(method.routeLabel());
-            Collections.sort(excluded);
-            int cap = Math.min(excluded.size(), 10);
-            format(out, "excluded", String.join("; ", excluded.subList(0, cap)));
-            if (excluded.size() > cap) out.format(" … %s more", excluded.size() - cap);
+            String excluded = userExclusions.stream().map(TeleportMethod::routeLabel).sorted().limit(10).collect(joining("; "));
+            format(out, "excluded", excluded);
+            if (userExclusions.size() > 10) out.format(" … %s more", userExclusions.size() - 10);
             out.format("\n");
         }
         // What the player carries decides the Owned modes' teleports, so name it (user-reviewed
         // before submitting: they can trim anything they would rather not share).
         Client client = plugin.getClient();
         String poh = PohScanner.encode(plugin.pohDetection().detected());
-        List<RouteOption> routes = session.routes();
+        List<RouteOption> routes = plugin.panelRoutes();
         format(out, "account", itemNames(client, InventoryID.WORN), itemNames(client, InventoryID.INV),
             plugin.isBankContentsKnown(), plugin.isBankRestored() ? " (restored from previous session)" : "",
             plugin.isPohScanned(), poh == null ? "" : " (" + poh + ")", plugin.isSpiritTreeSynced(),
@@ -108,8 +105,6 @@ import net.runelite.api.gameval.InventoryID;
     /** A route's methods joined with " + ", or "walk" when it has none. */
     static String methodSummary(RouteOption route) {
         if (route.getMethods().isEmpty()) return "walk";
-        List<String> parts = new ArrayList<>();
-        for (var method : route.getMethods()) parts.add(method.routeLabel());
-        return String.join(" + ", parts);
+        return route.getMethods().stream().map(TeleportMethod::routeLabel).collect(joining(" + "));
     }
 }

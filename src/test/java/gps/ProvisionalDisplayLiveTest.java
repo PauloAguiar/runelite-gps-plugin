@@ -74,6 +74,12 @@ public class ProvisionalDisplayLiveTest
 		Set<Integer> targets = Set.of(target);
 		ShortestPathPlugin plugin = Mockito.mock(ShortestPathPlugin.class);
 		Mockito.when(plugin.getGpsConfig()).thenReturn(cfg);
+		Mockito.when(plugin.getClientThread()).thenReturn(ct);
+		Mockito.doAnswer(i ->
+		{
+			((Runnable) i.getArgument(0)).run();
+			return null;
+		}).when(ct).invoke(Mockito.any(Runnable.class));
 		Mockito.when(plugin.getPathTargets()).thenReturn(targets);
 		Mockito.when(plugin.sortByEffectiveOrder(Mockito.any())).thenAnswer(i -> i.getArgument(0));
 		ConfigManager configManager = Mockito.mock(ConfigManager.class);

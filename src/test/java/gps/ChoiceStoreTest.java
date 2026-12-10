@@ -51,8 +51,8 @@ public class ChoiceStoreTest
 		assertNull(ChoiceStore.decodeRoutesMode("bogus"));
 
 		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE)).thenReturn("ALL_TELEPORTS");
-		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, store().loadRoutesMode());
-		store().saveRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
+		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, store().loadMode(ChoiceStore.CONFIG_KEY_MODE));
+		store().saveMode(ChoiceStore.CONFIG_KEY_MODE, AlternativeRoutesMode.OWNED_WITH_BANK);
 		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_WITH_BANK");
 	}
 

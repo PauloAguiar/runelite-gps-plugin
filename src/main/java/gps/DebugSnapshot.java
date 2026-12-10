@@ -6,7 +6,7 @@ import com.google.gson.*;
 import java.io.*;
 import java.nio.charset.*;
 import java.text.*;
-import java.util.stream.Collectors;
+import static java.util.stream.Collectors.toList;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,7 +59,7 @@ import net.runelite.client.*;
             "routeCostMultiple", session.costMultiple(),
             "targetSource", plugin.getTargetSource(),
             "altStart", packedPointJson(session.lastStart()),
-            "targets", session.lastTargets().stream().map(DebugSnapshot::packedPointJson).collect(Collectors.toList()),
+            "targets", session.lastTargets().stream().map(DebugSnapshot::packedPointJson).collect(toList()),
             "userExclusions", methodKeys(plugin.getUserExclusions()),
             "bankContentsKnown", plugin.isBankContentsKnown(),
             "bankRestored", plugin.isBankRestored(),
@@ -100,11 +100,9 @@ import net.runelite.client.*;
             "defaultRouteCount", override("defaultRouteCount", config.defaultRouteCount())));
 
         RouteOption displayed = plugin.getDisplayedRoute();
-        List<RouteOption> routes = session.routes();
+        List<RouteOption> routes = plugin.panelRoutes();
         snapshot.put("displayedRouteIndex", displayed != null ? routes.indexOf(displayed) : -1);
-        List<Object> routesJson = new ArrayList<>();
-        for (var route : routes) routesJson.add(routeJson(route));
-        snapshot.put("routes", routesJson);
+        snapshot.put("routes", routes.stream().map(this::routeJson).collect(toList()));
         Map<String, Object> timing = generationTiming(plugin.altRoutesService());
         if (timing != null) snapshot.put("altGenTiming", timing);
         if (displayed != null) {
@@ -181,9 +179,7 @@ import net.runelite.client.*;
         if (genTiming.length > 5) timingJson.put("fieldMs", genTiming[5]);
         // Which searches the time went to and how much each explored (a flat A* heuristic shows
         // up as a huge node count).
-        List<Object> searchDetails = new ArrayList<>();
-        for (var r : service.getLastSearchRecords()) {
-            searchDetails.add(fields(
+        timingJson.put("searchDetails", service.getLastSearchRecords().stream().map(r -> fields(
                 "label", r.label,
                 "cpuMs", r.cpuMs,
                 "cost", r.resultCost,
@@ -192,9 +188,7 @@ import net.runelite.client.*;
                 "nodes", r.nodesChecked,
                 "transports", r.transportsChecked,
                 "capped", r.capped,
-                "astar", r.astar));
-        }
-        timingJson.put("searchDetails", searchDetails);
+                "astar", r.astar)).collect(toList()));
         return timingJson;
     }
 
@@ -213,7 +207,7 @@ import net.runelite.client.*;
     /** A method's identity as the dashboard reads it: type, display info, destination. */
     private static List<String> methodKeys(Collection<TeleportMethod> methods) {
         return methods.stream().map(m -> m.getType() + "|" + m.getDisplayInfo() + "|" + m.getDestination())
-            .collect(Collectors.toList());
+            .collect(toList());
     }
 
     /** Debug files retain field order and can contain nulls. */
@@ -224,19 +218,15 @@ import net.runelite.client.*;
     }
 
     /** The directions as JSON rows: text, indexes, ticks and the step kind flags. */
-    static List<Object> stepsJson(List<RouteDirections.Step> steps) {
-        List<Object> stepsJson = new ArrayList<>();
-        for (var step : steps) {
-            stepsJson.add(fields(
+    static List<Map<String, Object>> stepsJson(List<RouteDirections.Step> steps) {
+        return steps.stream().map(step -> fields(
                 "text", step.getText(),
                 "startIndex", step.getStartIndex(),
                 "endIndex", step.getEndIndex(),
                 "ticks", step.getTicks(),
                 "transport", step.isTransport(),
                 "door", step.isDoor(),
-                "obstacle", step.isObstacle()));
-        }
-        return stepsJson;
+                "obstacle", step.isObstacle())).collect(toList());
     }
 
     /** A packed point as {packed, x, y, plane}, or null when undefined. */

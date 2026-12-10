@@ -3,7 +3,7 @@ package gps;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.function.ToIntFunction;
-import static gps.transport.parser.TsvParser.resourceRows;
+import static gps.transport.parser.TsvParser.resourceIndex;
 
 /**
  * Fuzzy name matching for the destination search. {@link #prepare} returns 0 for no match and a
@@ -24,10 +24,7 @@ final class SearchMatcher {
     private static final int MIN_SUBSEQUENCE_QUERY = 3;
 
     private static final Pattern WORD_BOUNDARY = Pattern.compile("[^a-z0-9]+");
-    private static final Map<String, String> ALIASES = new HashMap<>();
-    static {
-        for (var row : resourceRows("/search-aliases.tsv")) ALIASES.put(row[0], row[1]);
-    }
+    private static final Map<String, String> ALIASES = resourceIndex("/search-aliases.tsv", row -> row[1]);
 
     /** Prepare the query once per keystroke, including multi-word aliases such as GE. */
     static ToIntFunction<String> prepare(String query) {

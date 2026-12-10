@@ -548,10 +548,8 @@ import static gps.transport.TransportType.*;
         return (int) Math.floor(0.25 * base + 13 * Math.max(attack + strength, casterOrRanger) / 40.0);
     }
 
-    private static final Map<String, net.runelite.api.coords.WorldArea> PATCHES = new LinkedHashMap<>();
-    static {
-        for (var row : TsvParser.resourceRows("/spirit-tree-patches.tsv")) PATCHES.put(row[0], WorldPointUtil.surfaceArea(row));
-    }
+    private static final Map<String, net.runelite.api.coords.WorldArea> PATCHES =
+        TsvParser.resourceIndex("/spirit-tree-patches.tsv", WorldPointUtil::surfaceArea);
     /** The farmable spirit-tree patch locations, in menu order. */
     public static final List<String> FARMABLE_SPIRIT_TREES = List.copyOf(PATCHES.keySet());
 

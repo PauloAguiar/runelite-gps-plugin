@@ -48,7 +48,8 @@ public class DiagnosticsFormatTest
 		ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
 		RouteSession session = new RouteSession();
 		session.begin(WorldPointUtil.UNDEFINED, Set.of(WorldPointUtil.packWorldPoint(3200, 3201, 1)));
-		session.stream(java.util.Collections.nCopies(13, route()));
+		session.stream(List.of(route()));
+		when(plugin.panelRoutes()).thenReturn(java.util.Collections.nCopies(13, route()));
 		when(plugin.session()).thenReturn(session);
 		when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
 		when(plugin.getClient()).thenReturn(mock(Client.class));

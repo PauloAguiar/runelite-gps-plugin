@@ -9,8 +9,6 @@ import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import net.runelite.client.callback.ClientThread;
 import java.util.Map;
 import java.util.Set;
@@ -131,7 +129,7 @@ public class PohPortalScanTest
 		{
 			List<RouteOption> withoutTablet = allRoutesToLassar(service, 1, false);
 			assertTrue(withoutTablet.get(0).isUsableNow());
-			assertEquals("one slot is reserved for the usable journey", 1, withoutTablet.size());
+			assertEquals("one slot is reserved for the usable journey", 1, withoutTablet.stream().filter(RouteOption::isUsableNow).count());
 			assertTrue("the first route uses the installed nexus", uses(withoutTablet.get(0), "Portal Nexus: Lassar"));
 			List<RouteOption> more = allRoutesToLassar(service, 10, false);
 			assertTrue("widening keeps the usable route first", uses(more.get(0), "Portal Nexus: Lassar"));
@@ -168,12 +166,8 @@ public class PohPortalScanTest
 	{
 		int rimmington = WorldPointUtil.packWorldPoint(2953, 3224, 0);
 		int lassar = WorldPointUtil.packWorldPoint(3004, 3470, 0);
-		CompletableFuture<List<RouteOption>> result = new CompletableFuture<>();
-		service.generate(rimmington, Set.of(lassar), Set.of(), AlternativeRoutesMode.ALL_EVERYTHING,
-			limit, 3, roundTrip, 0, (routes, catalog, unavailable, done) -> {
-				if (done) result.complete(routes);
-			});
-		return result.get(60, TimeUnit.SECONDS);
+		return TestRoutePages.load(service, rimmington, Set.of(lassar), Set.of(), AlternativeRoutesMode.ALL_EVERYTHING,
+			limit, roundTrip, 0, null);
 	}
 
 	private static void assertLassarMethod(PathfinderConfig routes, String label, TransportType type, MethodAvailability status)

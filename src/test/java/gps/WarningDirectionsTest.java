@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.Set;
 import javax.swing.AbstractButton;
-import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
@@ -22,6 +21,27 @@ import static org.mockito.Mockito.*;
 
 public class WarningDirectionsTest
 {
+	@Test
+	public void previewingAnUnavailableShortcutKeepsTheLiveRouteWarning() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.ALL_EVERYTHING);
+			when(plugin.getUnreachableCause()).thenReturn(AlternativeRoutesService.UnreachableCause.MISSING_UNLOCKS);
+			RouteOption partial = new RouteOption(List.of(), List.of(), List.of(), List.of(), 14, 14, false, Set.of(), List.of(), 0);
+			RouteOption missing = new RouteOption(List.of(), List.of(), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
+			partial.markUsableNow();
+			when(plugin.routeReachesTarget(missing)).thenReturn(true);
+			NoticesView notices = new NoticesView(plugin, () -> { });
+			notices.show(List.of(partial, missing), false, true);
+			assertNotNull(label(notices, "Not reachable with what you have."));
+			when(plugin.routeReachesTarget(partial)).thenReturn(true);
+			notices.show(List.of(partial, missing), false, true);
+			assertNull(label(notices, "Not reachable with what you have."));
+		});
+	}
+
 	@Test
 	public void directionsStayVisibleUntilTheBalloonStationIsVisited() throws Exception
 	{
@@ -90,19 +110,9 @@ public class WarningDirectionsTest
 			view.refresh();
 			for (String label : List.of("Inventory", "+ Bank")) assertNotNull(button(view, label));
 			assertNull(button(view, "All"));
-			JComboBox<?> menu = (JComboBox<?>) label(view, "Planning routes").getLabelFor();
-			assertEquals(List.of("Off", "My items", "Everything"),
-				List.of(menu.getItemAt(0), menu.getItemAt(1), menu.getItemAt(2)));
-			assertEquals("My items", menu.getSelectedItem());
-			view.setSize(192, view.getPreferredSize().height);
-			layout(view);
-			assertTrue("Menu width " + menu.getWidth() + " must fit the widest choice (" + menu.getPreferredSize().width + ")",
-				menu.getWidth() >= menu.getPreferredSize().width);
-			assertTrue(SwingUtilities.convertPoint(menu, menu.getWidth(), 0, view).x <= view.getWidth());
+			assertNull(label(view, "Planning routes"));
 			button(view, "+ Bank").doClick(0);
 			verify(plugin, never()).setRoutesMode(any());
-			menu.setSelectedItem("Off");
-			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
 			button(view, "Route to a bank").doClick(0);
 			verify(plugin).goToNearestBank(false);
 			button(view, "Inventory").doClick(0);
@@ -110,22 +120,11 @@ public class WarningDirectionsTest
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
 			view.refresh();
 			assertNull(button(view, "Route to a bank"));
-			assertFalse(menu.getParent().isVisible());
 			when(plugin.getBankRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
 			button(view, "+ Bank").doClick(0);
-			verify(plugin, times(2)).setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
+			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
 			view.refresh();
-			assertEquals("Off", menu.getSelectedItem());
-			assertNotNull(button(view, "Route to a bank"));
-			menu.setSelectedItem("Everything");
-			verify(plugin).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
-			menu.setSelectedItem("My items");
-			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_PREPARED);
-			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.ALL_EVERYTHING);
-			view.refresh();
-			assertEquals("Everything", menu.getSelectedItem());
-			verify(plugin, times(1)).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
 			assertNotNull(label(view, "Bank items not fully synced"));
 			when(plugin.needsBankSync()).thenReturn(false); // A full bank, saved or live, is known.
 			view.refresh();
@@ -193,13 +192,6 @@ public class WarningDirectionsTest
 	private static int tile(int x, int y)
 	{
 		return WorldPointUtil.packWorldPoint(x, y, 0);
-	}
-
-	private static void layout(Container parent)
-	{
-		parent.doLayout();
-		for (Component child : parent.getComponents())
-			if (child instanceof Container) layout((Container) child);
 	}
 
 	private static JLabel label(Container root, String text)

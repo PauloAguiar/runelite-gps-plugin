@@ -3,7 +3,7 @@ package gps;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
-/** Names are persisted per RuneLite profile. The three bank choices share one sidebar selector. */
+/** Persisted route modes, including the legacy labels used by integrations. */
 @Getter @RequiredArgsConstructor public enum AlternativeRoutesMode {
     OWNED_INVENTORY("Inventory"),
     OWNED_WITH_BANK("Off"),
