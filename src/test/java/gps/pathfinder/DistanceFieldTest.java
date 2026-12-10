@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -50,7 +51,8 @@ public class DistanceFieldTest
 
 	private PathfinderConfig walkOnlyConfig()
 	{
-		PathfinderConfig planning = new TestPathfinderConfig(client, config).copyForPlanning();
+		// Keep character varbit gates active. In particular, an untouched Lunar quest cannot open the bank return.
+		PathfinderConfig planning = new TestPathfinderConfig(client, config, QuestState.FINISHED, false, true).copyForPlanning();
 		planning.refresh();
 		planning.rebuildAvailabilityWithExclusions(planning.getMethodCatalog());
 		return planning;
@@ -100,10 +102,8 @@ public class DistanceFieldTest
 	@Test
 	public void reverseUnreachableIslandStaysUnreached()
 	{
-		// Lunar Isle is boat-only; with every method excluded nothing walks there, so the island must
-		// not be flooded from a mainland target — its heuristic falls back to the floor. (Entrana was
-		// the example until its dungeon's Magic door, a one-way walk out to the Wilderness, joined
-		// the data: the island can reach the mainland on foot now, if not the other way round.)
+		// The fixture has no Lunar return unlocked and excludes the boats. A mainland target
+		// must leave this island outside the reverse field.
 		DistanceField field = DistanceField.build(walkOnlyConfig(), Set.of(VARROCK));
 		assertEquals("The island must be reverse-unreachable",
 			DistanceField.UNREACHED, field.distance(LUNAR_ISLE));
