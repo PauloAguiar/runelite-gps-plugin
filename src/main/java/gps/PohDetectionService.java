@@ -277,7 +277,7 @@ import net.runelite.client.config.*;
                 return;
             }
             PohScanner.Detected candidate = PohScanner.detect(ids, portalNames.get().keySet());
-            rescanMatches = candidate.sameAs(rescanCandidate) ? rescanMatches + 1 : 1;
+            rescanMatches = candidate.equals(rescanCandidate) ? rescanMatches + 1 : 1;
             rescanCandidate = candidate;
             if (rescanMatches >= RESCAN_STABLE_TICKS) {
                 finishRescan("House rescan saved for this character.");
@@ -306,7 +306,7 @@ import net.runelite.client.config.*;
 
     private void scanResult(PohScanner.Detected found, boolean replaceDeclarations) {
         PohScanner.Detected snapshot = replaceDeclarations || detected == null ? found : detected.including(found);
-        boolean changed = !snapshot.sameAs(detected);
+        boolean changed = !snapshot.equals(detected);
         scanned = true;
         detected = snapshot;
         if (!changed && !replaceDeclarations) {

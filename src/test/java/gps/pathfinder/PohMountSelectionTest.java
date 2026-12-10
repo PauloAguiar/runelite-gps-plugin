@@ -124,6 +124,33 @@ public class PohMountSelectionTest
 	}
 
 	@Test
+	public void allModeUsesTheMountsInAConfirmedHouse()
+	{
+		PathfinderConfig all = planning(true, false, true, false);
+		gps.PrimitiveIntHashMap<gps.transport.Transport[]> beforeScan = all.getTransportsPacked(false);
+		assertTrue(containsMount(beforeScan, "Xeric's Talisman"));
+		// A confirmed scan lives on the live source, before the route service takes its planning copy.
+		PathfinderConfig live = new TestPathfinderConfig(client, config);
+		live.setPohPortalScan(java.util.Set.of(), true);
+		all = live.copyForPlanning();
+		all.refresh();
+		assertFalse(containsMount(all.getTransportsPacked(false), "Xeric's Talisman"));
+		assertTrue(containsMount(all.getTransportsPacked(false), "Amulet of Glory"));
+	}
+
+	private static boolean containsMount(gps.PrimitiveIntHashMap<Transport[]> graph, String name)
+	{
+		for (int tile : graph.keys())
+		{
+			for (Transport edge : graph.getOrDefault(tile, new Transport[0]))
+			{
+				if (edge.getType() == TransportType.TELEPORTATION_BOX && edge.getObjectInfo().contains(name)) return true;
+			}
+		}
+		return false;
+	}
+
+	@Test
 	public void untickedMountDropsOutOfOwnedRouting()
 	{
 		PathfinderConfig noXerics = planning(true, false, true, true);

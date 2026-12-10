@@ -2,6 +2,7 @@ package gps;
 
 import java.util.*;
 import lombok.AccessLevel;
+import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.gameval.*;
 
@@ -18,7 +19,7 @@ import net.runelite.api.gameval.*;
  */
 public final class PohScanner {
     /** What a house scan found: the present 1:1 features, and the jewellery-box tier. */
-    @RequiredArgsConstructor(access = AccessLevel.PACKAGE) public static final class Detected {
+    @EqualsAndHashCode @RequiredArgsConstructor(access = AccessLevel.PACKAGE) public static final class Detected {
         final boolean fairyRing;
         final boolean spiritTree;
         final boolean obelisk;
@@ -30,11 +31,6 @@ public final class PohScanner {
 
         boolean any() {
             return fairyRing || spiritTree || obelisk || jewelleryBox != JewelleryBoxTier.NONE || !portals.isEmpty() || nexus || !mounts.isEmpty();
-        }
-
-        boolean sameAs(Detected other) {
-            return other != null && fairyRing == other.fairyRing && spiritTree == other.spiritTree && obelisk == other.obelisk
-                && jewelleryBox == other.jewelleryBox && portals.equals(other.portals) && nexus == other.nexus && mounts.equals(other.mounts);
         }
 
         /** A passive visit supplies positive evidence only. A requested rescan replaces the whole snapshot. */

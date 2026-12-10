@@ -18,16 +18,7 @@ public class Util {
      * @throws IOException if an I/O error occurs while reading.
      */
     public static byte[] readAllBytes(InputStream in) throws IOException {
-        var result = new ByteArrayOutputStream();
-        var buffer = new byte[1024];
-
-        while (true) {
-            int read = in.read(buffer, 0, buffer.length);
-
-            if (read == -1) return result.toByteArray();
-
-            result.write(buffer, 0, read);
-        }
+        return in.readAllBytes();
     }
 
     /**

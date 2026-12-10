@@ -1,0 +1,28 @@
+type	file	enabledKey	costKey	radius	category	vehicle	travelOption	gateQuest
+TRANSPORT	transports.tsv		costTransports		Other
+AGILITY_SHORTCUT	agility_shortcuts.tsv	useAgilityShortcuts	costAgilityShortcuts		Other		Agility shortcuts
+GRAPPLE_SHORTCUT		useGrappleShortcuts	costGrappleShortcuts		Other		Grapple shortcuts
+BOAT	boats.tsv	useBoats	costBoats		Boats & ships	Boat	Boats
+CANOE	canoes.tsv	useCanoes	costCanoes		Canoes	Canoe	Canoes
+CHARTER_SHIP	charter_ships.tsv	useCharterShips	costCharterShips		Boats & ships	Charter ship	Charter ships
+SHIP	ships.tsv	useShips	costShips		Boats & ships	Ship	Ships
+SAILING	sailing.tsv	useSailing	costSailing		Other
+FAIRY_RING	fairy_rings.tsv	useFairyRings	costFairyRings	6	Fairy rings		Fairy rings
+GNOME_GLIDER	gnome_gliders.tsv	useGnomeGliders	costGnomeGliders	6	Gnome gliders	Glider	Gnome gliders	THE_GRAND_TREE
+HOT_AIR_BALLOON	hot_air_balloons.tsv	useHotAirBalloons	costHotAirBalloons	7	Hot air balloons	Balloon	Hot air balloons
+MAGIC_CARPET	magic_carpets.tsv	useMagicCarpets	costMagicCarpets		Magic carpets	Magic carpet	Magic carpets
+MAGIC_MUSHTREE	magic_mushtrees.tsv	useMagicMushtrees	costMagicMushtrees	5	Mushtrees	Mushtree	Magic mushtrees	BONE_VOYAGE
+MINECART	minecarts.tsv	useMinecarts	costMinecarts		Minecarts	Minecart	Minecarts
+MOUNTAIN_GUIDE	mountain_guides.tsv	useMountainGuides	costMountainGuides		Mountain guides	Mountain guide	Mountain guides
+QUETZAL	quetzals.tsv	useQuetzals	costQuetzals	5	Quetzals	Quetzal	Quetzals
+QUETZAL_WHISTLE	quetzal_whistle.tsv	useQuetzals	costQuetzalWhistle		Quetzals		Quetzals
+SEASONAL_TRANSPORTS	seasonal_transports.tsv	useSeasonalTransports	costSeasonalTransports		Seasonal		Seasonal transports
+SPIRIT_TREE	spirit_trees.tsv	useSpiritTrees	costSpiritTrees	5	Spirit trees	Spirit tree	Spirit trees	TREE_GNOME_VILLAGE
+TELEPORTATION_BOX	teleportation_boxes.tsv		costTeleportationBoxes		Jewellery box	Jewellery box
+TELEPORTATION_ITEM	teleportation_items.tsv		costNonConsumableTeleportationItems		Items
+TELEPORTATION_LEVER	teleportation_levers.tsv	useTeleportationLevers	costTeleportationLevers		Levers		Teleportation levers
+TELEPORTATION_MINIGAME	teleportation_minigames.tsv	useTeleportationMinigames	costTeleportationMinigames		Minigame teleports		Teleportation minigames
+TELEPORTATION_PORTAL	teleportation_portals.tsv	useTeleportationPortals	costTeleportationPortals		Portals		Teleportation portals
+TELEPORTATION_PORTAL_POH	teleportation_portals_poh.tsv	useTeleportationPortalsPoh			Portals
+TELEPORTATION_SPELL	teleportation_spells.tsv	useTeleportationSpells	costTeleportationSpells		Spells		Teleportation spells
+WILDERNESS_OBELISK	wilderness_obelisks.tsv	useWildernessObelisks	costWildernessObelisks		Obelisks	Obelisk	Wilderness obelisks

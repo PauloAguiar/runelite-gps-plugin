@@ -1,5 +1,6 @@
 package gps;
 
+import java.util.EnumSet;
 import java.util.Set;
 import net.runelite.client.config.ConfigManager;
 
@@ -39,6 +40,13 @@ public final class PohFurnitureSettings implements PohDetectionService.Declarati
     public JewelleryBoxTier jewelleryBoxTier() { return value("pohJewelleryBoxTier", JewelleryBoxTier.class, config.pohJewelleryBoxTier()); }
 
     public boolean mounted(PohMount mount) { return value(mount.key, Boolean.class, mount.manual.test(config)); }
+
+    public Set<PohMount> enabledMounts() {
+        Set<PohMount> enabled = EnumSet.noneOf(PohMount.class);
+        for (PohMount mount : PohMount.values())
+            if (ConfigOverrides.override(mount.key, mounted(mount))) enabled.add(mount);
+        return enabled;
+    }
 
     @Override public void set(String key, Object value) {
         profiles.setRSProfileConfiguration(ShortestPathPlugin.CONFIG_GROUP, key, value);

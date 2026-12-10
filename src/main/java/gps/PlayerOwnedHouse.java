@@ -35,6 +35,10 @@ public final class PlayerOwnedHouse {
     /** Whether a world coordinate lies in the house model area. */
     public static boolean isInside(int x, int y) { return x >= MIN_X && x <= MAX_X && y >= MIN_Y && y <= MAX_Y; }
 
+    public static boolean isInside(int packed) { return isInside(unpackWorldX(packed), unpackWorldY(packed)); }
+
+    public static boolean touches(Transport transport) { return isInside(transport.getOrigin()) || isInside(transport.getDestination()); }
+
     /**
      * Whether the world view is a player-owned house: an instance whose loaded map regions
      * (which for instances are the TEMPLATE regions the scene is assembled from) include a house
@@ -60,12 +64,12 @@ public final class PlayerOwnedHouse {
     public static String exitInfo(int destination, List<PathStep> path, int currentIndex,
         BiFunction<PathStep, PathStep, Set<Transport>> transportsForEdge) {
         if (path == null || currentIndex < 0) return null;
-        if (!isInside(unpackWorldX(destination), unpackWorldY(destination))) return null;
+        if (!isInside(destination)) return null;
         for (int i = currentIndex + 1; i < path.size() - 1; i++) {
             int stepLocation = path.get(i).getPackedPosition();
             int nextLocation = path.get(i + 1).getPackedPosition();
-            boolean stepInside = isInside(unpackWorldX(stepLocation), unpackWorldY(stepLocation));
-            boolean nextInside = isInside(unpackWorldX(nextLocation), unpackWorldY(nextLocation));
+            boolean stepInside = isInside(stepLocation);
+            boolean nextInside = isInside(nextLocation);
             if (stepInside && !nextInside) {
                 for (var transport : transportsForEdge.apply(path.get(i), path.get(i + 1))) {
                     String exitInfo = transport.getDisplayInfo();
@@ -83,12 +87,8 @@ public final class PlayerOwnedHouse {
     private static String exitLabel(Transport transport, String exitInfo) {
         TransportType exitType = transport.getType();
         if (TELEPORTATION_BOX.equals(exitType)) {
-            String objInfo = transport.getObjectInfo();
-            if (objInfo != null && objInfo.contains("Amulet of Glory")) return "Mounted Glory: " + exitInfo;
-            if (objInfo != null && objInfo.contains("Mythical cape")) return "Mythical Cape: " + exitInfo;
-            if (objInfo != null && objInfo.contains("Xeric's Talisman")) return "Xeric's Talisman: " + exitInfo;
-            if (objInfo != null && objInfo.contains("Digsite")) return "Digsite Pendant: " + exitInfo;
-            return "Jewelry Box: " + exitInfo;
+            PohMount mount = PohMount.fromObject(transport.getObjectInfo());
+            return (mount == null ? "Jewelry Box" : mount.routeLabel) + ": " + exitInfo;
         }
         // The transport label already identifies a chamber portal or a specific nexus destination.
         if (TELEPORTATION_PORTAL_POH.equals(exitType)) return exitInfo;

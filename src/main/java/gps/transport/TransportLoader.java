@@ -1,8 +1,5 @@
 package gps.transport;
 
-import java.io.*;
-import java.nio.charset.*;
-import java.util.*;
 import java.util.*;
 
 import lombok.extern.slf4j.Slf4j;
@@ -14,20 +11,16 @@ import gps.transport.parser.*;
 
     private static void addTransports(Map<Integer, Set<Transport>> transports, String path, TransportType transportType,
         int radiusThreshold) {
-        try {
-            var s = new String(Util.readAllBytes(Objects.requireNonNull(ShortestPathPlugin.class.getResourceAsStream(path))),
-                StandardCharsets.UTF_8);
-            addTransportsFromContents(transports, s, transportType, radiusThreshold);
-        }
-        catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+        addRows(transports, TsvParser.resourceRecords(path), transportType, radiusThreshold);
     }
 
     public static void addTransportsFromContents(Map<Integer, Set<Transport>> transports, String contents, TransportType transportType,
         int radiusThreshold) {
-        List<TransportRecord> records = tsvParser.parse(contents);
+        addRows(transports, tsvParser.parse(contents), transportType, radiusThreshold);
+    }
 
+    private static void addRows(Map<Integer, Set<Transport>> transports, List<TransportRecord> records, TransportType transportType,
+        int radiusThreshold) {
         Set<Transport> newTransports = new HashSet<>();
         for (var record : records) {
             var transport = new Transport(record, transportType);

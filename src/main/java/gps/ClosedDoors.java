@@ -1,14 +1,13 @@
 package gps;
 
 import java.io.*;
-import java.nio.charset.*;
-import java.util.*;
 import java.util.*;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 
+import static gps.transport.parser.TsvParser.forEachResourceRow;
 import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldPlane;
 import static gps.WorldPointUtil.unpackWorldX;
@@ -276,46 +275,28 @@ import static gps.WorldPointUtil.unpackWorldY;
     }
 
     private static Map<Integer, List<Door>> loadFromResource() {
-        try (InputStream in = ShortestPathPlugin.class.getResourceAsStream(RESOURCE_PATH)) {
-            if (in == null) {
-                log.warn("Door registry resource not found at {}; closed-door hints disabled", RESOURCE_PATH);
-                return new HashMap<>();
-            }
-            return parse(new String(Util.readAllBytes(in), StandardCharsets.UTF_8));
+        Map<Integer, List<Door>> result = new HashMap<>();
+        try {
+            forEachResourceRow(RESOURCE_PATH, fields -> {
+                if (fields.length < 7) {
+                    log.warn("Skipping malformed door row: {}", Arrays.toString(fields));
+                    return;
+                }
+                try {
+                    int id = Integer.parseInt(fields[0]);
+                    int tile = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
+                    int type = Integer.parseInt(fields[5]);
+                    int orientation = Integer.parseInt(fields[6]);
+                    boolean open = fields.length > 9 && "open".equals(fields[9]);
+                    result.computeIfAbsent(tile, k -> new ArrayList<>(1)).add(new Door(id, fields[1], tile, type, orientation, open));
+                }
+                catch (NumberFormatException e) {
+                    log.warn("Skipping non-numeric door row: {}", Arrays.toString(fields));
+                }
+            });
         }
         catch (IOException e) {
             log.error("Failed to load door registry from {}", RESOURCE_PATH, e);
-            return new HashMap<>();
-        }
-    }
-
-    private static Map<Integer, List<Door>> parse(String tsv) {
-        Map<Integer, List<Door>> result = new HashMap<>();
-        boolean header = true;
-        for (var line : tsv.split("\\R")) {
-            if (header) {
-                header = false;
-                continue;
-            }
-            if (line.isEmpty()) continue;
-            // id, name, x, y, plane, type, orientation, sizeX, sizeY, state
-            String[] fields = line.split("\t");
-            if (fields.length < 7) {
-                log.warn("Skipping malformed door row: '{}'", line);
-                continue;
-            }
-            try {
-                int id = Integer.parseInt(fields[0]);
-                String name = fields[1];
-                int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
-                int type = Integer.parseInt(fields[5]);
-                int orientation = Integer.parseInt(fields[6]);
-                boolean placedOpen = fields.length > 9 && "open".equals(fields[9]);
-                result.computeIfAbsent(packed, k -> new ArrayList<>(1)).add(new Door(id, name, packed, type, orientation, placedOpen));
-            }
-            catch (NumberFormatException e) {
-                log.warn("Skipping door row with non-numeric field: '{}'", line);
-            }
         }
         return result;
     }

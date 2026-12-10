@@ -82,6 +82,7 @@ public class ConfigSectionsViewTest
 		{
 			bound.add(keys.group(1));
 		}
+		for (PohMount mount : PohMount.values()) bound.add(mount.key);
 		assertTrue("the sections bind " + bound.size() + " keys; expected the house, bank, balloon, sailing and tree items",
 			bound.size() >= 20);
 		for (String key : bound)
@@ -121,6 +122,10 @@ public class ConfigSectionsViewTest
 			when(plugin.isPohScanned()).thenReturn(true);
 			JPanel saved = view.sections().get(0);
 			assertNull("A confirmed house has no passive preview", button(saved, preview));
+			for (PohMount mount : PohMount.values())
+			{
+				assertTrue(mount.key, button(saved, TestConfigKeys.item(mount.key).name()) instanceof JCheckBox);
+			}
 			AbstractButton rescan = button(saved, "Rescan my house");
 			assertTrue(rescan instanceof JButton);
 			rescan.doClick(0);

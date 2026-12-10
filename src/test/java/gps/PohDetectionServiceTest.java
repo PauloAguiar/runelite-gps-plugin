@@ -247,7 +247,7 @@ public class PohDetectionServiceTest
 				service.onTick();
 				assertEquals("object " + id, List.of(labels[family]), service.detectedNames());
 				assertTrue(String.valueOf(id), PohScanner.isRecognised(id, Set.of()));
-				assertTrue(service.detected().sameAs(PohScanner.decode(PohScanner.encode(service.detected()))));
+				assertTrue(service.detected().equals(PohScanner.decode(PohScanner.encode(service.detected()))));
 			}
 		}
 		for (int id : new int[]{33352, 33353, 13524, 26713})

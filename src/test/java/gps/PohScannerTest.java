@@ -56,7 +56,7 @@ public class PohScannerTest
 				PohScanner.Detected original = new PohScanner.Detected(
 					(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, tier, Set.of(), false, Set.of());
 				PohScanner.Detected decoded = PohScanner.decode(PohScanner.encode(original));
-				assertTrue(tier + "/" + flags, original.sameAs(decoded));
+				assertTrue(tier + "/" + flags, original.equals(decoded));
 			}
 		}
 	}
@@ -76,10 +76,10 @@ public class PohScannerTest
 		assertFalse(PohScanner.isRecognised(60800, Set.of()));
 
 		PohScanner.Detected decoded = PohScanner.decode(PohScanner.encode(d));
-		assertTrue(d.sameAs(decoded));
+		assertTrue(d.equals(decoded));
 		assertEquals(Set.of(60800), decoded.portals);
 		assertTrue(decoded.nexus);
-		assertFalse(PohScanner.detect(Set.of(60800), portalIds).sameAs(PohScanner.detect(Set.of(60790), portalIds)));
+		assertFalse(PohScanner.detect(Set.of(60800), portalIds).equals(PohScanner.detect(Set.of(60790), portalIds)));
 		// Stored scans from before portals were read decode with none, not as never scanned.
 		assertEquals(Set.of(), PohScanner.decode("NONE,fairyRing").portals);
 	}

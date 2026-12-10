@@ -16,6 +16,7 @@ respawn and Troll Stronghold state gates are kept. The block between the markers
 on every run; the chamber rows are the source of truth, so edit those and rerun:
   python scripts/derive_nexus_rows.py
 """
+import csv
 import io
 import os
 import sys
@@ -27,7 +28,8 @@ END = '# <<< Portal nexus rows'
 ORIGIN = '1928 5731 0'
 ACTION = 'Teleport Portal Nexus 33408'
 LEFT_CLICK = 6653
-SLOTS = list(range(6654, 6669)) + [6554, 6555, 6556] + list(range(10080, 10092)) + list(range(10019, 10024)) + list(range(20111, 20121))
+with open(os.path.join(ROOT, 'src', 'main', 'resources', 'poh', 'nexus-slots.tsv'), encoding='utf-8') as slots_file:
+    SLOTS = [int(row['personalVarbit']) for row in csv.DictReader(slots_file, delimiter='\t')]
 TOGGLES = {'4560', '4585', '4548'}
 MENU_TICKS = '3'
 LEFT_CLICK_TICKS = '1'

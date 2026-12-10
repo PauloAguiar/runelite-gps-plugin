@@ -137,21 +137,7 @@ import gps.transport.requirement.*;
             .varRequirements(destination.varRequirements)
             .regionOverride(destination.regionOverride != null ? destination.regionOverride : origin.regionOverride);
 
-        Transport builtTransport = builder.build();
-
-        this.origin = builtTransport.origin;
-        this.destination = builtTransport.destination;
-        this.skillLevels = builtTransport.skillLevels;
-        this.quests = builtTransport.quests;
-        this.itemRequirements = builtTransport.itemRequirements;
-        this.type = builtTransport.type;
-        this.duration = builtTransport.duration;
-        this.displayInfo = builtTransport.displayInfo;
-        this.isConsumable = builtTransport.isConsumable;
-        this.maxWildernessLevel = builtTransport.maxWildernessLevel;
-        this.objectInfo = builtTransport.objectInfo;
-        this.note = builtTransport.note;
-        this.varRequirements = builtTransport.varRequirements;
+        builder.buildInto(this);
     }
 
     Transport(TransportRecord record, TransportType transportType) {
@@ -182,21 +168,7 @@ import gps.transport.requirement.*;
         if (record.has(TransportRecord.Fields.VAR_PLAYERS)) builder.varPlayers(record.getVarPlayers());
         if (record.has(TransportRecord.Fields.REGION_OVERRIDE)) builder.regionOverride(record.getRegionOverride());
 
-        Transport builtTransport = builder.build();
-        this.origin = builtTransport.origin;
-        this.destination = builtTransport.destination;
-        this.skillLevels = builtTransport.skillLevels;
-        this.quests = builtTransport.quests;
-        this.itemRequirements = builtTransport.itemRequirements;
-        this.type = builtTransport.type;
-        this.duration = builtTransport.duration;
-        this.displayInfo = builtTransport.displayInfo;
-        this.isConsumable = builtTransport.isConsumable;
-        this.maxWildernessLevel = builtTransport.maxWildernessLevel;
-        this.objectInfo = builtTransport.objectInfo;
-        this.note = builtTransport.note;
-        this.varRequirements = builtTransport.varRequirements;
-        this.regionOverride = builtTransport.regionOverride;
+        builder.buildInto(this);
     }
 
     private Transport() {
@@ -489,7 +461,10 @@ import gps.transport.requirement.*;
         }
 
         public Transport build() {
-            var transport = new Transport();
+            return buildInto(new Transport());
+        }
+
+        private Transport buildInto(Transport transport) {
             transport.origin = this.origin;
             transport.destination = this.destination;
             transport.skillLevels = compactSkills(this.skillLevels);

@@ -36,6 +36,8 @@ import glob
 # Constants matching TransportRecord.Fields and destination TSV headers
 # ---------------------------------------------------------------------------
 KNOWN_COLUMNS = {
+    "slot", "personalVarbit", "menuVarbit",
+    "alias", "rgb", "file", "enabledKey", "costKey", "radius", "vehicle", "travelOption", "gateQuest",
     "Origin",
     "Destination",
     "menuOption menuTarget objectID",
@@ -261,6 +263,8 @@ def validate_plane(value):
 
 # Map column name → validator function
 COLUMN_VALIDATORS = {
+    "slot": validate_integer, "personalVarbit": validate_integer, "menuVarbit": validate_integer,
+    "radius": validate_integer,
     "x":                validate_integer,
     "y":                validate_integer,
     "plane":            validate_plane,

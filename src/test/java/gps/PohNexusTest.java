@@ -1,5 +1,6 @@
 package gps;
 
+import gps.transport.parser.TsvParser;
 import java.util.List;
 import net.runelite.api.Client;
 import net.runelite.api.EnumComposition;
@@ -17,6 +18,21 @@ import static org.mockito.Mockito.when;
 
 public class PohNexusTest
 {
+	@Test
+	public void everySlotInTheSharedTableMatchesTheGameInMenuOrder() throws ReflectiveOperationException
+	{
+		List<String[]> slots = TsvParser.resourceRows("/poh/nexus-slots.tsv");
+		assertEquals(45, slots.size());
+		for (int i = 0; i < slots.size(); i++)
+		{
+			String[] row = slots.get(i);
+			String name = "POH_NEXUS_TELE_" + (i + 1);
+			assertEquals(i + 1, Integer.parseInt(row[0]));
+			assertEquals(VarbitID.class.getField(name).getInt(null), Integer.parseInt(row[1]));
+			assertEquals(VarbitID.class.getField(name + "_TEMP").getInt(null), Integer.parseInt(row[2]));
+		}
+	}
+
 	@Test
 	public void readsVisibleBonusRowsInGameOrderWithoutCountingHiddenOrEmptyChoices()
 	{

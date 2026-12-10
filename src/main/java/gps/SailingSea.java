@@ -4,10 +4,10 @@ import gps.pathfinder.*;
 import gps.transport.*;
 import java.io.*;
 import java.util.*;
-import java.util.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
 
+import static gps.transport.parser.TsvParser.forEachResourceRow;
 import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldX;
 import static gps.WorldPointUtil.unpackWorldY;
@@ -85,19 +85,17 @@ import static gps.transport.TransportType.*;
     private static int[][] loadPortMatrix(List<int[]> moorings) {
         Map<Long, Integer> byLand = new HashMap<>();
         for (int i = 0; i < moorings.size(); i++) byLand.put((long) moorings.get(i)[0] << 16 | moorings.get(i)[1], i);
-        try (InputStream tsv = SailingSea.class.getResourceAsStream("/sailing-sea-matrix.tsv");
-            Scanner scanner = new Scanner(tsv, "UTF-8")) {
+        try {
             var matrix = new int[moorings.size()][moorings.size()];
             for (var row : matrix) Arrays.fill(row, Integer.MAX_VALUE);
             for (int i = 0; i < matrix.length; i++) matrix[i][i] = 0;
-            while (scanner.hasNextLine()) {
-                String[] fields = scanner.nextLine().split("\t");
-                if (fields.length < 5 || fields[0].startsWith("#") || "fromLandX".equals(fields[0])) continue;
+            forEachResourceRow("/sailing-sea-matrix.tsv", fields -> {
+                if (fields.length < 5) return;
                 Integer from = byLand.get(Long.parseLong(fields[0]) << 16 | Long.parseLong(fields[1]));
                 Integer to = byLand.get(Long.parseLong(fields[2]) << 16 | Long.parseLong(fields[3]));
                 // Self-pairs never carry information (a mooring is 0 from itself).
                 if (from != null && to != null && !from.equals(to)) matrix[from][to] = Integer.parseInt(fields[4]);
-            }
+            });
             return matrix;
         }
         catch (IOException | RuntimeException e) {
@@ -152,29 +150,17 @@ import static gps.transport.TransportType.*;
 
             List<int[]> moorings = new ArrayList<>();
             List<String> mooringNames = new ArrayList<>();
-            try (InputStream tsv = SailingSea.class.getResourceAsStream("/sailing-moorings.tsv");
-                Scanner scanner = new Scanner(tsv, "UTF-8")) {
-                while (scanner.hasNextLine()) {
-                    String[] fields = scanner.nextLine().split("\t");
-                    if (fields.length < 5 || fields[0].startsWith("#") || "type".equals(fields[0])) continue;
-                    int landX = Integer.parseInt(fields[1]);
-                    int landY = Integer.parseInt(fields[2]);
-                    // The port matrix is keyed by land tile, so two moorings sharing one landing
-                    // tile are one mooring to routing: keep the first, or the second silently
-                    // overwrites the first's matrix index and its rows are lost (Wyrmscraig).
-                    boolean duplicateLand = false;
-                    for (var existing : moorings) {
-                        if (existing[0] == landX && existing[1] == landY) {
-                            duplicateLand = true;
-                            break;
-                        }
-                    }
-                    if (duplicateLand) continue;
-                    moorings.add(new int[]{landX, landY, Integer.parseInt(fields[3]), Integer.parseInt(fields[4]),
-                        fields.length > 5 && "true".equals(fields[5].trim()) ? 1 : 0});
-                    mooringNames.add(fields.length > 6 ? fields[6].trim() : "");
-                }
-            }
+            Set<Integer> landTiles = new HashSet<>();
+            forEachResourceRow("/sailing-moorings.tsv", fields -> {
+                if (fields.length < 5) return;
+                int landX = Integer.parseInt(fields[1]);
+                int landY = Integer.parseInt(fields[2]);
+                // The matrix is keyed by land tile. Keep the first endpoint and label for a shared landing.
+                if (!landTiles.add(packWorldPoint(landX, landY, 0))) return;
+                moorings.add(new int[]{landX, landY, Integer.parseInt(fields[3]), Integer.parseInt(fields[4]),
+                    fields.length > 5 && "true".equals(fields[5].trim()) ? 1 : 0});
+                mooringNames.add(fields.length > 6 ? fields[6].trim() : "");
+            });
             var loaded = new SailingSea(minX, minY, width, height, bits, moorings, mooringNames);
             loaded.portMatrix = loadPortMatrix(moorings);
             return loaded;

@@ -145,6 +145,21 @@ public class TransportRegionOverrideTest
 		Assert.assertNull(t.getRegionOverride());
 	}
 
+	@Test
+	public void aNetworkConnectionKeepsTheDestinationOverrideOrFallsBackToTheOrigins()
+	{
+		for (String destinationRegion : new String[]{"KANDARIN", ""})
+		{
+			String rows = "# Origin\tDestination\tRegion override\n3200 3200 0\t\tASGARNIA\n"
+				+ "\t3250 3250 0\t" + destinationRegion;
+			Map<Integer, Set<Transport>> network = new HashMap<>();
+			TransportLoader.addTransportsFromContents(network, rows, TransportType.FAIRY_RING, 0);
+			Transport connection = network.get(WorldPointUtil.packWorldPoint(3200, 3200, 0)).iterator().next();
+			Assert.assertEquals(destinationRegion.isEmpty() ? LeagueRegion.ASGARNIA : LeagueRegion.KANDARIN,
+				connection.getRegionOverride());
+		}
+	}
+
 	// ── Real seasonal_transports.tsv resource ─────────────────────────
 
 	/**

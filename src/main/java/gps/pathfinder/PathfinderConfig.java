@@ -2,16 +2,13 @@ package gps.pathfinder;
 
 import gps.*;
 import java.util.*;
-import java.util.*;
 
 import lombok.Getter;
-import net.runelite.api.*;
 import net.runelite.api.*;
 import net.runelite.api.gameval.*;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
 import gps.leagues.*;
-import gps.transport.*;
 import gps.transport.*;
 import gps.transport.parser.*;
 import gps.transport.requirement.*;
@@ -136,15 +133,11 @@ import static gps.transport.TransportType.*;
     private boolean spiritTreeSmartMode;
     // POH-specific settings (not tied to a single TransportType)
     private boolean usePohFairyRing, usePohSpiritTree, usePohMountedItems,
-        // Individual mounts built in this character's house.
-        pohMountGlory,
-        pohMountXerics,
-        pohMountDigsite,
-        pohMountMythical,
         usePoh,
         useSailing,
         usePohObelisk,
         includeBankPath;
+    private Set<PohMount> builtMounts = Set.of();
     private JewelleryBoxTier pohJewelleryBoxTier;
     // The house scan's portal chamber portals by object id (null: never scanned), and whether a
     // portal nexus stands there (its teleports come from the nexus slot varbits on its own rows).
@@ -655,10 +648,7 @@ import static gps.transport.TransportType.*;
         usePohFairyRing = ConfigOverrides.override("usePohFairyRing", houseFurniture.fairyRing());
         usePohSpiritTree = ConfigOverrides.override("usePohSpiritTree", houseFurniture.spiritTree());
         usePohMountedItems = ConfigOverrides.override("usePohMountedItems", config.usePohMountedItems());
-        pohMountGlory = ConfigOverrides.override("pohMountGlory", houseFurniture.mounted(PohMount.GLORY));
-        pohMountXerics = ConfigOverrides.override("pohMountXerics", houseFurniture.mounted(PohMount.XERICS));
-        pohMountDigsite = ConfigOverrides.override("pohMountDigsite", houseFurniture.mounted(PohMount.DIGSITE));
-        pohMountMythical = ConfigOverrides.override("pohMountMythical", houseFurniture.mounted(PohMount.MYTHICAL));
+        builtMounts = houseFurniture.enabledMounts();
         usePohObelisk = ConfigOverrides.override("usePohObelisk", houseFurniture.obelisk());
         pohJewelleryBoxTier = ConfigOverrides.override("pohJewelleryBoxTier", houseFurniture.jewelleryBoxTier());
 
@@ -980,7 +970,7 @@ import static gps.transport.TransportType.*;
         List<String> missing = new ArrayList<>();
         // The type-level network gates (see classifyAvailability) come first: they block the whole
         // network even when the transport carries no quest requirement of its own.
-        Quest typeQuest = typeGateQuest(transport.getType());
+        Quest typeQuest = TransportTypePresentation.gateQuestOf(transport.getType());
         if (typeQuest != null && !QuestState.FINISHED.equals(getQuestState(typeQuest)))
             missing.add(typeQuest.getName());
         if (FAIRY_RING.equals(transport.getType()) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
@@ -991,8 +981,6 @@ import static gps.transport.TransportType.*;
         }
         return missing.isEmpty() ? null : "Requires quest: " + String.join(", ", missing);
     }
-
-    private static Quest typeGateQuest(TransportType type) { return TransportTypePresentation.gateQuestOf(type); }
 
     /**
      * The item requirements as player-facing names ("Willow logs", "Law rune x2, Air rune"), read
@@ -1060,7 +1048,7 @@ import static gps.transport.TransportType.*;
 
         // Type-level unlock gates: these networks are gated by a quest at the transport-type level
         // (via disableUnless above), not by per-transport requirements, so classify them explicitly.
-        Quest typeGate = typeGateQuest(type);
+        Quest typeGate = TransportTypePresentation.gateQuestOf(type);
         if (typeGate != null && !QuestState.FINISHED.equals(getQuestState(typeGate)))
             return MethodAvailability.MISSING_QUEST;
         if (FAIRY_RING.equals(type) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
@@ -1217,9 +1205,7 @@ import static gps.transport.TransportType.*;
         for (var transportSet : transports.values()) {
             for (var transport : transportSet) {
                 int destination = transport.getDestination();
-                int destX = unpackWorldX(destination);
-                int destY = unpackWorldY(destination);
-                if (destination != pohLanding && PlayerOwnedHouse.isInside(destX, destY))
+                if (destination != pohLanding && PlayerOwnedHouse.isInside(destination))
                     transport.setDestination(pohLanding);
             }
         }
@@ -1258,15 +1244,15 @@ import static gps.transport.TransportType.*;
     }
 
     public boolean varbitChecks(Transport transport) {
-        for (var varRequirement : transport.getVarbits()) {
-            if (!varRequirement.check(varbitValues)) return true;
+        for (var varRequirement : transport.getVarRequirements()) {
+            if (varRequirement.isVarbit() && !varRequirement.check(varbitValues)) return true;
         }
         return false;
     }
 
     public boolean varPlayerChecks(Transport transport) {
-        for (var varRequirement : transport.getVarPlayers()) {
-            if (!varRequirement.check(varPlayerValues)) return true;
+        for (var varRequirement : transport.getVarRequirements()) {
+            if (varRequirement.isVarPlayer() && !varRequirement.check(varPlayerValues)) return true;
         }
         return false;
     }
@@ -1279,7 +1265,6 @@ import static gps.transport.TransportType.*;
         // spirit trees): apply in every mode, including the catalog pass and full planning mode.
         if (!passesStructuralGates(transport)) return false;
 
-        boolean isQuestLocked = transport.isQuestLocked();
         TransportType type = transport.getType();
 
         // Config-preference gates (type toggles, consumable/None item rules): bypassed by the
@@ -1303,20 +1288,18 @@ import static gps.transport.TransportType.*;
 
         }
 
-        // Character-unlock gates (skills, quests, varbits/varplayers): only bypassed by the full
-        // planning mode ("Everything"); the "All available" variant keeps them.
-        if (!planningMode) {
-            if (!mountBuilt(transport)) return false;
-            if (!hasRequiredLevels(transport)) return false;
-
-            if (isQuestLocked && !completedQuests(transport)) return false;
-
-            if (varbitChecks(transport)) return false;
-
-            if (varPlayerChecks(transport)) return false;
+        if (planningMode) {
+            if (pohBuiltPortals == null) return true;
+            // A confirmed house has real exits, even when the player is planning for missing items.
+            if (type == TELEPORTATION_PORTAL_POH)
+                return transportTypeConfig.isEnabledInConfig(type) && !varbitChecks(transport) && !varPlayerChecks(transport);
+            for (var requirement : transport.getVarRequirements())
+                if (requirement.isVarbit() && requirement.getId() == VarbitID.POH_HOUSE_LOCATION && !requirement.check(varbitValues))
+                    return false;
+            return mountBuilt(transport);
         }
-
-        return true;
+        return mountBuilt(transport) && hasRequiredLevels(transport)
+            && (!transport.isQuestLocked() || completedQuests(transport)) && !varbitChecks(transport) && !varPlayerChecks(transport);
     }
 
     /**
@@ -1346,34 +1329,24 @@ import static gps.transport.TransportType.*;
         }
         if (!TELEPORTATION_ITEM.equals(type) && !TELEPORTATION_BOX.equals(type) && !transportTypeConfig.isEnabledInConfig(type)) {
             return TELEPORTATION_PORTAL_POH.equals(type) ? "Teleport portals & nexus are off (House section)"
-                : travelOptionName(type) + " are off (Travel options)";
+                : TransportTypePresentation.travelOptionOf(type) + " are off (Travel options)";
         }
         if (TELEPORTATION_PORTAL_POH.equals(type) && !pohPortalBuilt(transport))
             return pohBuiltPortals == null ? "Rescan your house to confirm its portals"
                 : isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
-        boolean inHouse = PlayerOwnedHouse.isInside(unpackWorldX(transport.getOrigin()), unpackWorldY(transport.getOrigin()))
-            || PlayerOwnedHouse.isInside(unpackWorldX(transport.getDestination()),
-            unpackWorldY(transport.getDestination()));
+        boolean inHouse = PlayerOwnedHouse.touches(transport);
         if (inHouse && !usePoh) return "House is off (House section)";
         if (inHouse && !checkPohVariant(transport, type)) {
             return (FAIRY_RING.equals(type) ? "Fairy ring"
                 : SPIRIT_TREE.equals(type) ? "Spirit tree" : "Wilderness obelisk") + " is off in the House section";
         }
         if (TELEPORTATION_BOX.equals(type) && !checkJewelleryBoxTier(transport)) {
-            String objectInfo = transport.getObjectInfo() == null ? "" : transport.getObjectInfo();
-            boolean mount = objectInfo.contains("Amulet of Glory") || objectInfo.contains("Xeric's Talisman")
-                || objectInfo.contains("Digsite") || objectInfo.contains("Mythical cape");
-            return mount ? "Mounted items are off (House section)" : "Not built at your jewellery box tier (House section)";
+            return PohMount.fromObject(transport.getObjectInfo()) != null ? "Mounted items are off (House section)" : "Not built at your jewellery box tier (House section)";
         }
         if (SPIRIT_TREE.equals(type) && !checkPlantedSpiritTrees(transport))
             return "Planted spirit tree not detected (Planted spirit trees section)";
         if (!mountBuilt(transport)) return "Not built in your house (House section)";
         return null;
-    }
-
-    /** The Travel-options checkbox that owns this type, for lock reasons. */
-    private static String travelOptionName(TransportType type) {
-        return TransportTypePresentation.travelOptionOf(type);
     }
 
     private boolean passesStructuralGates(Transport transport) {
@@ -1396,13 +1369,7 @@ import static gps.transport.TransportType.*;
         }
 
         // Master POH gate - if POH is disabled, reject all POH transports.
-        if (!usePoh) {
-            int originX = unpackWorldX(transport.getOrigin());
-            int originY = unpackWorldY(transport.getOrigin());
-            int destX = unpackWorldX(transport.getDestination());
-            int destY = unpackWorldY(transport.getDestination());
-            if (PlayerOwnedHouse.isInside(originX, originY) || PlayerOwnedHouse.isInside(destX, destY)) return false;
-        }
+        if (!usePoh && PlayerOwnedHouse.touches(transport)) return false;
 
         // League region gate: in seasonal mode, drop transports that touch the always-blocked region or
         // a region the player has not unlocked.
@@ -1448,14 +1415,7 @@ import static gps.transport.TransportType.*;
      * Returns false if the transport is a POH variant and that variant is disabled.
      */
     private boolean checkPohVariant(Transport transport, TransportType type) {
-        int originX = unpackWorldX(transport.getOrigin());
-        int originY = unpackWorldY(transport.getOrigin());
-        int destX = unpackWorldX(transport.getDestination());
-        int destY = unpackWorldY(transport.getDestination());
-
-        if (!PlayerOwnedHouse.isInside(originX, originY) && !PlayerOwnedHouse.isInside(destX, destY)) {
-            return true; // Not a POH transport
-        }
+        if (!PlayerOwnedHouse.touches(transport)) return true;
 
         // POH fairy ring
         if (FAIRY_RING.equals(type)) return usePohFairyRing;
@@ -1549,13 +1509,9 @@ import static gps.transport.TransportType.*;
     }
 
     private boolean mountBuilt(Transport transport) {
-        String objectInfo = transport.getObjectInfo();
-        if (!TELEPORTATION_BOX.equals(transport.getType()) || objectInfo == null) return true;
-        if (objectInfo.contains("Amulet of Glory")) return pohMountGlory;
-        if (objectInfo.contains("Xeric's Talisman")) return pohMountXerics;
-        if (objectInfo.contains("Digsite")) return pohMountDigsite;
-        if (objectInfo.contains("Mythical cape")) return pohMountMythical;
-        return true;
+        if (transport.getType() != TELEPORTATION_BOX) return true;
+        PohMount mount = PohMount.fromObject(transport.getObjectInfo());
+        return mount == null || builtMounts.contains(mount);
     }
 
     /**
@@ -1566,15 +1522,7 @@ import static gps.transport.TransportType.*;
         String objectInfo = transport.getObjectInfo();
         if (objectInfo == null) return false;
 
-        // Check if this is a mounted item (glory, xeric's, digsite, mythical cape)
-        boolean isMountedItem = objectInfo.contains("Amulet of Glory") || objectInfo.contains("Xeric's Talisman") || objectInfo.contains("Digsite") ||
-            objectInfo.contains("Mythical cape");
-
-        if (isMountedItem) {
-            // Per-mount choice is an UNLOCK, not structure: the row stays in the catalog with a
-            // lock (see mountBuilt), so nothing vanishes when a mount is unticked.
-            return usePohMountedItems;
-        }
+        if (PohMount.fromObject(objectInfo) != null) return usePohMountedItems;
 
         // Filter jewellery boxes by tier
         if (JewelleryBoxTier.NONE.equals(pohJewelleryBoxTier)) return false;

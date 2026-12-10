@@ -1,5 +1,6 @@
 package gps;
 
+import gps.pathfinder.Pathfinder;
 import gps.pathfinder.PathfinderConfig;
 import gps.pathfinder.TestPathfinderConfig;
 import gps.transport.Transport;
@@ -20,6 +21,7 @@ import org.mockito.Mockito;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * "Teleport portals & nexus" was a blanket switch: on, every portal chamber portal was offered
@@ -75,6 +77,37 @@ public class PohPortalScanTest
 		assertLassarMethod(routes, "Portal Nexus: Lassar", TransportType.TELEPORTATION_PORTAL_POH, MethodAvailability.LOCKED);
 	}
 
+	@Test
+	public void inventorySearchSwitchesFromTheCarriedTabletToTheHouseWhenTheTabletIsGone()
+	{
+		ItemContainer inventory = Mockito.mock(ItemContainer.class);
+		Mockito.when(inventory.getItems()).thenReturn(new Item[]{new Item(12780, 1)});
+		Map<Integer, Integer> values = Map.of(VarbitID.POH_HOUSE_LOCATION, 1, VarbitID.POH_NEXUS_TELE_45, 34);
+		PathfinderConfig live = live(values, true, inventory);
+		live.setPohPortalScan(Set.of(), true);
+		PathfinderConfig routes = live.copyForPlanning();
+		routes.setPlanningMode(false);
+		routes.setBypassItemPossession(false);
+		int outside = WorldPointUtil.packWorldPoint(2953, 3224, 0);
+		int lassar = WorldPointUtil.packWorldPoint(3004, 3470, 0);
+
+		routes.refresh();
+		Pathfinder direct = new Pathfinder(routes, outside, Set.of(lassar));
+		direct.run();
+		assertTrue(direct.getResult().isReached());
+		assertTrue(direct.getPath().stream().noneMatch(step -> step.getPackedPosition() == PlayerOwnedHouse.LANDING));
+		assertEquals(Set.of("Lassar tablet"), routes.teleportsOnEdge(lassar, "Lassar tablet").stream()
+			.map(Transport::getDisplayInfo).collect(java.util.stream.Collectors.toSet()));
+
+		Mockito.when(inventory.getItems()).thenReturn(new Item[0]);
+		routes.refresh();
+		Pathfinder throughHouse = new Pathfinder(routes, outside, Set.of(lassar));
+		throughHouse.run();
+		assertTrue(throughHouse.getResult().isReached());
+		assertTrue(throughHouse.getPath().stream().anyMatch(step -> step.getPackedPosition() == PlayerOwnedHouse.LANDING));
+		assertTrue(throughHouse.getResult().getTotalCost() > direct.getResult().getTotalCost());
+	}
+
 	private static void assertLassarMethod(PathfinderConfig routes, String label, TransportType type, MethodAvailability status)
 	{
 		TeleportMethod method = new TeleportMethod(type, label, WorldPointUtil.packWorldPoint(3004, 3470, 0));
@@ -83,6 +116,50 @@ public class PohPortalScanTest
 			: routes.getTransportsPacked(false).getOrDefault(WorldPointUtil.packWorldPoint(1923, 5709, 0), new Transport[0]);
 		assertEquals(label + " in the route graph", status == MethodAvailability.AVAILABLE,
 			Arrays.stream(usable).anyMatch(transport -> method.equals(transport.method())));
+	}
+
+	@Test
+	public void allModeRoutesThroughTheConfirmedMenuWithTheActualClickTime()
+	{
+		Map<Integer, Integer> slots = new HashMap<>();
+		slots.put(VarbitID.POH_NEXUS_TELE_1, 1); // Varrock
+		slots.put(VarbitID.POH_NEXUS_TELE_1_TEMP, 34); // a host's Lassar
+		slots.put(VarbitID.POH_NEXUS_LEFT_CLICK, 34); // previously selected
+		PathfinderConfig all = catalog(Set.of(), true, slots);
+		assertEquals(Set.of(3), houseEdgeTimes(all, "Portal Nexus: Varrock"));
+		assertTrue(houseEdgeTimes(all, "Portal Nexus: Lassar").isEmpty());
+		assertTrue(houseEdgeTimes(all, "Portal Nexus: Grand Exchange").isEmpty());
+		assertTrue(houseEdgeTimes(all, "Lassar Portal").isEmpty());
+
+		slots.put(VarbitID.POH_NEXUS_TELE_45, 34);
+		slots.put(VarbitID.VARROCK_MEDIUM_REWARD, 1);
+		all.refresh();
+		assertEquals(Set.of(1, 3), houseEdgeTimes(all, "Portal Nexus: Lassar"));
+		assertEquals(Set.of(3), houseEdgeTimes(all, "Portal Nexus: Grand Exchange"));
+	}
+
+	@Test
+	public void allModeUsesTheConfirmedHouseLocationAndUpdatesAfterMoving()
+	{
+		Map<Integer, Integer> values = new HashMap<>();
+		values.put(VarbitID.POH_HOUSE_LOCATION, 1);
+		PathfinderConfig all = catalog(Set.of(), false, values);
+		assertEquals(Set.of(2), houseEdgeTimes(all, "Exit house portal (Rimmington)"));
+		assertTrue(houseEdgeTimes(all, "Exit house portal (Rellekka)").isEmpty());
+		values.put(VarbitID.POH_HOUSE_LOCATION, 4);
+		all.refresh();
+		assertTrue(houseEdgeTimes(all, "Exit house portal (Rimmington)").isEmpty());
+		assertEquals(Set.of(2), houseEdgeTimes(all, "Exit house portal (Rellekka)"));
+	}
+
+	private static Set<Integer> houseEdgeTimes(PathfinderConfig routes, String label)
+	{
+		Set<Integer> times = new java.util.HashSet<>();
+		for (Transport edge : routes.getTransportsPacked(false).getOrDefault(PlayerOwnedHouse.LANDING, new Transport[0]))
+		{
+			if (label.equals(edge.getDisplayInfo())) times.add(edge.getDuration());
+		}
+		return times;
 	}
 
 	@Test
@@ -256,7 +333,6 @@ public class PohPortalScanTest
 
 	private static PathfinderConfig live(Map<Integer, Integer> varbits, boolean autoDetect, ItemContainer inventory)
 	{
-		final Thread clientThread = Thread.currentThread();
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
 			(proxy, method, args) ->
 			{
@@ -265,7 +341,7 @@ public class PohPortalScanTest
 					case "getGameState":
 						return GameState.LOGGED_IN;
 					case "getClientThread":
-						return clientThread;
+						return Thread.currentThread();
 					case "getBoostedSkillLevel":
 						return 99;
 					case "getVarbitValue":

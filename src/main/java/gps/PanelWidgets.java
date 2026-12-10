@@ -1,7 +1,7 @@
 package gps;
 
 import gps.transport.*;
-import java.awt.*;
+import static gps.transport.parser.TsvParser.resourceRows;
 import java.awt.*;
 import java.awt.event.*;
 import java.util.*;
@@ -35,8 +35,16 @@ final class PanelWidgets {
     static final Color SAIL_DOT_COLOUR = new Color(0x2E86C1);
     // Teleport-item dots are coloured by charge model, permanent (reusable) against charged
     // (consumes a charge or the item), so the two read apart in a route card.
-    static final Color PERMANENT_ITEM_DOT = new Color(0x4DB6AC); // teal
     static final Color CHARGED_ITEM_DOT = new Color(0xF2C14E);   // amber
+
+    private static final Map<String, Color> CATEGORY_COLOURS = new HashMap<>();
+
+    static {
+        for (var row : resourceRows("/category-colours.tsv"))
+            CATEGORY_COLOURS.put(row[0], new Color(Integer.parseInt(row[1], 16)));
+    }
+
+    static final Color PERMANENT_ITEM_DOT = CATEGORY_COLOURS.get("Items");
 
     // Stable, distinct-ish palette; categories without a fixed colour hash into it so the same
     // category always gets the same dot colour.
@@ -188,28 +196,8 @@ final class PanelWidgets {
      * palette remains only as a fallback for categories added later.
      */
     static Color categoryColour(String category) {
-        switch (category) {
-            case "Spells": return new Color(0x5B9BD5);          // blue
-            case "Items": return PERMANENT_ITEM_DOT;                     // teal (charged = amber)
-            case "Jewellery box": return new Color(0xB46FD4);   // purple
-            case "Levers": return new Color(0xD15B5B);          // red
-            case "Minigame teleports": return new Color(0xE57399); // pink
-            case "Portals": return new Color(0x9C7BE8);         // violet
-            case "Fairy rings": return new Color(0x4CAF50);     // green
-            case "Spirit trees": return new Color(0x8BC34A);    // lime
-            case "Gnome gliders": return new Color(0xC969C9);   // magenta
-            case "Hot air balloons": return new Color(0xE97D3B); // orange
-            case "Magic carpets": return new Color(0xB03A5B);   // wine
-            case "Mushtrees": return new Color(0xE06060);       // light red
-            case "Minecarts": return new Color(0x607D8B);       // slate
-            case "Mountain guides": return new Color(0x8D6E63); // mountain brown
-            case "Quetzals": return new Color(0x4AC6E0);        // cyan
-            case "Obelisks": return new Color(0x9AA5B1);        // steel
-            case "Boats & ships": return new Color(0x5C6BC0);   // indigo, NOT the item teal
-            case "Canoes": return new Color(0xB5793B);          // wood brown
-            case "Seasonal": return new Color(0x94B44A);        // olive
-            default: return CATEGORY_PALETTE[Math.floorMod(category.hashCode(), CATEGORY_PALETTE.length)];
-        }
+        Color colour = CATEGORY_COLOURS.get(category);
+        return colour != null ? colour : CATEGORY_PALETTE[Math.floorMod(category.hashCode(), CATEGORY_PALETTE.length)];
     }
 
     /**

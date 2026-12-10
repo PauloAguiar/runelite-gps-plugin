@@ -1,6 +1,7 @@
 package gps;
 
 import java.util.*;
+import static gps.transport.parser.TsvParser.resourceRows;
 
 /**
  * Which spellbook component a teleport spell's Display info names, from spell-widgets.tsv: the
@@ -16,7 +17,7 @@ final class SpellWidgets {
         if (spell == null) return -1;
         if (components == null) {
             components = new HashMap<>();
-            for (var row : ItemVariations.rows("/spell-widgets.tsv")) components.put(row[0], Integer.parseInt(row[1]));
+            for (var row : resourceRows("/spell-widgets.tsv")) components.put(row[0], Integer.parseInt(row[1]));
         }
         Integer id = components.get(spell);
         if (id == null) id = components.get(stem(spell));

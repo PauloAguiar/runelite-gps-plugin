@@ -1,5 +1,7 @@
 package gps;
 
+import static gps.transport.parser.TsvParser.forEachResourceRow;
+
 import java.io.*;
 import java.util.*;
 import java.util.*;
@@ -21,16 +23,14 @@ public final class SailingPorts {
     private final Map<Integer, List<Integer>> moorings = new HashMap<>();
 
     private SailingPorts() {
-        try (InputStream in = SailingPorts.class.getResourceAsStream("/sailing-ports.tsv");
-            Scanner scanner = new Scanner(in, "UTF-8")) {
-            while (scanner.hasNextLine()) {
-                String[] fields = scanner.nextLine().split("\t");
-                if (fields.length < 4 || fields[0].startsWith("#") || "portId".equals(fields[0])) continue;
+        try {
+            forEachResourceRow("/sailing-ports.tsv", fields -> {
+                if (fields.length < 4) return;
                 int id = Integer.parseInt(fields[0]);
                 names.putIfAbsent(id, fields[1].trim());
                 moorings.computeIfAbsent(id, k -> new ArrayList<>()).add(WorldPointUtil.packWorldPoint(
                     Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), 0));
-            }
+            });
         }
         catch (IOException | RuntimeException e) {
             // A missing registry only disables boat-location awareness, never routing.

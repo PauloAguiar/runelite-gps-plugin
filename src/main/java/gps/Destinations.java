@@ -4,12 +4,13 @@ import gps.pathfinder.*;
 import java.io.*;
 import java.nio.charset.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import gps.transport.*;
+import net.runelite.api.coords.WorldArea;
+import static gps.transport.parser.TsvParser.forEachResourceRow;
 
 import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldPlane;
@@ -211,52 +212,43 @@ import static gps.transport.TransportType.*;
         int y = unpackWorldY(packed);
         int plane = unpackWorldPlane(packed);
         if (map == null || !map.isBlocked(x, y, plane)) return Set.of(packed);
-        // Pass 1: a transport origin near the blocked tile beats plain proximity, even when it
-        // sits a radius further out than the first walkable ring.
-        if (transportOrigin != null) {
-            for (int radius = 1; radius <= MAX_WALKABLE_RING; radius++) {
-                Set<Integer> origins = new HashSet<>();
-                for (int dx = -radius; dx <= radius; dx++) {
-                    for (int dy = -radius; dy <= radius; dy++) {
-                        if (Math.max(Math.abs(dx), Math.abs(dy)) != radius) continue;
-                        int tile = packWorldPoint(x + dx, y + dy, plane);
-                        if (!map.isBlocked(x + dx, y + dy, plane) && transportOrigin.test(tile)) origins.add(tile);
-                    }
-                }
-                if (!origins.isEmpty()) return origins;
-            }
-        }
+        // Any mapped approach outranks a plain walkable tile, even on a later ring.
+        Set<Integer> nearest = null;
         for (int radius = 1; radius <= MAX_WALKABLE_RING; radius++) {
+            Set<Integer> origins = new HashSet<>();
             Set<Integer> ring = new HashSet<>();
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dy = -radius; dy <= radius; dy++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dy)) != radius) continue;
-                    if (!map.isBlocked(x + dx, y + dy, plane)) ring.add(packWorldPoint(x + dx, y + dy, plane));
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) != radius || map.isBlocked(x + dx, y + dy, plane)) continue;
+                    int tile = packWorldPoint(x + dx, y + dy, plane);
+                    if (nearest == null) ring.add(tile);
+                    if (transportOrigin != null && transportOrigin.test(tile)) origins.add(tile);
                 }
             }
-            if (!ring.isEmpty()) {
-                ring.add(packed);
-                return ring;
+            if (!origins.isEmpty()) return origins;
+            if (nearest == null && !ring.isEmpty()) {
+                nearest = ring;
+                nearest.add(packed);
+                if (transportOrigin == null) return nearest;
             }
         }
-        return Set.of(packed);
+        return nearest == null ? Set.of(packed) : nearest;
     }
 
     private static final int MAX_WALKABLE_RING = 5;
 
-    /** A template-only zone: destinations inside the box snap to the anchor tile. */
-    @RequiredArgsConstructor static final class Remap {
-        final int minX;
-        final int minY;
-        final int maxX;
-        final int maxY;
-        final int plane;
+    /** Both tables use inclusive tile bounds on one plane. Only remaps carry an anchor tile. */
+    @RequiredArgsConstructor private static final class Zone {
+        final WorldArea area;
         final int anchor;
-        final String label;
 
+        boolean contains(int packed) { return WorldPointUtil.distanceToArea(packed, area) == 0; }
     }
 
-    private static List<Remap> remaps;
+    private static final class Zones {
+        static final List<Zone> REMAPS = loadZones("/destination-remaps.tsv", true);
+        static final List<Zone> EXCLUSIONS = loadZones(EXCLUSIONS_PATH, false);
+    }
 
     /**
      * Some map areas are pure scenery: instance templates visible from outside (Iban's Temple
@@ -268,41 +260,36 @@ import static gps.transport.TransportType.*;
      * legs sail to. Data: destination-remaps.tsv.
      */
     static int remapTemplateOnlyZones(int packed) {
-        int x = unpackWorldX(packed);
-        int y = unpackWorldY(packed);
-        int plane = unpackWorldPlane(packed);
-        for (var remap : loadRemaps()) {
-            if (plane == remap.plane && x >= remap.minX && x <= remap.maxX && y >= remap.minY && y <= remap.maxY)
-                return remap.anchor;
-        }
+        for (var zone : Zones.REMAPS) if (zone.contains(packed)) return zone.anchor;
         return packed;
     }
 
-    private static synchronized List<Remap> loadRemaps() {
-        if (remaps != null) return remaps;
-        List<Remap> loaded = new ArrayList<>();
-        try (InputStream in = ShortestPathPlugin.class.getResourceAsStream("/destination-remaps.tsv")) {
-            if (in != null) {
-                try (Scanner scanner = new Scanner(in, "UTF-8")) {
-                    while (scanner.hasNextLine()) {
-                        String line = scanner.nextLine();
-                        if (line.startsWith("#") || line.isBlank()) continue;
-                        String[] f = line.split("\t");
-                        if (f.length < 9) continue;
-                        loaded.add(new Remap(Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()),
-                            Integer.parseInt(f[2].trim()), Integer.parseInt(f[3].trim()),
-                            Integer.parseInt(f[4].trim()),
-                            packWorldPoint(Integer.parseInt(f[5].trim()), Integer.parseInt(f[6].trim()), Integer.parseInt(f[7].trim())),
-                            f[8].trim()));
+    private static List<Zone> loadZones(String path, boolean hasAnchor) {
+        List<Zone> zones = new ArrayList<>();
+        try (InputStream in = Destinations.class.getResourceAsStream(path)) {
+            if (in == null) return zones;
+            try (var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isBlank() || line.startsWith("#")) continue;
+                    String[] fields = line.split("\t");
+                    if (fields.length < (hasAnchor ? 9 : 5)) continue;
+                    try {
+                        int[] coords = new int[hasAnchor ? 8 : 5];
+                        for (int i = 0; i < coords.length; i++) coords[i] = Integer.parseInt(fields[i].trim());
+                        var area = new WorldArea(coords[0], coords[1], coords[2] - coords[0] + 1, coords[3] - coords[1] + 1, coords[4]);
+                        zones.add(new Zone(area, hasAnchor ? packWorldPoint(coords[5], coords[6], coords[7]) : WorldPointUtil.UNDEFINED));
+                    }
+                    catch (NumberFormatException e) {
+                        log.warn("Skipping malformed zone in {}: {}", path, line);
                     }
                 }
             }
         }
-        catch (IOException | NumberFormatException e) {
-            // A malformed remap file must never break routing — fall through with what parsed.
+        catch (IOException e) {
+            log.warn("Could not read destination zones from {}", path, e);
         }
-        remaps = loaded;
-        return remaps;
+        return zones;
     }
 
     private static volatile List<Entry> resourceEntries;
@@ -379,20 +366,6 @@ import static gps.transport.TransportType.*;
     /** Minigame-only interior boxes (destination-exclusions.tsv): pins inside them are dropped. */
     private static final String EXCLUSIONS_PATH = "/destination-exclusions.tsv";
 
-    private static final class ExclusionZone {
-        final int minX, minY, maxX, maxY, plane;
-
-        ExclusionZone(int minX, int minY, int maxX, int maxY, int plane) {
-            this.minX = minX;
-            this.minY = minY;
-            this.maxX = maxX;
-            this.maxY = maxY;
-            this.plane = plane;
-        }
-    }
-
-    private static volatile List<ExclusionZone> exclusionZones;
-
     /**
      * Whether a destination pin sits inside a minigame-only interior (Trouble Brewing's water
      * sources): such amenities serve the activity, not overworld routing, so the pin is dropped
@@ -400,38 +373,8 @@ import static gps.transport.TransportType.*;
      * "there is no point in routing to it").
      */
     static boolean insideExcludedZone(int packed) {
-        int x = unpackWorldX(packed);
-        int y = unpackWorldY(packed);
-        int plane = unpackWorldPlane(packed);
-        for (var zone : loadExclusionZones()) {
-            if (plane == zone.plane && x >= zone.minX && x <= zone.maxX && y >= zone.minY && y <= zone.maxY)
-                return true;
-        }
+        for (var zone : Zones.EXCLUSIONS) if (zone.contains(packed)) return true;
         return false;
-    }
-
-    private static synchronized List<ExclusionZone> loadExclusionZones() {
-        if (exclusionZones != null) return exclusionZones;
-        List<ExclusionZone> loaded = new ArrayList<>();
-        try (InputStream in = ShortestPathPlugin.class.getResourceAsStream(EXCLUSIONS_PATH)) {
-            if (in != null) {
-                try (Scanner scanner = new Scanner(in, "UTF-8")) {
-                    while (scanner.hasNextLine()) {
-                        String line = scanner.nextLine();
-                        if (line.isEmpty() || line.startsWith("#")) continue;
-                        String[] f = line.split("	");
-                        if (f.length < 5) continue;
-                        loaded.add(new ExclusionZone(Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()),
-                            Integer.parseInt(f[2].trim()), Integer.parseInt(f[3].trim()), Integer.parseInt(f[4].trim())));
-                    }
-                }
-            }
-        }
-        catch (IOException e) {
-            log.error("Failed to load destination exclusions", e);
-        }
-        exclusionZones = loaded;
-        return loaded;
     }
 
     private static List<Entry> load() {
@@ -451,39 +394,21 @@ import static gps.transport.TransportType.*;
     }
 
     private static List<Entry> loadResource(String path) {
-        try (InputStream in = ShortestPathPlugin.class.getResourceAsStream(path)) {
-            if (in == null) {
-                log.warn("Destinations resource not found at {}", path);
-                return new ArrayList<>();
-            }
-            return parse(new String(Util.readAllBytes(in), StandardCharsets.UTF_8));
+        List<Entry> entries = new ArrayList<>();
+        try {
+            forEachResourceRow(path, fields -> {
+                if (fields.length < 5) return;
+                try {
+                    int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
+                    entries.add(new Entry(fields[0], fields[1], packed));
+                }
+                catch (NumberFormatException e) {
+                    log.warn("Skipping malformed destination in {}: {}", path, Arrays.toString(fields));
+                }
+            });
         }
         catch (IOException e) {
             log.error("Failed to load destinations from {}", path, e);
-            return new ArrayList<>();
-        }
-    }
-
-    private static List<Entry> parse(String tsv) {
-        List<Entry> entries = new ArrayList<>();
-        boolean header = true;
-        for (var line : tsv.split("\\R")) {
-            if (header) {
-                header = false;
-                continue;
-            }
-            if (line.isEmpty()) continue;
-            // category, name, x, y, plane [, verified_source, verified_date] — the trailing
-            // verification columns are metadata for maintenance and are ignored at load time.
-            String[] fields = line.split("\t");
-            if (fields.length < 5) continue;
-            try {
-                int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
-                entries.add(new Entry(fields[0], fields[1], packed));
-            }
-            catch (NumberFormatException e) {
-                log.warn("Skipping malformed destination row: '{}'", line);
-            }
         }
         return entries;
     }
