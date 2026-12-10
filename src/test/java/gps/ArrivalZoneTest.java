@@ -32,6 +32,7 @@ public class ArrivalZoneTest
 	private static CollisionMap openMap()
 	{
 		CollisionMap map = mock(CollisionMap.class);
+		when(map.canStep(anyInt(), anyInt())).thenCallRealMethod();
 		when(map.n(anyInt(), anyInt(), anyInt())).thenReturn(true);
 		when(map.s(anyInt(), anyInt(), anyInt())).thenReturn(true);
 		when(map.e(anyInt(), anyInt(), anyInt())).thenReturn(true);
@@ -52,6 +53,14 @@ public class ArrivalZoneTest
 		assertFalse(zone.contains(at(11, 11)));
 		assertFalse(zone.contains(at(11, 9)));
 		assertTrue(zone.contains(at(9, 11)));
+
+		// Both starting exits are clear, but the northeast corner has a wall on the far side.
+		CollisionMap corner = openMap();
+		when(corner.e(10, 11, 0)).thenReturn(false);
+		Set<Integer> aroundCorner = ArrivalZone.flood(corner, at(10, 10), 1);
+		assertEquals(8, aroundCorner.size());
+		assertTrue(aroundCorner.contains(at(11, 10)));
+		assertFalse(aroundCorner.contains(at(11, 11)));
 	}
 
 	@Test

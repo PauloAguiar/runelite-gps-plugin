@@ -63,23 +63,16 @@ public final class PlayerOwnedHouse {
      */
     public static String exitInfo(int destination, List<PathStep> path, int currentIndex,
         BiFunction<PathStep, PathStep, Set<Transport>> transportsForEdge) {
-        if (path == null || currentIndex < 0) return null;
-        if (!isInside(destination)) return null;
+        if (path == null || currentIndex < 0 || !isInside(destination)) return null;
         for (int i = currentIndex + 1; i < path.size() - 1; i++) {
-            int stepLocation = path.get(i).getPackedPosition();
-            int nextLocation = path.get(i + 1).getPackedPosition();
-            boolean stepInside = isInside(stepLocation);
-            boolean nextInside = isInside(nextLocation);
-            if (stepInside && !nextInside) {
-                for (var transport : transportsForEdge.apply(path.get(i), path.get(i + 1))) {
-                    String exitInfo = transport.getDisplayInfo();
-                    return exitInfo == null || exitInfo.isEmpty() ? null : exitLabel(transport, exitInfo);
-                }
-                return null;
+            PathStep from = path.get(i), to = path.get(i + 1);
+            if (!isInside(from.getPackedPosition())) break;
+            if (isInside(to.getPackedPosition())) continue;
+            for (var transport : transportsForEdge.apply(from, to)) {
+                String info = transport.getDisplayInfo();
+                return info == null || info.isEmpty() ? null : exitLabel(transport, info);
             }
-            if (!stepInside) {
-                return null; // left the house without a transport
-            }
+            break;
         }
         return null;
     }

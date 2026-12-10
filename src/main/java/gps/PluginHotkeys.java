@@ -31,13 +31,14 @@ final class PluginHotkeys {
         };
     }
 
-    private static KeyListener hotkey(Supplier<Keybind> key, Runnable action) {
+    static KeyListener hotkey(Supplier<Keybind> key, Runnable action) {
         return new KeyListener() {
             @Override public void keyTyped(KeyEvent e) {
             }
 
             @Override public void keyPressed(KeyEvent e) {
-                if (key.get().matches(e)) action.run();
+                Keybind bound = key.get();
+                if (bound != null && bound.matches(e)) action.run();
             }
 
             @Override public void keyReleased(KeyEvent e) {

@@ -1,6 +1,6 @@
 package gps;
 
-import java.awt.event.*;
+import static gps.PluginHotkeys.hotkey;
 import java.util.function.*;
 import net.runelite.client.config.*;
 import net.runelite.client.input.KeyListener;
@@ -25,19 +25,4 @@ final class NearestBankHotkeys {
 
     /** Routes to the nearest bank and back. */
     KeyListener bankAndBack() { return bankAndBack; }
-
-    private static KeyListener hotkey(Supplier<Keybind> key, Runnable action) {
-        return new KeyListener() {
-            @Override public void keyTyped(KeyEvent e) {
-            }
-
-            @Override public void keyPressed(KeyEvent e) {
-                Keybind bound = key.get();
-                if (bound != null && bound.matches(e)) action.run();
-            }
-
-            @Override public void keyReleased(KeyEvent e) {
-            }
-        };
-    }
 }

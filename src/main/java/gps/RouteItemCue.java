@@ -4,7 +4,6 @@ import gps.pathfinder.*;
 import gps.transport.*;
 import gps.transport.requirement.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import static gps.transport.TransportType.*;
 
@@ -40,63 +39,68 @@ final class RouteItemCue {
     }
 
     static RouteItemCue next(RouteOption route, int reachedIndex, BiFunction<PathStep, PathStep, Set<Transport>> transportsForEdge,
-        int[] ringStaves, Map<Integer, Integer> carried) {
+        int[] ringStaves, Map<Integer, Integer> carried, Set<Integer> worn) {
         if (route == null) return null;
         List<PathStep> path = route.getPath();
-        Set<Integer> ids = new LinkedHashSet<>();
-        Set<Integer> wornDone = new HashSet<>();
-        Transport cast = null;
+        var cue = new Builder();
         int ahead = 0;
         for (int edge : route.getMethodEdgeIndexes()) {
             if (edge <= reachedIndex || edge <= 0 || edge >= path.size()) continue;
             if (ahead++ > 1) break;
             // Past the next step only the staff is asked for, ahead of its ring.
-            Transport spell = collect(transportsForEdge.apply(path.get(edge - 1), path.get(edge)), ahead > 1,
-                ringStaves, carried, ids, wornDone);
-            if (cast == null) cast = spell;
+            cue.collect(transportsForEdge.apply(path.get(edge - 1), path.get(edge)), ahead > 1, ringStaves, carried, worn);
         }
-        return ids.isEmpty() && cast == null ? null : new RouteItemCue(ids, cast, wornDone);
+        return cue.result();
     }
 
     /** What ONE step's transports ask for, for the step list's callouts; null when nothing. */
-    static RouteItemCue ofStep(Set<Transport> transports, int[] ringStaves, Map<Integer, Integer> carried) {
-        Set<Integer> ids = new LinkedHashSet<>();
-        Set<Integer> wornDone = new HashSet<>();
-        Transport cast = collect(transports, false, ringStaves, carried, ids, wornDone);
-        return ids.isEmpty() && cast == null ? null : new RouteItemCue(ids, cast, wornDone);
+    static RouteItemCue ofStep(Set<Transport> transports, int[] ringStaves, Map<Integer, Integer> carried, Set<Integer> worn) {
+        var cue = new Builder();
+        cue.collect(transports, false, ringStaves, carried, worn);
+        return cue.result();
     }
 
-    /** Adds what the transports ask for to the two sets and returns the spell row they cast, if any. */
-    private static Transport collect(Set<Transport> transports, boolean staffOnly, int[] ringStaves,
-        Map<Integer, Integer> carried, Set<Integer> ids, Set<Integer> wornDone) {
-        Transport spell = null;
-        for (var transport : transports) {
-            TransportType type = transport.getType();
-            if (type == FAIRY_RING) {
-                for (int id : ringStaves) {
-                    ids.add(id);
-                    wornDone.add(id);
+    private static final class Builder {
+        private final Set<Integer> itemIds = new LinkedHashSet<>();
+        private final Set<Integer> wornDone = new HashSet<>();
+        private Transport cast;
+
+        private RouteItemCue result() { return itemIds.isEmpty() && cast == null ? null : new RouteItemCue(itemIds, cast, wornDone); }
+
+        /** Add the needed items and remember the first spell for the spellbook highlight. */
+        private void collect(Set<Transport> transports, boolean staffOnly, int[] ringStaves, Map<Integer, Integer> carried, Set<Integer> worn) {
+            for (var transport : transports) {
+                TransportType type = transport.getType();
+                if (type == FAIRY_RING) {
+                    for (int id : ringStaves) {
+                        itemIds.add(id);
+                        wornDone.add(id);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if (staffOnly) continue;
-            if (type == TELEPORTATION_SPELL) {
-                if (spell == null) spell = transport;
-                if (transport.getItemRequirements() != null)
-                    for (var req : transport.getItemRequirements().getRequirements())
-                        if (req.getQuantity() > 0 && !held(carried, req.getItemIds(), req.getQuantity())) {
-                            carriedOf(carried, req.getStaffIds(), ids, wornDone);
-                            carriedOf(carried, req.getOffhandIds(), ids, wornDone);
+                if (staffOnly) continue;
+                if (type == TELEPORTATION_SPELL) {
+                    if (cast != null) continue;
+                    cast = transport;
+                    if (transport.getItemRequirements() != null) {
+                        List<ItemRequirement> missing = new ArrayList<>();
+                        for (var req : transport.getItemRequirements().getRequirements())
+                            if (req.getQuantity() > 0 && !BankPickupRequirements.hasAnyItem(carried, req.getItemIds(), req.getQuantity())) missing.add(req);
+                        Set<Integer> loadout = BankPickupRequirements.chooseEquipment(missing, carried, worn);
+                        if (loadout != null) {
+                            itemIds.addAll(loadout);
+                            wornDone.addAll(loadout);
                         }
-                continue;
+                    }
+                    continue;
+                }
+                if ((type != TELEPORTATION_ITEM && type != QUETZAL_WHISTLE
+                    && type != TELEPORTATION_BOX) || transport.getItemRequirements() == null)
+                    continue;
+                for (var variants : transport.getItemRequirements().getItems())
+                    for (int id : variants) itemIds.add(id);
             }
-            if ((type != TELEPORTATION_ITEM && type != QUETZAL_WHISTLE
-                && type != TELEPORTATION_BOX) || transport.getItemRequirements() == null)
-                continue;
-            for (var variants : transport.getItemRequirements().getItems())
-                for (int id : variants) ids.add(id);
         }
-        return spell;
     }
 
     /**
@@ -116,23 +120,6 @@ final class RouteItemCue {
             if (!lines.contains(line)) lines.add(line);
         }
         return lines;
-    }
-
-    private static boolean held(Map<Integer, Integer> carried, int[] ids, int quantity) {
-        if (ids != null)
-            for (int id : ids)
-                if (carried.getOrDefault(id, 0) >= quantity) return true;
-        return false;
-    }
-
-    /** Adds the ids of {@code candidates} the player carries to both sets: a stand-in that must be wielded. */
-    private static void carriedOf(Map<Integer, Integer> carried, int[] candidates, Set<Integer> ids, Set<Integer> wornDone) {
-        if (candidates != null)
-            for (int id : candidates)
-                if (carried.getOrDefault(id, 0) > 0) {
-                    ids.add(id);
-                    wornDone.add(id);
-                }
     }
 
     /** The index of the bank the route withdraws at (the first banked step), or -1 when it withdraws nothing. */

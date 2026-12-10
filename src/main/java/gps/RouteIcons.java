@@ -15,66 +15,20 @@ import net.runelite.client.util.*;
 final class RouteIcons {
     private static final int SIZE = 16;
 
-    // Show / hide a route on the map (map pin). Active = currently shown.
-    static final ImageIcon SHOW = icon("show");
-    static final ImageIcon SHOW_ACTIVE = icon("show_active");
-    // Exclude a method from the next search (no-entry).
-    static final ImageIcon EXCLUDE_HOVER = icon("exclude_hover");
-    // Resting state on route cards: present but nearly invisible, coloured up while the card is
-    // hovered — toggling visibility instead shifted the row height.
-    static final ImageIcon EXCLUDE_DIM = icon("exclude_dim");
-    // Marks the route card's ETA.
-    static final ImageIcon CLOCK = icon("clock");
-    static final ImageIcon HOUSE = icon("house");
-    // Hull-type glyphs for the sailing section's berth rows: drawn, not font glyphs (the panel
-    // font has no boat character and falls back to a warning triangle).
-    static final ImageIcon BOAT_RAFT = icon("boat_raft");
-    static final ImageIcon BOAT_SKIFF = icon("boat_skiff");
-    static final ImageIcon BOAT_SLOOP = icon("boat_sloop");
-    // Clear all exclusions (trash can).
-    static final ImageIcon CLEAR = icon("clear");
-    // Catalog toggles: included (check), excluded (cross), partially-included category (dash).
-    static final ImageIcon CHECK = icon("check");
-    static final ImageIcon CHECK_HOVER = icon("check_hover");
-    static final ImageIcon CROSS = icon("cross");
-    static final ImageIcon CROSS_HOVER = icon("cross_hover");
-    // Red at REST (brighter red on hover): close controls that should read as red without hovering.
-    static final ImageIcon CROSS_RED = icon("cross_red");
-    static final ImageIcon CROSS_RED_HOVER = icon("cross_red_hover");
-    static final ImageIcon DASH = icon("dash");
-    static final ImageIcon DASH_HOVER = icon("dash_hover");
-    // Dimmed variants of the catalog toggle glyphs for the configuration sections' checkboxes,
-    // whose rows (unlike the catalog's) can be disabled.
-    static final ImageIcon CHECK_DIM = icon("check_dim");
-    static final ImageIcon CROSS_DIM = icon("cross_dim");
-    // Favourite positions: the save button beside the destination search, and the search results'
-    // category glyph for saved favourites.
-    static final ImageIcon FAVORITE = icon("favorite");
-    static final ImageIcon FAVORITE_HOVER = icon("favorite_hover");
-    // Route control panel: a green "+" for more routes, blue refresh, red clear.
-    static final ImageIcon SHOW_MORE = icon("show_more");
-    static final ImageIcon SHOW_MORE_HOVER = icon("show_more_hover");
-    static final ImageIcon CTRL_REFRESH = icon("ctrl_refresh");
-    static final ImageIcon CTRL_REFRESH_HOVER = icon("ctrl_refresh_hover");
-    static final ImageIcon CTRL_CLEAR = icon("ctrl_clear");
-    static final ImageIcon CTRL_CLEAR_HOVER = icon("ctrl_clear_hover");
-    // Expand/collapse a category.
-    static final ImageIcon CHEVRON_RIGHT = icon("chevron_right");
-    static final ImageIcon CHEVRON_DOWN = icon("chevron_down");
-    // Method the player can't use right now (missing item/level/quest/unlock).
-    static final ImageIcon LOCKED = icon("locked");
-    // Method whose required item is owned but sitting in the bank (route through a bank to grab it).
-    static final ImageIcon IN_BANK = icon("in_bank");
-    // Capture a debug snapshot of the current routes (camera).
-    static final ImageIcon DEBUG = icon("debug");
-    // Filter the catalog to only the currently-disabled methods (funnel). Orange = active.
-    static final ImageIcon FILTER = icon("filter");
-    static final ImageIcon FILTER_HOVER = icon("filter_hover");
-    static final ImageIcon FILTER_ACTIVE = icon("filter_active");
-    static final ImageIcon FILTER_ACTIVE_HOVER = icon("filter_active_hover");
-    // Header burger menu holding the secondary actions (debug snapshot, reset exclusions).
-    static final ImageIcon MENU = icon("menu");
-    static final ImageIcon MENU_HOVER = icon("menu_hover");
+    /** Each constant loads the matching lowercase filename in /icons. */
+    enum Glyph {
+        SHOW, SHOW_ACTIVE, EXCLUDE_HOVER, EXCLUDE_DIM, CLOCK, HOUSE,
+        BOAT_RAFT, BOAT_SKIFF, BOAT_SLOOP, CLEAR,
+        CHECK, CHECK_HOVER, CHECK_DIM, CROSS, CROSS_HOVER, CROSS_DIM, CROSS_RED, CROSS_RED_HOVER, DASH, DASH_HOVER,
+        FAVORITE, FAVORITE_HOVER, SHOW_MORE, SHOW_MORE_HOVER, CTRL_REFRESH, CTRL_REFRESH_HOVER, CTRL_CLEAR, CTRL_CLEAR_HOVER,
+        CHEVRON_RIGHT, CHEVRON_DOWN, LOCKED, IN_BANK, DEBUG, FILTER, FILTER_HOVER, FILTER_ACTIVE, FILTER_ACTIVE_HOVER,
+        MENU, MENU_HOVER, REPORT, DEST_BANK, DEST_BANK_STOP, DEST_PIN, BANNER_WARNING, BANNER_INFO, BANNER_BUSY,
+        PRIORITY_NEUTRAL, PRIORITY_NEUTRAL_HOVER, PRIORITY_NEUTRAL_DIM;
+
+        final ImageIcon icon = new ImageIcon(ImageUtil.loadImageResource(RouteIcons.class,
+            "/icons/" + name().toLowerCase(Locale.ROOT) + ".png"));
+    }
+
     // GitHub mark linking to the plugin's repository (report issues / contribute). The rest state
     // sits at the panel's grey-icon weight.
     static final ImageIcon GITHUB = new ImageIcon(ImageUtil.alphaOffset(
@@ -82,8 +36,6 @@ final class RouteIcons {
     // Discord invite: the bundled Discord mark (from Quest Helper's resources).
     static final ImageIcon DISCORD = new ImageIcon(
         ImageUtil.resizeImage(ImageUtil.loadImageResource(RouteIcons.class, "/discord.png"), SIZE, SIZE));
-    // Report an issue: a red warning triangle on the report button (opens a pre-filled GitHub issue).
-    static final ImageIcon REPORT = icon("report");
 
     /**
      * The plugin's identity mark: the navigation-blue location pin, matching the GPS overlay's title
@@ -92,18 +44,6 @@ final class RouteIcons {
      */
     static BufferedImage gpsPin() { return image("gps_pin"); }
 
-    // ── Destination-search category icons ──────────────────────────────
-    // A coherent, meaningful set (one glyph per category) replacing the old hash-coloured dots.
-    private static final ImageIcon DEST_BANK = icon("dest_bank");
-    // The Bank quick button while a click would add a stop: the coin stack with a "+" badge.
-    private static final ImageIcon DEST_BANK_STOP = icon("dest_bank_stop");
-    private static final ImageIcon DEST_PIN = icon("dest_pin");
-
-    // Panel message-banner glyphs: a warning triangle, an info circle, and a busy spinner.
-    static final ImageIcon BANNER_WARNING = icon("banner_warning");
-    static final ImageIcon BANNER_INFO = icon("banner_info");
-    static final ImageIcon BANNER_BUSY = icon("banner_busy");
-
     private static final Map<String, ImageIcon> DESTINATION_ICONS = new HashMap<>();
 
     /**
@@ -111,26 +51,26 @@ final class RouteIcons {
      * dest_altar, ...), a few categories sharing one, the location pin for anything without.
      */
     static synchronized ImageIcon destinationIcon(String category) {
-        if ("favorite".equals(category)) return FAVORITE;
-        if ("bank".equals(category)) return DEST_BANK;
+        if ("favorite".equals(category)) return Glyph.FAVORITE.icon;
+        if ("bank".equals(category)) return Glyph.DEST_BANK.icon;
         String name = category.replace("spellbook_altar", "altar").replace("spinning_wheel", "spinning").replace("fairy_ring", "fairy");
         return DESTINATION_ICONS.computeIfAbsent(name,
-            n -> RouteIcons.class.getResource("/icons/dest_" + n + ".png") == null ? DEST_PIN : icon("dest_" + n));
+            n -> RouteIcons.class.getResource("/icons/dest_" + n + ".png") == null ? Glyph.DEST_PIN.icon : icon("dest_" + n));
     }
 
     /** The Bank quick button's icon: the coin stack, with a "+" badge while a click would add a stop. */
-    static ImageIcon bankButtonIcon(boolean addsStop) { return addsStop ? DEST_BANK_STOP : DEST_BANK; }
+    static ImageIcon bankButtonIcon(boolean addsStop) { return addsStop ? Glyph.DEST_BANK_STOP.icon : Glyph.DEST_BANK.icon; }
 
     /** The hull glyph for a tier. */
     static ImageIcon hullIcon(BoatHull hull) {
         switch (hull) {
             case RAFT:
-                return BOAT_RAFT;
+                return Glyph.BOAT_RAFT.icon;
             case SKIFF:
-                return BOAT_SKIFF;
+                return Glyph.BOAT_SKIFF.icon;
             case SLOOP:
             default:
-                return BOAT_SLOOP;
+                return Glyph.BOAT_SLOOP.icon;
         }
     }
 
@@ -144,12 +84,6 @@ final class RouteIcons {
     private static ImageIcon[] priorityLevels(String prefix) {
         return new ImageIcon[]{icon(prefix + "1"), icon(prefix + "2"), icon(prefix + "3")};
     }
-
-    // Neutral tier: a quiet dash (a checkmark reads as "enabled", not "no preference"). The dim
-    // variant is the route-card rest state, near-invisible like the old exclude circle.
-    static final ImageIcon PRIORITY_NEUTRAL = icon("priority_neutral");
-    static final ImageIcon PRIORITY_NEUTRAL_HOVER = icon("priority_neutral_hover");
-    static final ImageIcon PRIORITY_NEUTRAL_DIM = icon("priority_neutral_dim");
 
     private static ImageIcon icon(String name) { return new ImageIcon(image(name)); }
 

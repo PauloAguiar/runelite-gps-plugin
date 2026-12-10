@@ -1,5 +1,6 @@
 package gps.transport;
 
+import static gps.ConfigOverrides.override;
 import java.util.*;
 
 import lombok.Getter;
@@ -76,7 +77,7 @@ import static gps.transport.TransportType.*;
      */
     public void refresh() {
         // Cache the teleportation item setting
-        teleportationItemSetting = ConfigOverrides.override("useTeleportationItems", config.useTeleportationItems());
+        teleportationItemSetting = override("useTeleportationItems", config.useTeleportationItems());
 
         for (var type : TransportType.values()) {
             boolean enabled = getEnabledState(type);
@@ -107,7 +108,7 @@ import static gps.transport.TransportType.*;
         // No enabled getter means always enabled: the type has no toggle, only a dev override by its
         // key (the tests use it to narrow the world to one transport type).
         boolean configValue = !type.hasEnabledGetter() || type.getEnabledGetter().apply(config);
-        return ConfigOverrides.override(type, configValue);
+        return override(type, configValue);
     }
 
     /**
@@ -119,7 +120,7 @@ import static gps.transport.TransportType.*;
         if (!type.hasCostGetter()) return 0;
 
         int configValue = type.getCostGetter().apply(config);
-        return ConfigOverrides.override(type, configValue);
+        return override(type, configValue);
     }
 
     /**

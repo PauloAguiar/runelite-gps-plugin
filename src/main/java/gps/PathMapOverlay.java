@@ -13,19 +13,10 @@ import net.runelite.client.ui.overlay.*;
 import gps.pathfinder.*;
 
 import static gps.WorldPointUtil.distanceBetween;
-import static gps.WorldPointUtil.unpackWorldX;
-import static gps.WorldPointUtil.unpackWorldY;
 
-public class PathMapOverlay extends Overlay {
-    private final Client client;
-    private final ShortestPathPlugin plugin;
-
+public class PathMapOverlay extends GpsOverlay {
     @Inject private PathMapOverlay(Client client, ShortestPathPlugin plugin) {
-        this.client = client;
-        this.plugin = plugin;
-        setPosition(OverlayPosition.DYNAMIC);
-        setPriority(Overlay.PRIORITY_LOW);
-        setLayer(OverlayLayer.MANUAL);
+        super(client, plugin, OverlayLayer.MANUAL, PRIORITY_LOW);
         drawAfterLayer(InterfaceID.Worldmap.MAP_CONTAINER);
     }
 
@@ -41,7 +32,7 @@ public class PathMapOverlay extends Overlay {
             graphics.setColor(plugin.getPathColor());
             drawArrowPath(graphics, map, path, plugin.getDisplaySailingEdges());
             for (int target : plugin.getPathTargets()) {
-                if (!path.isEmpty() && target != path.get(path.size() - 1).getPackedPosition()) {
+                if (unusedTarget(path, target)) {
                     Rectangle tile = map.tileBounds(target);
                     Point cursor = client.getMouseCanvasPosition();
                     Color targetColour = plugin.display().colourPathCalculating;
@@ -68,6 +59,14 @@ public class PathMapOverlay extends Overlay {
         while (i < path.size() - 1) {
             int from = path.get(i).getPackedPosition();
             int next = path.get(i + 1).getPackedPosition();
+            if (next == HostedHouse.LANDING || from == HostedHouse.LANDING) {
+                // A route starting inside a friend's house has no known outdoor portal.
+                if (i == 0 || path.get(i - 1).getPackedPosition() != HostedHouse.BOARD) {
+                    i++;
+                    continue;
+                }
+                from = HostedHouse.BOARD;
+            }
 
             if (distanceBetween(from, next) > 1) {
                 // Sailing leg: draw the actual sea track (bounded Dijkstra over the shipped
@@ -92,13 +91,11 @@ public class PathMapOverlay extends Overlay {
             }
 
             // Extend the straight walking run while the direction stays the same.
-            int dx = unpackWorldX(next) - unpackWorldX(from);
-            int dy = unpackWorldY(next) - unpackWorldY(from);
             int j = i + 1;
             while (j < path.size() - 1) {
                 int a = path.get(j).getPackedPosition();
                 int b = path.get(j + 1).getPackedPosition();
-                if (distanceBetween(a, b) > 1 || unpackWorldX(b) - unpackWorldX(a) != dx || unpackWorldY(b) - unpackWorldY(a) != dy)
+                if (distanceBetween(a, b) > 1 || directionChanges(path.get(j - 1).getPackedPosition(), a, b))
                     break;
                 j++;
             }

@@ -2,7 +2,7 @@ package gps;
 
 import com.google.inject.*;
 import gps.pathfinder.*;
-import java.awt.*;
+import gps.RouteDirections.Step;
 import java.awt.*;
 import java.awt.Point;
 import java.awt.font.*;
@@ -10,8 +10,6 @@ import java.awt.geom.*;
 import java.util.*;
 import java.util.List;
 import lombok.*;
-import lombok.AccessLevel;
-import lombok.Getter;
 import net.runelite.api.*;
 import net.runelite.api.gameval.*;
 import net.runelite.client.config.*;
@@ -19,8 +17,10 @@ import net.runelite.client.ui.*;
 import net.runelite.client.ui.overlay.*;
 import net.runelite.client.ui.overlay.components.*;
 
-import static gps.WorldPointUtil.distanceBetween;
-import static gps.WorldPointUtil.unpackWorldPlane;
+import static gps.WorldPointUtil.*;
+import static net.runelite.client.ui.FontManager.*;
+import static net.runelite.client.util.ColorUtil.colorWithAlpha;
+import static java.lang.Math.*;
 
 /**
  * Movable "directions" panel for the route currently shown on the map: the numbered steps to follow
@@ -50,10 +50,10 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     // Magnifying-glass hierarchy: bold > regular > small, the native RuneScape faces at the size 16
     // their pixel art is drawn for, unless the custom font replaces them.
     // What the current fonts were built from (native, or the custom font's family, size and style).
-    private String fontKey = "";
-    private Font fontCurrent = FontManager.getRunescapeBoldFont();
-    private Font fontNext = FontManager.getRunescapeFont();
-    private Font fontOther = FontManager.getRunescapeSmallFont();
+    private FontType currentFont;
+    private Font fontCurrent = getRunescapeBoldFont();
+    private Font fontNext = getRunescapeFont();
+    private Font fontOther = getRunescapeSmallFont();
 
     private final Client client;
     private final ShortestPathPlugin plugin;
@@ -89,11 +89,11 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     private static final int SEA_NEAR_DISTANCE = 12;
     // Walk-distance flood memo (see updateProgress): recomputed only when the player's tile changes.
     private Map<Integer, Integer> walkCache;
-    private int walkCacheTile = WorldPointUtil.UNDEFINED;
+    private int walkCacheTile = UNDEFINED;
     private static final double VEHICLE_TILES_PER_SECOND = 4.5;
     private static final long SPEED_SAMPLE_MILLIS = 400;
     private long speedSampleAt;
-    private int speedSamplePosition = WorldPointUtil.UNDEFINED;
+    private int speedSamplePosition = UNDEFINED;
     @Getter(AccessLevel.PACKAGE) private double speedTilesPerSecond;
 
     // Arrival lingering: the plugin clears the target the moment the destination is reached, which
@@ -153,7 +153,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             return null;
         }
         arrivalShowing = false;
-        List<RouteDirections.Step> steps = plugin.getRouteDirections(route);
+        List<Step> steps = plugin.getRouteDirections(route);
         if (steps.isEmpty()) return null;
         updateProgress(route, steps, now);
         // "About to arrive" needs more than a small ETA — straight-line proximity can undercut
@@ -163,15 +163,9 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             nearEndAtMillis = now;
 
         // The first step whose span the player hasn't finished yet is the one being executed.
-        int current = steps.size() - 1;
-        for (int i = 0; i < steps.size(); i++) {
-            if (!finished(steps.get(i))) {
-                current = i;
-                break;
-            }
-        }
+        int current = currentStepIndex(steps);
 
-        String time = formatTime((int) Math.ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
+        String time = formatTime((int) ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
         String etaText = route.isOncePacked() ? time + " once packed" : "ETA: " + time;
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
@@ -192,7 +186,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
 
         // Window: collapse all but the most recent completed step into one summary line, then show
         // the current step and what follows, capped.
-        int windowStart = Math.max(0, current - 1);
+        int windowStart = max(0, current - 1);
         if (windowStart > 0)
             lines.add(new Line("✓ " + windowStart + (windowStart == 1 ? " step done" : " steps done"), fontOther, DONE, null));
         // The line budget is the player's ("Steps shown"): a long route folds into "… N more".
@@ -200,10 +194,10 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         int shown = 0;
         int i = windowStart;
         for (; i < steps.size() && shown < maxLines; i++, shown++) {
-            RouteDirections.Step step = steps.get(i);
+            Step step = steps.get(i);
             String stepText = i >= current && step.isDoor() ? doorStepText(route, step) : step.getText();
             int ticks = i == current && step.isWait() && step.getStartIndex() == reachedIndex ? remainingWaitTicks : step.getTicks();
-            String duration = formatTime((int) Math.ceil(ticks * RouteDirections.SECONDS_PER_TICK));
+            String duration = formatTime((int) ceil(ticks * RouteDirections.SECONDS_PER_TICK));
             if (compact && step.isWait()) stepText += " (" + duration + ")";
             String text = (i + 1) + ". " + stepText;
             Color colour;
@@ -250,17 +244,17 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // The bounds scale with the text-size preset (2x for Large) — at doubled glyph widths a
         // fixed cap would ellipsize twice as much of every step.
         float widthScale = fontCurrent.getSize2D() / 16f;
-        int minWidth = Math.round(MIN_WIDTH * widthScale);
-        int maxWidth = Math.round(MAX_WIDTH * widthScale);
+        int minWidth = round(MIN_WIDTH * widthScale);
+        int maxWidth = round(MAX_WIDTH * widthScale);
         int contentWidth = minWidth;
         for (var line : lines) {
             // A centred line (arrival, finding) reads as a label, not a list row: give it the
             // margin on both sides, or the text hugs the panel edges.
             int width = graphics.getFontMetrics(line.font).stringWidth(line.left)
                 + rightWidth(graphics, line) + (line.centred ? 2 * PANEL_PADDING : PANEL_PADDING);
-            contentWidth = Math.max(contentWidth, width);
+            contentWidth = max(contentWidth, width);
         }
-        int panelWidth = Math.min(contentWidth, maxWidth);
+        int panelWidth = min(contentWidth, maxWidth);
         panelComponent.setPreferredSize(new Dimension(panelWidth, 0));
 
         // Spacer reserving the header row; the decorated title (pin glyph + bold text + accent rule)
@@ -331,19 +325,16 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * RuneLite's palette. Never null — a null would re-enable the base panel's colour handling.
      */
     private static Color overriddenBackground(int transparencyPercent) {
-        int alpha = Math.max(0, Math.min(255, Math.round(255 * (100 - transparencyPercent) / 100f)));
-        Color standard = ComponentConstants.STANDARD_BACKGROUND_COLOR;
-        return new Color(standard.getRed(), standard.getGreen(), standard.getBlue(), alpha);
+        int alpha = max(0, min(255, round(255 * (100 - transparencyPercent) / 100f)));
+        return colorWithAlpha(ComponentConstants.STANDARD_BACKGROUND_COLOR, alpha);
     }
 
     /** Rebuilds the three fonts when the custom font changes or is switched on or off. */
     private void refreshFonts() {
         OverlaySettings display = plugin.display();
         FontType custom = display.useCustomOverlayFont ? display.overlayFont : null;
-        String key = custom == null ? "native"
-            : custom.getFamily() + "|" + custom.getSize() + "|" + custom.isBold() + "|" + custom.isItalic();
-        if (key.equals(fontKey)) return;
-        fontKey = key;
+        if (custom == currentFont) return;
+        currentFont = custom;
         Font[] fonts = fontsFor(custom);
         fontCurrent = fonts[0];
         fontNext = fonts[1];
@@ -359,14 +350,14 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             Font base = custom.getFont();
             return new Font[]{base.deriveFont(base.getStyle() | Font.BOLD), base, base};
         }
-        return new Font[]{FontManager.getRunescapeBoldFont(), FontManager.getRunescapeFont(), FontManager.getRunescapeSmallFont()};
+        return new Font[]{getRunescapeBoldFont(), getRunescapeFont(), getRunescapeSmallFont()};
     }
 
     /** Blends a colour toward white — the derived "about to end" shade of the accent. */
     private static Color lighten(Color colour, float factor) {
-        return new Color(colour.getRed() + Math.round((255 - colour.getRed()) * factor),
-            colour.getGreen() + Math.round((255 - colour.getGreen()) * factor),
-            colour.getBlue() + Math.round((255 - colour.getBlue()) * factor));
+        return new Color(colour.getRed() + round((255 - colour.getRed()) * factor),
+            colour.getGreen() + round((255 - colour.getGreen()) * factor),
+            colour.getBlue() + round((255 - colour.getBlue()) * factor));
     }
 
     /**
@@ -385,25 +376,25 @@ public class RouteDirectionsOverlay extends OverlayPanel {
 
         graphics.setFont(fontCurrent);
         graphics.setColor(Color.BLACK);
-        graphics.drawString("GPS", px + Math.round(14 * s), py + Math.round(12 * s));
+        graphics.drawString("GPS", px + round(14 * s), py + round(12 * s));
         graphics.setColor(Color.WHITE);
-        graphics.drawString("GPS", px + Math.round(13 * s), py + Math.round(11 * s));
+        graphics.drawString("GPS", px + round(13 * s), py + round(11 * s));
 
         // Accent rule under the header row.
-        graphics.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 170));
-        graphics.drawLine(4, py + Math.round(15 * s), panelSize.width - 4, py + Math.round(15 * s));
+        graphics.setColor(colorWithAlpha(accent, 170));
+        graphics.drawLine(4, py + round(15 * s), panelSize.width - 4, py + round(15 * s));
     }
 
     /** Location pin: round head with a tail, hollow centre, 9 x 13 at scale 1. */
     static void drawPinGlyph(Graphics2D graphics, int px, int py, float s, Color accent) {
         graphics.setColor(accent);
-        graphics.fillOval(px, py, Math.round(9 * s), Math.round(9 * s));
-        var tail = new Polygon(new int[]{px + Math.round(1 * s), px + Math.round(8 * s), px + Math.round(4 * s)},
-            new int[]{py + Math.round(7 * s), py + Math.round(7 * s), py + Math.round(13 * s)},
+        graphics.fillOval(px, py, round(9 * s), round(9 * s));
+        var tail = new Polygon(new int[]{px + round(1 * s), px + round(8 * s), px + round(4 * s)},
+            new int[]{py + round(7 * s), py + round(7 * s), py + round(13 * s)},
             3);
         graphics.fillPolygon(tail);
         graphics.setColor(new Color(0x101010));
-        graphics.fillOval(px + Math.round(3 * s), py + Math.round(3 * s), Math.round(3 * s), Math.round(3 * s));
+        graphics.fillOval(px + round(3 * s), py + round(3 * s), round(3 * s), round(3 * s));
     }
 
     /**
@@ -412,15 +403,15 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      */
     static void drawBankGlyph(Graphics2D graphics, int px, int py, float s, Color accent) {
         graphics.setColor(accent);
-        int width = Math.round(10 * s);
-        graphics.fillPolygon(new Polygon(new int[]{px, px + width, px + Math.round(5 * s)},
-            new int[]{py + Math.round(4 * s), py + Math.round(4 * s), py},
+        int width = round(10 * s);
+        graphics.fillPolygon(new Polygon(new int[]{px, px + width, px + round(5 * s)},
+            new int[]{py + round(4 * s), py + round(4 * s), py},
             3));
-        graphics.fillRect(px, py + Math.round(4 * s), width, Math.max(1, Math.round(1 * s)));
-        int columnWidth = Math.max(1, Math.round(2 * s));
+        graphics.fillRect(px, py + round(4 * s), width, max(1, round(1 * s)));
+        int columnWidth = max(1, round(2 * s));
         for (int i = 0; i < 3; i++)
-            graphics.fillRect(px + Math.round((1 + 3 * i) * s), py + Math.round(5 * s), columnWidth, Math.round(6 * s));
-        graphics.fillRect(px, py + Math.round(11 * s), width, Math.max(1, Math.round(2 * s)));
+            graphics.fillRect(px + round((1 + 3 * i) * s), py + round(5 * s), columnWidth, round(6 * s));
+        graphics.fillRect(px, py + round(11 * s), width, max(1, round(2 * s)));
     }
 
     /**
@@ -432,8 +423,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // leading) don't match their visual size, which kept mis-centring the text in the pill.
         var layout = new TextLayout(etaText, fontOther, graphics.getFontRenderContext());
         Rectangle2D bounds = layout.getBounds();
-        int width = (int) Math.ceil(bounds.getWidth()) + 12;
-        int height = (int) Math.ceil(bounds.getHeight()) + 8;
+        int width = (int) ceil(bounds.getWidth()) + 12;
+        int height = (int) ceil(bounds.getHeight()) + 8;
         // Right edge pinned just inside the panel corner; the pill grows leftward as the countdown's
         // text widens. No overhang: with the overlay snapped to the screen edge, an overhanging pill
         // gets clipped and its text looks misaligned.
@@ -505,13 +496,15 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * through, not opening. Out-of-scene doors keep the "Open" default — regular doors shut
      * themselves, so closed is the safe assumption until the door is visible.
      */
-    private String doorStepText(RouteOption route, RouteDirections.Step step) {
-        List<PathStep> path = route.getPath();
-        if (step.getStartIndex() < 0 || step.getEndIndex() >= path.size()) return step.getText();
-        ClosedDoors.Door door = ClosedDoors.doorBetween(path.get(step.getStartIndex()).getPackedPosition(),
-            path.get(step.getEndIndex()).getPackedPosition());
+    private String doorStepText(RouteOption route, Step step) {
+        ClosedDoors.Door door = stepDoor(route.getPath(), step);
         if (door != null && ClosedDoors.state(client, door) == ClosedDoors.State.OPEN) return "Go through " + door.name;
         return step.getText();
+    }
+
+    private static ClosedDoors.Door stepDoor(List<PathStep> path, Step step) {
+        if (step.getStartIndex() < 0 || step.getEndIndex() >= path.size()) return null;
+        return ClosedDoors.doorBetween(path.get(step.getStartIndex()).getPackedPosition(), path.get(step.getEndIndex()).getPackedPosition());
     }
 
     /**
@@ -519,11 +512,11 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * span. Only meaningful for longer spans — short steps (a teleport edge) flip states quickly
      * anyway.
      */
-    private boolean nearEnd(RouteDirections.Step step) {
+    private boolean nearEnd(Step step) {
         int span = step.getEndIndex() - step.getStartIndex();
         if (span < 8) return false;
         int remaining = step.getEndIndex() - reachedIndex;
-        return remaining <= Math.max(3, span / 5);
+        return remaining <= max(3, span / 5);
     }
 
     /**
@@ -586,7 +579,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     }
 
     private void startArrival(long now, long elapsedMillis) {
-        arrivalElapsedMillis = Math.max(0, elapsedMillis);
+        arrivalElapsedMillis = max(0, elapsedMillis);
         arrivalShowing = true;
         arrivalUntilMillis = plugin.display().arrivalAutoDismiss ? now + plugin.display().arrivalDismissSeconds * 1000L : Long.MAX_VALUE;
     }
@@ -598,7 +591,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * route time from it). No same-plane tile at all (e.g. an off-route dungeon detour) freezes the
      * estimate.
      */
-    void updateProgress(RouteOption route, List<RouteDirections.Step> steps, long now) {
+    void updateProgress(RouteOption route, List<Step> steps, long now) {
         List<PathStep> path = route.getPath();
         if (route != progressRoute) {
             progressRoute = route;
@@ -612,16 +605,16 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // tracker froze the moment the player boarded. UNDEFINED transients (view swaps)
         // simply skip this frame's update.
         int playerPacked = plugin.getPlayerLocation();
-        if (playerPacked == WorldPointUtil.UNDEFINED) return;
+        if (playerPacked == UNDEFINED) return;
         int playerPlane = unpackWorldPlane(playerPacked);
 
         // Rolling speed estimate (tiles/second): faster than any running player means a transport is
         // carrying us — freeze the estimate until we land instead of scoring transient positions.
         // The house is a virtual graph tile. Neither entering nor leaving it measures travel speed.
         boolean houseTransition = (playerPacked == PlayerOwnedHouse.LANDING) != (speedSamplePosition == PlayerOwnedHouse.LANDING);
-        if (houseTransition || speedSamplePosition == WorldPointUtil.UNDEFINED || now - speedSampleAt >= SPEED_SAMPLE_MILLIS) {
+        if (houseTransition || speedSamplePosition == UNDEFINED || now - speedSampleAt >= SPEED_SAMPLE_MILLIS) {
             if (houseTransition) speedTilesPerSecond = 0;
-            else if (speedSamplePosition != WorldPointUtil.UNDEFINED && now > speedSampleAt) {
+            else if (speedSamplePosition != UNDEFINED && now > speedSampleAt) {
                 // A plane change between samples reads as a big move (stairs/teleports).
                 int moved = unpackWorldPlane(speedSamplePosition) == playerPlane ? distanceBetween(speedSamplePosition, playerPacked)
                     : NEAR_DISTANCE * 2;
@@ -642,21 +635,21 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             // still only advances on landing — and mid-flight never counts as standing on the
             // path, so a ride passing over the destination can't stamp an arrival.
             lastSelectionDistance = Integer.MAX_VALUE;
-            RouteDirections.Step ride = currentStep(plugin.getRouteDirections(route));
+            Step ride = currentStep(steps);
             // Aboard, the ride is found by GEOMETRY: boarding happens from range, so the
             // boarding node may never have been stood on — currentStep would stay the walk
             // leg forever, freezing the list at "Walk" and never stamping the arrival. The
             // sail step whose cached track passes nearest the boat is the active one; being
             // aboard also means everything before its departure node is done.
             if (aboard()) {
-                RouteDirections.Step sail = activeSailRide(route, plugin.getRouteDirections(route), playerPacked);
+                Step sail = activeSailRide(route, steps, playerPacked);
                 if (sail != null) {
                     ride = sail;
-                    reachedIndex = Math.max(reachedIndex, sail.getStartIndex());
+                    reachedIndex = max(reachedIndex, sail.getStartIndex());
                 }
             }
             if (ride != null && ride.isTransport()) {
-                int origin = path.get(Math.max(0, ride.getStartIndex())).getPackedPosition();
+                int origin = path.get(max(0, ride.getStartIndex())).getPackedPosition();
                 int destination = path.get(ride.getEndIndex()).getPackedPosition();
                 // Sailing rides follow a CURVED track: the embarked world position scores
                 // directly against the leg's own waypoints (no walls at sea, so straight-line
@@ -670,11 +663,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 // at an obstacle-rich port, and the stamp must not depend on a cache.
                 if (sailingRide && distanceBetween(playerPacked, destination)
                     <= SEA_NEAR_DISTANCE) {
-                    reachedIndex = Math.max(reachedIndex, ride.getEndIndex());
-                    liveRemainingTicks = remainingTicksAt[ride.getEndIndex()];
-                    // The completion banner gates on selection distance ZERO — a land-selector
-                    // concept the riding branch pins to MAX_VALUE. Sea arrival IS selection.
-                    lastSelectionDistance = 0;
+                    finishSail(ride);
                     return;
                 }
                 int[] track = sailingRide ? SailingSea.seaPath(origin, destination) : null;
@@ -690,11 +679,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                     }
                     // Last FEW waypoints, not the literal last: waypoints are decimated
                     // (every 3rd tile) and the hull parks short of the pin.
-                    if (nearest >= track.length - 3 || distanceBetween(playerPacked, destination) <= SEA_NEAR_DISTANCE) {
-                        reachedIndex = Math.max(reachedIndex, ride.getEndIndex());
-                        liveRemainingTicks = remainingTicksAt[ride.getEndIndex()];
-                        lastSelectionDistance = 0;
-                    }
+                    if (nearest >= track.length - 3) finishSail(ride);
                     else {
                         double completed = nearest / (double) (track.length - 1);
                         liveRemainingTicks = remainingTicksAt[ride.getEndIndex()] + rideTicks(ride) * (1 - completed);
@@ -703,8 +688,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 else if (unpackWorldPlane(destination) == playerPlane) {
                     double total = distanceBetween(origin, destination);
                     if (total > 4) {
-                        double completed = Math.min(1, 1 - distanceBetween(playerPacked, destination) / total);
-                        liveRemainingTicks = remainingTicksAt[ride.getEndIndex()] + rideTicks(ride) * (1 - Math.max(0, completed));
+                        double completed = min(1, 1 - distanceBetween(playerPacked, destination) / total);
+                        liveRemainingTicks = remainingTicksAt[ride.getEndIndex()] + rideTicks(ride) * (1 - max(0, completed));
                     }
                 }
             }
@@ -752,7 +737,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             if (next.getWaitTicks() > 0) {
                 // The in-game cooldown keeps running while stationary, or while choosing a different route.
                 remainingWaitTicks = TravelCooldowns.remainingTicks(next.getTransport(), client::getVarpValue, now);
-                liveRemainingTicks += Math.max(0, remainingWaitTicks - selection.distance / 2.0) - next.getWaitTicks();
+                liveRemainingTicks += max(0, remainingWaitTicks - selection.distance / 2.0) - next.getWaitTicks();
             }
         }
         lastSelectionDistance = selection.distance;
@@ -763,12 +748,11 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * condition for arrival: a small ETA behind a still-closed (or unverified) door is not
      * an arrival.
      */
-    private boolean lastLegClear(RouteOption route, List<RouteDirections.Step> steps) {
+    private boolean lastLegClear(RouteOption route, List<Step> steps) {
         List<PathStep> path = route.getPath();
         for (var step : steps) {
-            if (!step.isDoor() || step.getEndIndex() <= reachedIndex || step.getEndIndex() >= path.size()) continue;
-            ClosedDoors.Door door = ClosedDoors.doorBetween(path.get(step.getStartIndex()).getPackedPosition(),
-                path.get(step.getEndIndex()).getPackedPosition());
+            if (!step.isDoor() || step.getEndIndex() <= reachedIndex) continue;
+            ClosedDoors.Door door = stepDoor(path, step);
             if (door != null && ClosedDoors.state(client, door) != ClosedDoors.State.OPEN) return false;
         }
         return true;
@@ -787,11 +771,14 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     /**
      * The step the player is currently executing: the first whose span isn't finished.
      */
-    RouteDirections.Step currentStep(List<RouteDirections.Step> steps) {
-        for (var step : steps) {
-            if (!finished(step)) return step;
-        }
-        return steps.isEmpty() ? null : steps.get(steps.size() - 1);
+    Step currentStep(List<Step> steps) {
+        return steps.isEmpty() ? null : steps.get(currentStepIndex(steps));
+    }
+
+    private int currentStepIndex(List<Step> steps) {
+        for (int i = 0; i < steps.size(); i++)
+            if (!finished(steps.get(i))) return i;
+        return steps.size() - 1;
     }
 
     /**
@@ -799,42 +786,40 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * half of a sailing leg, which shares its node with the walk that leads there: standing on
      * the dock is not boarding, only the BOARDED varbit finishes it.
      */
-    private boolean finished(RouteDirections.Step step) {
+    private boolean finished(Step step) {
         if (step.getEndIndex() > reachedIndex) return false;
         if (step.isWait() && step.getStartIndex() == reachedIndex) return remainingWaitTicks == 0;
         return !step.isEmbark() || aboard();
+    }
+
+    private void finishSail(Step ride) {
+        reachedIndex = max(reachedIndex, ride.getEndIndex());
+        liveRemainingTicks = remainingTicksAt[ride.getEndIndex()];
+        // Sea arrival counts as standing on the selected endpoint for the arrival banner.
+        lastSelectionDistance = 0;
     }
 
     /**
      * The sailing ride step whose cached sea track passes nearest the aboard player (within
      * 30 tiles), or null: multiple sail legs in one route disambiguate by geometry.
      */
-    private RouteDirections.Step activeSailRide(RouteOption route, List<RouteDirections.Step> steps, int playerPacked) {
+    private Step activeSailRide(RouteOption route, List<Step> steps, int playerPacked) {
         List<PathStep> path = route.getPath();
-        RouteDirections.Step best = null;
+        Step best = null;
         int bestDistance = 30;
         for (var step : steps) {
             if (!step.isTransport() || step.getEndIndex() >= path.size() || !route.sailingJumpDepartures().contains(step.getStartIndex()))
                 continue;
-            int origin = path.get(Math.max(0, step.getStartIndex())).getPackedPosition();
+            int origin = path.get(max(0, step.getStartIndex())).getPackedPosition();
             int destination = path.get(step.getEndIndex()).getPackedPosition();
             int[] track = SailingSea.seaPath(origin, destination);
-            if (track == null) {
-                // Track cache just invalidated (the live learner clears it precisely at
-                // obstacle-rich ports — i.e. at ARRIVAL): endpoints still identify the leg.
-                int d = Math.min(distanceBetween(playerPacked, origin), distanceBetween(playerPacked, destination));
-                if (d < bestDistance) {
-                    bestDistance = d;
-                    best = step;
-                }
-                continue;
-            }
-            for (int waypoint : track) {
-                int d = distanceBetween(playerPacked, waypoint);
-                if (d < bestDistance) {
-                    bestDistance = d;
-                    best = step;
-                }
+            // If the sea track was invalidated while approaching a port, its endpoints still identify the leg.
+            int distance = Integer.MAX_VALUE;
+            if (track == null) distance = min(distanceBetween(playerPacked, origin), distanceBetween(playerPacked, destination));
+            else for (int waypoint : track) distance = min(distance, distanceBetween(playerPacked, waypoint));
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = step;
             }
         }
         return best;
@@ -850,26 +835,26 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * linear remainder of the step spanning the index. Index 0 holds the whole journey.
      */
     /** A ride's duration as the ETA table sees it, so mid-ride interpolation stays on the same line. */
-    private double rideTicks(RouteDirections.Step ride) {
+    private double rideTicks(Step ride) {
         int start = ride.startIn(remainingTicksAt.length);
         int end = ride.endIn(remainingTicksAt.length, start);
-        return Math.max(0, remainingTicksAt[start] - remainingTicksAt[end] - progressRoute.getPath().get(end).getWaitTicks());
+        return max(0, remainingTicksAt[start] - remainingTicksAt[end] - progressRoute.getPath().get(end).getWaitTicks());
     }
 
-    static double[] buildRemainingTicks(RouteOption route, List<RouteDirections.Step> steps) {
+    static double[] buildRemainingTicks(RouteOption route, List<Step> steps) {
         List<PathStep> path = route.getPath();
         int pathSize = path.size();
         if (RouteDirections.hasPathCosts(path)) {
             var exact = new double[pathSize];
             int end = path.get(pathSize - 1).getCost();
             for (int i = 0; i < pathSize; i++)
-                exact[i] = Math.max(0, end - path.get(i).getCost()) / (double) CostUnits.UNITS_PER_TICK;
+                exact[i] = max(0, end - path.get(i).getCost()) / (double) CostUnits.UNITS_PER_TICK;
             return exact;
         }
         var remaining = new double[pathSize];
         double after = 0;
         for (int s = steps.size() - 1; s >= 0; s--) {
-            RouteDirections.Step step = steps.get(s);
+            Step step = steps.get(s);
             int start = step.startIn(pathSize);
             int end = step.endIn(pathSize, start);
             if (step.isWait()) {
@@ -877,10 +862,10 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 remaining[start] = after;
                 continue;
             }
-            int span = Math.max(1, end - start);
+            int span = max(1, end - start);
             for (int i = end; i >= start; i--) {
                 double throughStep = step.getTicks() * ((end - i) / (double) span);
-                remaining[i] = Math.max(remaining[i], after + throughStep);
+                remaining[i] = max(remaining[i], after + throughStep);
             }
             after += step.getTicks();
         }

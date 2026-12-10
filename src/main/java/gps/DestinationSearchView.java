@@ -1,6 +1,7 @@
 package gps;
 
-import java.awt.*;
+import gps.Destinations.Entry;
+import gps.Destinations.NearestOption;
 import java.awt.*;
 import java.awt.event.*;
 import java.util.*;
@@ -8,17 +9,14 @@ import java.util.List;
 import java.util.regex.*;
 import javax.swing.*;
 import javax.swing.border.*;
-import javax.swing.event.*;
-import net.runelite.client.ui.*;
 import net.runelite.client.ui.components.*;
 
-import static gps.PanelWidgets.BANNER_INFO_ACCENT;
-import static gps.PanelWidgets.control;
-import static gps.PanelWidgets.fullWidth;
-import static gps.PanelWidgets.innerTextField;
-import static gps.PanelWidgets.sectionLabel;
-import static gps.PanelWidgets.subtleButton;
-import static gps.PanelWidgets.verticallyCentered;
+import static net.runelite.client.ui.FontManager.*;
+import static net.runelite.client.ui.ColorScheme.*;
+import static gps.WorldPointUtil.*;
+import static gps.PanelWidgets.*;
+import static gps.RouteIcons.*;
+import static gps.RouteIcons.Glyph.*;
 
 /**
  * The "Go to" destination search (panel series P1, out of the panel class): type a place or
@@ -42,21 +40,21 @@ final class DestinationSearchView extends JPanel {
 
     private final ShortestPathPlugin plugin;
     private final IconTextField searchField = new IconTextField();
-    private final JPanel results = new JPanel();
+    private final JPanel results = column(DARKER_GRAY_COLOR);
     // The search results float over the panel in a non-focusable popup anchored under the search
     // field (autocomplete-style).
-    private final JPopupMenu popup = new JPopupMenu();
+    private final JPopupMenu popup = darkMenu();
     // The name-search index (places + dungeons + minigames), built once the transport data is
     // available: it is session-static, so caching avoids rescanning transports on every keystroke.
-    private List<Destinations.Entry> index;
+    private List<Entry> index;
     // The currently-shown search result rows and their entries (parallel), plus the keyboard-
     // selected index into them (-1 = none). Up/Down move it, Enter picks it; mouse hover keeps it
     // in sync so both input methods share one highlight.
     private final List<JPanel> resultRows = new ArrayList<>();
-    private final List<Destinations.Entry> resultEntries = new ArrayList<>();
+    private final List<Entry> resultEntries = new ArrayList<>();
     private int selectedResult = -1;
     // The inline favourite editor.
-    private final JPanel favoriteEditor = new JPanel();
+    private final JPanel favoriteEditor = column(DARK_GRAY_COLOR);
     private final JTextField favoriteLabelInput = new JTextField();
     private final JTextField favoritePositionInput = new JTextField();
     private final JLabel favoriteError = new JLabel();
@@ -64,16 +62,14 @@ final class DestinationSearchView extends JPanel {
     DestinationSearchView(ShortestPathPlugin plugin) {
         this.plugin = plugin;
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-        setBackground(ColorScheme.DARK_GRAY_COLOR);
-        setBorder(new EmptyBorder(10, 0, 0, 0));
+        setBackground(DARK_GRAY_COLOR);
+        pad(this, 10, 0, 0, 0);
 
         // Header: the section label plus the favourite-saving heart on the right.
-        var header = new JPanel(new BorderLayout());
-        header.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        header.setAlignmentX(LEFT_ALIGNMENT);
+        var header = panel(new BorderLayout(), DARK_GRAY_COLOR);
         header.add(sectionLabel("Go to a place"), BorderLayout.CENTER);
-        var saveFavorite = new IconActionLabel(RouteIcons.FAVORITE, RouteIcons.FAVORITE_HOVER,
-            "Save a favourite position with a label (your current tile, or any coordinates)",
+        var saveFavorite = new IconActionLabel(FAVORITE.icon, FAVORITE_HOVER.icon,
+            sidebarText("favoritePosition"),
             this::toggleFavoriteEditor);
         header.add(verticallyCentered(control(saveFavorite)), BorderLayout.EAST);
 
@@ -85,13 +81,9 @@ final class DestinationSearchView extends JPanel {
         buildSearchField();
         add(searchField);
 
-        results.setLayout(new BoxLayout(results, BoxLayout.Y_AXIS));
-        results.setBackground(ColorScheme.DARKER_GRAY_COLOR);
         // Hosted in a floating popup under the search field, NOT in the panel flow. Non-focusable
         // so typing stays in the search field while the popup is showing.
         popup.setFocusable(false);
-        popup.setBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR));
-        popup.setBackground(ColorScheme.DARKER_GRAY_COLOR);
         popup.setLayout(new BorderLayout());
         popup.add(results, BorderLayout.CENTER);
 
@@ -125,12 +117,12 @@ final class DestinationSearchView extends JPanel {
      */
     static int parseCoordinateQuery(String query) {
         Matcher matcher = COORDINATE_QUERY.matcher(query);
-        if (!matcher.matches()) return WorldPointUtil.UNDEFINED;
+        if (!matcher.matches()) return UNDEFINED;
         int x = Integer.parseInt(matcher.group(1));
         int y = Integer.parseInt(matcher.group(2));
         int plane = matcher.group(3) != null ? Integer.parseInt(matcher.group(3)) : 0;
-        if (x > 4600 || y > 12900) return WorldPointUtil.UNDEFINED;
-        return WorldPointUtil.packWorldPoint(x, y, plane);
+        if (x > 4600 || y > 12900) return UNDEFINED;
+        return packWorldPoint(x, y, plane);
     }
 
     /**
@@ -139,9 +131,9 @@ final class DestinationSearchView extends JPanel {
      * breaks ties within a tier, or the name when the player's position is unknown; at most
      * {@link #MAX_DESTINATION_RESULTS}.
      */
-    static List<Destinations.Entry> rank(List<Destinations.Entry> pool, String query, int player) {
-        List<Destinations.Entry> matches = new ArrayList<>();
-        Map<Destinations.Entry, Integer> scores = new HashMap<>();
+    static List<Entry> rank(List<Entry> pool, String query, int player) {
+        List<Entry> matches = new ArrayList<>();
+        Map<Entry, Integer> scores = new HashMap<>();
         for (var entry : pool) {
             int score = SearchMatcher.score(entry.name, query);
             if (score > 0) {
@@ -149,9 +141,9 @@ final class DestinationSearchView extends JPanel {
                 scores.put(entry, score);
             }
         }
-        Comparator<Destinations.Entry> byScore = Comparator.comparingInt(e -> -scores.getOrDefault(e, 0));
-        if (player != WorldPointUtil.UNDEFINED)
-            matches.sort(byScore.thenComparingInt(e -> WorldPointUtil.distanceBetween(player, e.packedPosition)));
+        Comparator<Entry> byScore = Comparator.comparingInt(e -> -scores.getOrDefault(e, 0));
+        if (player != UNDEFINED)
+            matches.sort(byScore.thenComparingInt(e -> distanceBetween(player, e.packedPosition)));
         else matches.sort(byScore.thenComparing(e -> e.name));
         return matches.size() > MAX_DESTINATION_RESULTS ? matches.subList(0, MAX_DESTINATION_RESULTS) : matches;
     }
@@ -166,42 +158,35 @@ final class DestinationSearchView extends JPanel {
             }
         };
         for (var field : new JTextField[]{favoriteLabelInput, favoritePositionInput}) {
-            field.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+            field.setBackground(DARKER_GRAY_COLOR);
             field.setForeground(Color.WHITE);
             field.setCaretColor(Color.WHITE);
-            field.setFont(FontManager.getRunescapeSmallFont());
+            field.setFont(getRunescapeSmallFont());
             field.addActionListener(e -> attemptSaveFavorite());
             field.addKeyListener(escapeCloses);
         }
-        favoriteLabelInput.setToolTipText("The favourite's name, shown in search results");
-        favoritePositionInput.setToolTipText("<html>Where it is: \"3221 3218\", \"3221,3218,1\" or"
-            + " \"3221, 3218 0\".<br>Empty = your current tile.</html>");
+        favoriteLabelInput.setToolTipText(sidebarText("favoriteName"));
+        favoritePositionInput.setToolTipText(sidebarText("coordinates"));
         var favoriteSave = new JButton("Save");
         favoriteSave.setMargin(new Insets(2, 8, 2, 8));
-        favoriteSave.setFont(FontManager.getRunescapeSmallFont());
+        favoriteSave.setFont(getRunescapeSmallFont());
         favoriteSave.addActionListener(e -> attemptSaveFavorite());
-        var positionRow = new JPanel(new BorderLayout(4, 0));
-        positionRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        var positionRow = panel(new BorderLayout(4, 0), DARK_GRAY_COLOR);
         positionRow.add(favoritePositionInput, BorderLayout.CENTER);
         positionRow.add(favoriteSave, BorderLayout.EAST);
-        favoriteError.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
-        favoriteError.setFont(FontManager.getRunescapeSmallFont());
+        favoriteError.setForeground(PROGRESS_ERROR_COLOR);
+        favoriteError.setFont(getRunescapeSmallFont());
         favoriteError.setVisible(false);
-        favoriteEditor.setLayout(new BoxLayout(favoriteEditor, BoxLayout.Y_AXIS));
-        favoriteEditor.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        favoriteEditor.setBorder(new EmptyBorder(0, 0, 6, 0));
+        pad(favoriteEditor, 0, 0, 6, 0);
         favoriteEditor.setAlignmentX(LEFT_ALIGNMENT);
         favoriteError.setAlignmentX(LEFT_ALIGNMENT);
         // Title row: the section label plus a red cross to close (the heart also toggles, Esc too).
-        var titleRow = new JPanel(new BorderLayout());
-        titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        titleRow.setAlignmentX(LEFT_ALIGNMENT);
+        var titleRow = panel(new BorderLayout(), DARK_GRAY_COLOR);
         titleRow.add(sectionLabel("Save a favourite"), BorderLayout.CENTER);
-        var close = new IconActionLabel(RouteIcons.CROSS_RED, RouteIcons.CROSS_RED_HOVER,
+        var close = new IconActionLabel(CROSS_RED.icon, CROSS_RED_HOVER.icon,
             "Close without saving", () -> favoriteEditor.setVisible(false));
         titleRow.add(verticallyCentered(control(close)), BorderLayout.EAST);
-        titleRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, titleRow.getPreferredSize().height));
-        favoriteEditor.add(titleRow);
+        favoriteEditor.add(fullWidth(titleRow));
         favoriteEditor.add(favoriteFieldRow("Name", favoriteLabelInput));
         favoriteEditor.add(Box.createVerticalStrut(3));
         favoriteEditor.add(favoriteFieldRow("At", positionRow));
@@ -211,10 +196,9 @@ final class DestinationSearchView extends JPanel {
 
     private void buildSearchField() {
         searchField.setIcon(IconTextField.Icon.SEARCH);
-        searchField.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        searchField.setHoverBackgroundColor(ColorScheme.DARK_GRAY_HOVER_COLOR);
-        searchField.setToolTipText("Search places, dungeons and minigames by name,"
-            + " or type coordinates (\"3221, 3218\", optional plane: \"3221 3218 1\")");
+        searchField.setBackground(DARKER_GRAY_COLOR);
+        searchField.setHoverBackgroundColor(DARK_GRAY_HOVER_COLOR);
+        searchField.setToolTipText(sidebarText("search"));
         // Taller than the default field height for an easier click target and more presence: it
         // is the section's primary control.
         int searchHeight = 32;
@@ -222,19 +206,7 @@ final class DestinationSearchView extends JPanel {
         searchField.setMinimumSize(new Dimension(0, searchHeight));
         searchField.setMaximumSize(new Dimension(Integer.MAX_VALUE, searchHeight));
         searchField.setAlignmentX(LEFT_ALIGNMENT);
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) {
-                renderResults();
-            }
-
-            @Override public void removeUpdate(DocumentEvent e) {
-                renderResults();
-            }
-
-            @Override public void changedUpdate(DocumentEvent e) {
-                renderResults();
-            }
-        });
+        onTextChanged(searchField.getDocument(), this::renderResults);
         // Clicking into the empty box offers the recent searches; IconTextField does not expose its
         // inner text field, so find it in the component tree to hear focus.
         JTextField inner = innerTextField(searchField);
@@ -250,27 +222,16 @@ final class DestinationSearchView extends JPanel {
             @Override public void keyPressed(KeyEvent e) {
                 if (!popup.isVisible()) return;
                 switch (e.getKeyCode()) {
-                    case KeyEvent.VK_DOWN:
-                        moveSelection(1);
-                        e.consume();
-                        break;
-                    case KeyEvent.VK_UP:
-                        moveSelection(-1);
-                        e.consume();
-                        break;
+                    case KeyEvent.VK_DOWN: moveSelection(1); break;
+                    case KeyEvent.VK_UP: moveSelection(-1); break;
                     case KeyEvent.VK_ENTER:
-                        if (selectedResult >= 0 && selectedResult < resultEntries.size()) {
-                            selectEntry(resultEntries.get(selectedResult));
-                            e.consume();
-                        }
+                        if (selectedResult < 0 || selectedResult >= resultEntries.size()) return;
+                        selectEntry(resultEntries.get(selectedResult));
                         break;
-                    case KeyEvent.VK_ESCAPE:
-                        popup.setVisible(false);
-                        e.consume();
-                        break;
-                    default:
-                        break;
+                    case KeyEvent.VK_ESCAPE: popup.setVisible(false); break;
+                    default: return;
                 }
+                e.consume();
             }
         });
     }
@@ -281,19 +242,16 @@ final class DestinationSearchView extends JPanel {
      * search box above, the section's primary control.
      */
     private JPanel buildNearestRow() {
-        var row = new JPanel(new BorderLayout(4, 0));
-        row.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        row.setBorder(new EmptyBorder(4, 0, 0, 0));
-        row.setAlignmentX(LEFT_ALIGNMENT);
+        var row = panel(new BorderLayout(4, 0), DARK_GRAY_COLOR);
+        pad(row, 4, 0, 0, 0);
 
         JButton menuButton = subtleButton(new JButton("Find nearest…"));
         menuButton.setHorizontalAlignment(SwingConstants.CENTER);
-        menuButton.setToolTipText("Route to the nearest altar / water source / furnace / … using available teleports");
+        menuButton.setToolTipText(sidebarText("nearest"));
         menuButton.addActionListener(e -> showNearestMenu(menuButton));
         row.add(menuButton, BorderLayout.CENTER);
 
-        var quick = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
-        quick.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        var quick = panel(new FlowLayout(FlowLayout.LEADING, 4, 0), DARK_GRAY_COLOR);
         JButton bank = nearestQuickButton("bank");
         bankButton = bank;
         if (bank != null) quick.add(bank);
@@ -301,8 +259,7 @@ final class DestinationSearchView extends JPanel {
         if (bankAndBack != null) quick.add(bankAndBack);
         row.add(quick, BorderLayout.EAST);
 
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
-        return row;
+        return fullWidth(row);
     }
 
     /**
@@ -314,7 +271,7 @@ final class DestinationSearchView extends JPanel {
     void showBankStop(boolean addsStop) {
         if (bankButton == null || addsStop == bankButtonAddsStop) return;
         bankButtonAddsStop = addsStop;
-        bankButton.setIcon(RouteIcons.bankButtonIcon(addsStop));
+        bankButton.setIcon(bankButtonIcon(addsStop));
         bankButton.setToolTipText(BankDetour.bankButtonTooltip(addsStop));
     }
 
@@ -322,7 +279,7 @@ final class DestinationSearchView extends JPanel {
     private JButton nearestQuickButton(String optionId) {
         for (var option : Destinations.NEAREST_OPTIONS) {
             if (option.id.equals(optionId)) {
-                JButton button = subtleButton(new JButton(RouteIcons.destinationIcon(option.id)));
+                JButton button = subtleButton(new JButton(destinationIcon(option.id)));
                 button.setToolTipText("Nearest " + option.label.toLowerCase(Locale.ROOT));
                 button.addActionListener(e -> runNearestOption(option));
                 return button;
@@ -332,20 +289,16 @@ final class DestinationSearchView extends JPanel {
     }
 
     /** Runs one nearest-X option, shared by the menu items and the quick buttons (see DestinationController.goToNearest). */
-    private void runNearestOption(Destinations.NearestOption option) {
+    private void runNearestOption(NearestOption option) {
         plugin.goToNearest(option);
         searchField.setText("");
     }
 
     private void showNearestMenu(JComponent anchor) {
-        var menu = new JPopupMenu();
-        menu.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        menu.setBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR));
+        var menu = darkMenu();
         for (var option : Destinations.NEAREST_OPTIONS) {
-            var item = new JMenuItem(option.label, RouteIcons.destinationIcon(option.id));
-            item.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-            item.setForeground(Color.WHITE);
-            item.setFont(FontManager.getRunescapeSmallFont());
+            var item = new JMenuItem(option.label, destinationIcon(option.id));
+            styleMenuItem(item);
             item.setIconTextGap(6);
             item.addActionListener(e -> runNearestOption(option));
             menu.add(item);
@@ -354,10 +307,10 @@ final class DestinationSearchView extends JPanel {
     }
 
     /** The cached name-search index; (re)built only once the transport data is available. */
-    private List<Destinations.Entry> index() {
-        List<Destinations.Entry> cached = index;
+    private List<Entry> index() {
+        List<Entry> cached = index;
         if (cached != null) return cached;
-        List<Destinations.Entry> built = Destinations.searchable(plugin.getTransports());
+        List<Entry> built = Destinations.searchable(plugin.getTransports());
         if (plugin.getTransports() != null) index = built;
         return built;
     }
@@ -372,8 +325,8 @@ final class DestinationSearchView extends JPanel {
         if (query.isEmpty()) {
             // An empty box offers the saved favourites and the recent selections instead of hiding:
             // reopening a frequent destination without retyping it.
-            List<Destinations.Entry> favorites = plugin.getFavoriteDestinations();
-            List<Destinations.Entry> history = plugin.getSearchHistory();
+            List<Entry> favorites = plugin.getFavoriteDestinations();
+            List<Entry> history = plugin.getSearchHistory();
             if (favorites.isEmpty() && history.isEmpty()) {
                 popup.setVisible(false);
                 return;
@@ -394,44 +347,40 @@ final class DestinationSearchView extends JPanel {
         // A typed coordinate pair ("3221, 3218", "3221 3218", optional plane "3221 3218 1") becomes
         // a direct route-to-tile result ahead of the name matches.
         int coordinate = parseCoordinateQuery(query);
-        if (coordinate != WorldPointUtil.UNDEFINED) {
-            int plane = WorldPointUtil.unpackWorldPlane(coordinate);
-            addResultRow(new Destinations.Entry("coordinates",
-                "Tile (" + WorldPointUtil.unpackWorldX(coordinate) + ", " + WorldPointUtil.unpackWorldY(coordinate)
+        if (coordinate != UNDEFINED) {
+            int plane = unpackWorldPlane(coordinate);
+            addResultRow(new Entry("coordinates",
+                "Tile (" + unpackWorldX(coordinate) + ", " + unpackWorldY(coordinate)
                     + (plane > 0 ? ", plane " + plane : "") + ")",
                 coordinate), player);
         }
 
         // "nearest altar", or a bare category word: the category's nearest-of row comes first.
-        Destinations.NearestOption nearest = Destinations.parseNearest(query);
+        NearestOption nearest = Destinations.parseNearest(query);
         if (nearest != null) {
             Set<Integer> tiles = Destinations.tilesForCategory(nearest.id, plugin.getTransports());
             if (!tiles.isEmpty()) {
                 String label = nearest.label;
-                addResultRow(new Destinations.Entry("bank_round_trip".equals(nearest.id) ? "bank" : nearest.id,
+                addResultRow(new Entry("bank_round_trip".equals(nearest.id) ? "bank" : nearest.id,
                     "Nearest " + Character.toLowerCase(label.charAt(0)) + label.substring(1),
-                    WorldPointUtil.UNDEFINED, tiles, nearest), player);
+                    UNDEFINED, tiles, nearest), player);
             }
         }
 
         // Fuzzy match, best first (see rank). Saved favourites are part of the pool, matched by
         // their label.
-        List<Destinations.Entry> pool = new ArrayList<>(plugin.getFavoriteDestinations());
+        List<Entry> pool = new ArrayList<>(plugin.getFavoriteDestinations());
         pool.addAll(index());
         for (var entry : rank(pool, query, player)) addResultRow(entry, player);
         if (resultEntries.isEmpty()) {
-            var none = new JLabel("No matching destination");
-            none.setForeground(Color.GRAY);
-            none.setFont(FontManager.getRunescapeSmallFont());
-            none.setBorder(new EmptyBorder(2, 4, 2, 4));
-            results.add(none);
+            results.add(resultsHeader("No matching destination"));
         }
         preselectFirstResult();
         showPopup();
     }
 
     /** Builds a result row, adds it to the popup and tracks it for keyboard navigation. */
-    private void addResultRow(Destinations.Entry entry, int player) {
+    private void addResultRow(Entry entry, int player) {
         JPanel row = destinationRow(entry, player);
         resultEntries.add(entry);
         resultRows.add(row);
@@ -440,21 +389,16 @@ final class DestinationSearchView extends JPanel {
 
     /** A small grey group header inside the results popup ("Favourites", "Recent searches"). */
     private static JLabel resultsHeader(String text) {
-        var header = new JLabel(text);
-        header.setForeground(Color.GRAY);
-        header.setFont(FontManager.getRunescapeSmallFont());
-        header.setBorder(new EmptyBorder(2, 4, 2, 4));
+        var header = smallLabel(text, Color.GRAY);
+        pad(header, 2, 4, 2, 4);
         return header;
     }
 
     /** A small captioned row for the favourite editor (caption west, component center). */
     private static JPanel favoriteFieldRow(String caption, Component component) {
-        var row = new JPanel(new BorderLayout(6, 0));
-        row.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        var row = panel(new BorderLayout(6, 0), DARK_GRAY_COLOR);
         row.setAlignmentX(LEFT_ALIGNMENT);
-        var label = new JLabel(caption);
-        label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-        label.setFont(FontManager.getRunescapeSmallFont());
+        var label = smallLabel(caption, LIGHT_GRAY_COLOR);
         label.setPreferredSize(new Dimension(34, label.getPreferredSize().height));
         row.add(label, BorderLayout.WEST);
         row.add(component, BorderLayout.CENTER);
@@ -470,9 +414,9 @@ final class DestinationSearchView extends JPanel {
         }
         int player = plugin.getLastKnownPlayerLocation();
         String prefill = "";
-        if (player != WorldPointUtil.UNDEFINED) {
-            int plane = WorldPointUtil.unpackWorldPlane(player);
-            prefill = WorldPointUtil.unpackWorldX(player) + " " + WorldPointUtil.unpackWorldY(player) + (plane > 0 ? " " + plane : "");
+        if (player != UNDEFINED) {
+            int plane = unpackWorldPlane(player);
+            prefill = unpackWorldX(player) + " " + unpackWorldY(player) + (plane > 0 ? " " + plane : "");
         }
         favoriteLabelInput.setText("");
         favoritePositionInput.setText(prefill);
@@ -487,15 +431,15 @@ final class DestinationSearchView extends JPanel {
     private void attemptSaveFavorite() {
         String label = favoriteLabelInput.getText().trim();
         if (label.isEmpty()) {
-            favoriteInputError("Name the favourite: it is what search results show.");
+            favoriteInputError(sidebarText("missingName"));
             favoriteLabelInput.requestFocusInWindow();
             return;
         }
         String positionText = favoritePositionInput.getText().trim();
         int position = positionText.isEmpty() ? plugin.getLastKnownPlayerLocation() : parseCoordinateQuery(positionText);
-        if (position == WorldPointUtil.UNDEFINED) {
-            favoriteInputError(positionText.isEmpty() ? "No position: log in, or type coordinates (\"3221 3218\", optional plane)."
-                : "Not a coordinate: \"3221 3218\", \"3221,3218,1\" and \"3221, 3218 0\" all work.");
+        if (position == UNDEFINED) {
+            favoriteInputError(positionText.isEmpty() ? sidebarText("missingPosition")
+                : sidebarText("invalidPosition"));
             favoritePositionInput.requestFocusInWindow();
             return;
         }
@@ -521,7 +465,7 @@ final class DestinationSearchView extends JPanel {
         for (int i = 0; i < resultRows.size(); i++) {
             boolean selected = i == selectedResult;
             JPanel row = resultRows.get(i);
-            row.setBackground(selected ? RESULT_SELECTED_BG : ColorScheme.DARKER_GRAY_COLOR);
+            row.setBackground(selected ? RESULT_SELECTED_BG : DARKER_GRAY_COLOR);
             // The accent bar replaces 3px of the left padding, so the row text does not shift.
             row.setBorder(selected ? BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, BANNER_INFO_ACCENT),
                     new EmptyBorder(3, 1, 3, 4)) : new EmptyBorder(3, 4, 3, 4));
@@ -531,13 +475,13 @@ final class DestinationSearchView extends JPanel {
     /** Moves the keyboard selection by {@code delta}, wrapping around the result list. */
     private void moveSelection(int delta) {
         if (resultRows.isEmpty()) return;
-        selectedResult = ((selectedResult + delta) % resultRows.size() + resultRows.size()) % resultRows.size();
+        selectedResult = Math.floorMod(selectedResult + delta, resultRows.size());
         applySelectionHighlight();
     }
 
     /** Commits a destination selection (from a click or Enter): route to it, remember it, close. */
-    private void selectEntry(Destinations.Entry entry) {
-        Destinations.Entry resolved = withTiles(entry);
+    private void selectEntry(Entry entry) {
+        Entry resolved = withTiles(entry);
         if (resolved.nearest != null) plugin.goToNearest(resolved.nearest);
         else if (resolved.tiles.size() > 1)
             // A named amenity (Falador Bank: every booth): the nearest of its tiles, like "nearest X".
@@ -554,7 +498,7 @@ final class DestinationSearchView extends JPanel {
      * History and favourite entries persist one tile; a named amenity's full tile set comes back
      * from the index by category and name.
      */
-    private Destinations.Entry withTiles(Destinations.Entry entry) {
+    private Entry withTiles(Entry entry) {
         if (entry.tiles.size() > 1 || entry.nearest != null) return entry;
         for (var indexed : index()) {
             if (indexed.tiles.size() > 1 && indexed.category.equals(entry.category) && indexed.name.equals(entry.name))
@@ -578,38 +522,32 @@ final class DestinationSearchView extends JPanel {
         else popup.show(searchField, 0, searchField.getHeight());
     }
 
-    private JPanel destinationRow(Destinations.Entry entry, int player) {
-        var row = new JPanel(new BorderLayout(6, 0));
-        row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        row.setBorder(new EmptyBorder(3, 4, 3, 4));
+    private JPanel destinationRow(Entry entry, int player) {
+        var row = panel(new BorderLayout(6, 0), DARKER_GRAY_COLOR);
+        pad(row, 3, 4, 3, 4);
         row.setCursor(new Cursor(Cursor.HAND_CURSOR));
 
-        var name = new JLabel(entry.name, RouteIcons.destinationIcon(entry.category), SwingConstants.LEADING);
+        var name = new JLabel(entry.name, destinationIcon(entry.category), SwingConstants.LEADING);
         name.setIconTextGap(3);
         name.setForeground(Color.WHITE);
-        name.setFont(FontManager.getRunescapeSmallFont());
+        name.setFont(getRunescapeSmallFont());
         row.add(name, BorderLayout.CENTER);
 
-        var east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-        east.setOpaque(false);
+        var east = transparentPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         if (entry.nearest == null && entry.tiles.size() > 1) {
             // A named amenity: say which kind, since "Falador Bank" and "Falador" sit side by side.
-            var chip = new JLabel(Destinations.categoryLabel(entry.category));
-            chip.setForeground(Color.GRAY);
-            chip.setFont(FontManager.getRunescapeSmallFont());
+            var chip = smallLabel(Destinations.categoryLabel(entry.category), Color.GRAY);
             east.add(chip);
         }
-        if (player != WorldPointUtil.UNDEFINED && entry.packedPosition != WorldPointUtil.UNDEFINED) {
-            int distance = WorldPointUtil.distanceBetween(player, entry.packedPosition);
+        if (player != UNDEFINED && entry.packedPosition != UNDEFINED) {
+            int distance = distanceBetween(player, entry.packedPosition);
             if (distance != Integer.MAX_VALUE) {
-                var dist = new JLabel(distance + " tiles");
-                dist.setForeground(Color.GRAY);
-                dist.setFont(FontManager.getRunescapeSmallFont());
+                var dist = smallLabel(distance + " tiles", Color.GRAY);
                 east.add(dist);
             }
         }
         if ("favorite".equals(entry.category)) {
-            east.add(new IconActionLabel(RouteIcons.CROSS, RouteIcons.CROSS_HOVER, "Remove this favourite", () -> {
+            east.add(new IconActionLabel(CROSS.icon, CROSS_HOVER.icon, "Remove this favourite", () -> {
                 plugin.removeFavoriteDestination(entry);
                 renderResults();
             }));

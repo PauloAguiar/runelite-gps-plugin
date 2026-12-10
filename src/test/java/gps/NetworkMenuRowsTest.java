@@ -36,6 +36,7 @@ public class NetworkMenuRowsTest {
 		group(TelenexusTeleport.TEXT1, camelot, kourend);
 		Widget extras = group(TelenexusTeleport.EXTRAS, seers);
 		assertSame(seers, target(TELEPORTATION_PORTAL_POH, "Portal Nexus: Seers' Village"));
+		assertSame(seers, target(TELEPORTATION_PORTAL_POH, "Host's Portal Nexus: Seers' Village"));
 		assertSame(kourend, target(TELEPORTATION_PORTAL_POH, "Portal Nexus: Kourend"));
 		assertNull(target(TELEPORTATION_PORTAL_POH, "Camelot Portal"));
 		when(extras.isHidden()).thenReturn(true);
@@ -55,9 +56,12 @@ public class NetworkMenuRowsTest {
 			assertNull(target(SPIRIT_TREE, "C: Your house"));
 			group(layout[0], row("Spirit Tree Locations"));
 			assertSame(house, target(SPIRIT_TREE, "C: Your house"));
+			assertTrue(NetworkMenuRows.ownTreeSelected(client, layout[1], house));
+			assertFalse(NetworkMenuRows.ownTreeSelected(client, layout[0], house));
 			assertNull(target(SPIRIT_TREE, "7: Port Sarim"));
 			assertNull(target(SPIRIT_TREE, "C: House"));
 			when(house.isHidden()).thenReturn(true);
+			assertFalse(NetworkMenuRows.ownTreeSelected(client, layout[1], house));
 			assertNull(target(SPIRIT_TREE, "C: Your house"));
 		}
 	}
@@ -70,6 +74,7 @@ public class NetworkMenuRowsTest {
 		group(PohJewelleryBox.GAMING, row("<col=ccccff>8:</col> <str>Tears of Guthix</str>"));
 		assertSame(monastery, target(TELEPORTATION_BOX, "C: Edgeville Monastery"));
 		assertSame(edgeville, target(TELEPORTATION_BOX, "O: Edgeville"));
+		assertSame(edgeville, target(TELEPORTATION_BOX, "Host's O: Edgeville"));
 		assertNull(target(TELEPORTATION_BOX, "8: Chasm of Tears"));
 		assertNull(NetworkMenuRows.find(client, new TeleportMethod(TELEPORTATION_BOX,
 			"Edgeville", 0, false, "Edgeville Amulet of Glory 13523")));

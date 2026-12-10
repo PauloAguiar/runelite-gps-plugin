@@ -15,15 +15,10 @@ import net.runelite.client.ui.overlay.*;
 import gps.pathfinder.*;
 import gps.transport.*;
 
-import static gps.WorldPointUtil.distanceBetween;
-import static gps.WorldPointUtil.fromLocalInstance;
-import static gps.WorldPointUtil.toLocalInstance;
-import static gps.WorldPointUtil.toLocalPoint;
-import static gps.WorldPointUtil.unpackWorldPlane;
-import static gps.WorldPointUtil.unpackWorldX;
-import static gps.WorldPointUtil.unpackWorldY;
+import static gps.WorldPointUtil.*;
+import static net.runelite.client.util.ColorUtil.colorWithAlpha;
 
-public class PathTileOverlay extends Overlay {
+public class PathTileOverlay extends GpsOverlay {
     private static final int TRANSPORT_LABEL_GAP = 3;
     // The flowing highlight on the drawn line: a train of small ripples travelling towards the
     // destination — one every WAVE_SPACING steps, each fading over WAVE_HALF_WIDTH steps to either
@@ -35,8 +30,6 @@ public class PathTileOverlay extends Overlay {
     // keeps the render on-screen even when the configured recalculate distance is very large.
     private static final int BAND_WINDOW = 32;
     private final RouteObjectHighlight objectHighlight = new RouteObjectHighlight();
-    private final Client client;
-    private final ShortestPathPlugin plugin;
     // Labels stack only with the other labels on their own tile; keyed by packed world tile, per frame.
     private final Map<Integer, Integer> tileLabelOffsets = new HashMap<>();
     // Door tiles already hinted this frame — a door can sit on two path edges (a diagonal
@@ -47,11 +40,7 @@ public class PathTileOverlay extends Overlay {
     private final Set<String> hintedPickups = new HashSet<>();
 
     @Inject public PathTileOverlay(Client client, ShortestPathPlugin plugin) {
-        this.client = client;
-        this.plugin = plugin;
-        setPosition(OverlayPosition.DYNAMIC);
-        setPriority(Overlay.PRIORITY_LOW);
-        setLayer(OverlayLayer.ABOVE_SCENE);
+        super(client, plugin, OverlayLayer.ABOVE_SCENE, PRIORITY_LOW);
     }
 
     @Override public Dimension render(Graphics2D graphics) {
@@ -67,10 +56,8 @@ public class PathTileOverlay extends Overlay {
 
         if (plugin.display().drawTiles && !plugin.getDisplayPath().isEmpty()) {
             Color pathColor = plugin.getPathColor();
-            var color = new Color(pathColor.getRed(), pathColor.getGreen(), pathColor.getBlue(), pathColor.getAlpha() / 2);
-            var blockedColor = new Color(plugin.display().colourPathBlocked.getRed(), plugin.display().colourPathBlocked.getGreen(),
-                plugin.display().colourPathBlocked.getBlue(),
-                plugin.display().colourPathBlocked.getAlpha() / 2);
+            Color color = halfAlpha(pathColor);
+            Color blockedColor = halfAlpha(plugin.display().colourPathBlocked);
             // The stretch the player has already covered is greyed out — the live part is what's ahead.
             var doneColor = new Color(0x80, 0x80, 0x80, pathColor.getAlpha() / 2);
 
@@ -102,14 +89,26 @@ public class PathTileOverlay extends Overlay {
             for (int i = 1; i < path.size(); i++) {
                 PathStep currentStep = path.get(i - 1);
                 PathStep nextStep = path.get(i);
+                int from = currentStep.getPackedPosition(), to = nextStep.getPackedPosition();
+                if (from == HostedHouse.LANDING) {
+                    var visit = plugin.hostedHouseVisit();
+                    if (visit != null && visit.kind() == HostedHouseVisit.Kind.HOST && plugin.display().showTransportInfo
+                        && progress == i - 1 && nextStep.getTransport() != null)
+                        drawLabelOnPlayerTile(graphics, nextStep.getTransport().method().routeLabel());
+                    continue;
+                }
+                if (to == HostedHouse.LANDING) {
+                    drawTransportInfo(graphics, currentStep, nextStep, path, i - 1, playerHas);
+                    continue;
+                }
                 // A non-adjacent pair is a teleport/transport jump, not a walkable edge.
-                boolean jump = distanceBetween(currentStep.getPackedPosition(), nextStep.getPackedPosition()) > 1;
+                boolean jump = distanceBetween(from, to) > 1;
                 // Sailing legs draw their sea track through the scene: the jump's endpoints
                 // are ports/pins far outside the loaded scene mid-voyage, so the dashed beam
                 // below rendered NOTHING while actually sailing. Track segments near the boat
                 // project fine; drawLine skips the rest.
                 if (jump && sailingEdges.contains(i - 1)) {
-                    int[] track = SailingSea.seaPath(currentStep.getPackedPosition(), nextStep.getPackedPosition());
+                    int[] track = SailingSea.seaPath(from, to);
                     if (track != null && track.length > 1) {
                         boolean done = i <= progress;
                         // The sailed stretch greys waypoint by waypoint behind the boat: the
@@ -117,7 +116,7 @@ public class PathTileOverlay extends Overlay {
                         int sailedUpTo = -1;
                         if (!done && client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT) != 0) {
                             int playerPacked = fromLocalInstance(client, client.getLocalPlayer());
-                            if (playerPacked != WorldPointUtil.UNDEFINED) {
+                            if (playerPacked != UNDEFINED) {
                                 int nearestDistance = Integer.MAX_VALUE;
                                 for (int w = 0; w < track.length; w++) {
                                     int d = distanceBetween(playerPacked, track[w]);
@@ -131,8 +130,7 @@ public class PathTileOverlay extends Overlay {
                                 }
                             }
                         }
-                        Color sail = plugin.getSailingPathColor();
-                        var sailColor = new Color(sail.getRed(), sail.getGreen(), sail.getBlue(), sail.getAlpha() / 2);
+                        Color sailColor = halfAlpha(plugin.getSailingPathColor());
                         for (int s = 1; s < track.length; s++) {
                             Color segment = done || s <= sailedUpTo ? doneColor : (i >= blockedFrom ? blockedColor : sailColor);
                             drawLine(graphics, track[s - 1], track[s], segment, s == track.length - 1, 0, false);
@@ -142,20 +140,20 @@ public class PathTileOverlay extends Overlay {
                     }
                 }
                 // Arrowheads only where they carry information: at direction changes and the end.
-                boolean head = i == path.size() - 1 || directionChanges(currentStep.getPackedPosition(), nextStep.getPackedPosition(),
+                boolean head = i == path.size() - 1 || directionChanges(from, to,
                         path.get(i + 1).getPackedPosition());
                 double phase = (i - waveOffset) % WAVE_SPACING;
                 if (phase < 0) phase += WAVE_SPACING;
                 double waveDistance = Math.min(phase, WAVE_SPACING - phase);
-                if (cullByScene && !nearScene(currentStep.getPackedPosition(), sceneMinX, sceneMinY, sceneMaxX, sceneMaxY)
-                    && !nearScene(nextStep.getPackedPosition(), sceneMinX, sceneMinY, sceneMaxX, sceneMaxY)) {
+                if (cullByScene && !nearScene(from, sceneMinX, sceneMinY, sceneMaxX, sceneMaxY)
+                    && !nearScene(to, sceneMinX, sceneMinY, sceneMaxX, sceneMaxY)) {
                     continue;
                 }
                 // Edge i covers path[i-1]->path[i]; it's done once progress has reached path[i].
                 boolean done = i <= progress;
                 double glow = jump || done || !plugin.display().showPathPulse ? 0 : Math.max(0, 1 - waveDistance / WAVE_HALF_WIDTH);
                 Color edgeColor = done ? doneColor : (i >= blockedFrom ? blockedColor : color);
-                drawLine(graphics, currentStep.getPackedPosition(), nextStep.getPackedPosition(), edgeColor, head, glow, jump);
+                drawLine(graphics, from, to, edgeColor, head, glow, jump);
                 drawTransportInfo(graphics, currentStep, nextStep, path, i - 1, playerHas);
             }
 
@@ -168,6 +166,10 @@ public class PathTileOverlay extends Overlay {
         }
 
         return null;
+    }
+
+    private static Color halfAlpha(Color color) {
+        return colorWithAlpha(color, color.getAlpha() / 2);
     }
 
     /**
@@ -202,9 +204,8 @@ public class PathTileOverlay extends Overlay {
         }
         // A round trip's halfway point (the bank) pulses GOLD while the outbound leg is being
         // walked — reach it and the beacon vanishes, leaving the green home pulse for the way back.
-        RouteOption displayed = plugin.getDisplayedRoute();
-        if (displayed != null && displayed.isRoundTrip()) {
-            int turnaround = displayed.getTurnaroundIndex();
+        if (route.isRoundTrip()) {
+            int turnaround = route.getTurnaroundIndex();
             if (turnaround > 0 && turnaround < path.size() && plugin.displayedRouteProgress() < turnaround - 2)
                 drawPulse(graphics, path.get(turnaround).getPackedPosition(), PULSE_TURNAROUND, Pulse.CIRCLE);
         }
@@ -224,8 +225,7 @@ public class PathTileOverlay extends Overlay {
             double cx = bounds.getCenterX(), cy = bounds.getCenterY();
             graphics.setColor(Color.WHITE);
             graphics.fill(new Ellipse2D.Double(cx - 4.5, cy - 4.5, 9, 9));
-            Color pathColour = plugin.getPathColor();
-            graphics.setColor(new Color(pathColour.getRed(), pathColour.getGreen(), pathColour.getBlue()));
+            graphics.setColor(new Color(plugin.getPathColor().getRGB()));
             graphics.fill(new Ellipse2D.Double(cx - 3, cy - 3, 6, 6));
         }
     }
@@ -245,8 +245,6 @@ public class PathTileOverlay extends Overlay {
         if (player == null || recalc < 0 || path == null || path.isEmpty()) return;
         int warn = plugin.getOffRouteWarnDistance();
         int centre = fromLocalInstance(client, player);
-        int cx = unpackWorldX(centre);
-        int cy = unpackWorldY(centre);
         int plane = unpackWorldPlane(centre);
         int window = Math.min(recalc + 1, BAND_WINDOW);
 
@@ -255,7 +253,7 @@ public class PathTileOverlay extends Overlay {
         int nearCount = 0;
         for (var step : path) {
             int p = step.getPackedPosition();
-            if (unpackWorldPlane(p) == plane && distanceBetween(centre, p) <= 2 * window) near[nearCount++] = p;
+            if (distanceBetween(centre, p) <= 2 * window) near[nearCount++] = p;
         }
         if (nearCount > 0) {
             var warnFill = new Color(0xFF, 0xE0, 0x00, 70);
@@ -264,7 +262,7 @@ public class PathTileOverlay extends Overlay {
             var recalcLine = new Color(0xFF, 0x3C, 0x3C, 200);
             for (int dx = -window; dx <= window; dx++) {
                 for (int dy = -window; dy <= window; dy++) {
-                    int tile = WorldPointUtil.packWorldPoint(cx + dx, cy + dy, plane);
+                    int tile = dxdy(centre, dx, dy);
                     int dmin = Integer.MAX_VALUE;
                     for (int k = 0; k < nearCount; k++) {
                         int dist = distanceBetween(tile, near[k]);
@@ -342,7 +340,7 @@ public class PathTileOverlay extends Overlay {
                 double phase = ((time + ring * 700) % 1400) / 1400.0;
                 int alpha = (int) Math.round((pulse == Pulse.DIAMOND ? 170 : 180) * (1 - phase));
                 if (alpha == 0) continue;
-                graphics.setColor(new Color(colour.getRed(), colour.getGreen(), colour.getBlue(), alpha));
+                graphics.setColor(colorWithAlpha(colour, alpha));
                 graphics.draw(pulse == Pulse.DIAMOND ? diamondRing(tile, bounds, phase) : circleRing(bounds, phase));
             }
         }
@@ -363,14 +361,6 @@ public class PathTileOverlay extends Overlay {
             radius * 2, radius * 2 * flatten);
     }
 
-    private static boolean directionChanges(int previous, int current, int next) {
-        int dx1 = unpackWorldX(current) - unpackWorldX(previous);
-        int dy1 = unpackWorldY(current) - unpackWorldY(previous);
-        int dx2 = unpackWorldX(next) - unpackWorldX(current);
-        int dy2 = unpackWorldY(next) - unpackWorldY(current);
-        return dx1 != dx2 || dy1 != dy2;
-    }
-
     // Immutable strokes shared by every edge (BasicStroke is immutable; allocating three per edge
     // per frame was pure garbage).
     private static final BasicStroke JUMP_STROKE = new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND,
@@ -379,28 +369,8 @@ public class PathTileOverlay extends Overlay {
     private static final BasicStroke GLOW_STROKE = new BasicStroke(3, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
     private void drawLine(Graphics2D graphics, int startLoc, int endLoc, Color color, boolean arrowHead, double glow, boolean jump) {
-        PrimitiveIntList starts = toLocalInstance(client, startLoc);
-        PrimitiveIntList ends = toLocalInstance(client, endLoc);
-
-        if (starts.isEmpty() || ends.isEmpty()) return;
-
-        int start = starts.get(0);
-        int end = ends.get(0);
-
-        int z = client.getTopLevelWorldView().getPlane();
-        if (unpackWorldPlane(start) != z) return;
-
-        LocalPoint lpStart = toLocalPoint(client, start);
-        LocalPoint lpEnd = toLocalPoint(client, end);
-
-        if (lpStart == null || lpEnd == null) return;
-
-        int startHeight = Perspective.getTileHeight(client, lpStart, z);
-        int endHeight = Perspective.getTileHeight(client, lpEnd, z);
-
-        Point p1 = Perspective.localToCanvas(client, lpStart.getX(), lpStart.getY(), startHeight);
-        Point p2 = Perspective.localToCanvas(client, lpEnd.getX(), lpEnd.getY(), endHeight);
-
+        Point p1 = canvasPoint(startLoc);
+        Point p2 = canvasPoint(endLoc);
         if (p1 == null || p2 == null) return;
 
         var line = new Line2D.Double(p1.getX(), p1.getY(), p2.getX(), p2.getY());
@@ -417,21 +387,22 @@ public class PathTileOverlay extends Overlay {
         if (glow > 0) {
             // The flowing ripple: a subtly brighter core stroke — only a mild step towards white,
             // at the path colour's own opacity, so it reads as a sheen rather than a flash.
-            graphics.setColor(new Color(color.getRed() + (int) ((255 - color.getRed()) * glow * 0.18),
-                color.getGreen() + (int) ((255 - color.getGreen()) * glow * 0.18),
-                color.getBlue() + (int) ((255 - color.getBlue()) * glow * 0.18),
-                color.getAlpha()));
+            graphics.setColor(new Color(brighten(color.getRed(), glow), brighten(color.getGreen(), glow),
+                brighten(color.getBlue(), glow), color.getAlpha()));
             graphics.setStroke(GLOW_STROKE);
             graphics.draw(line);
         }
     }
 
-    private int drawLabelAtCanvasPoint(Graphics2D graphics, Point point, String text, int verticalOffset) {
-        if (point == null || text == null || text.isEmpty()) return 0;
+    private static int brighten(int channel, double glow) { return channel + (int) ((255 - channel) * glow * 0.18); }
 
-        double height = drawLabel(graphics, point, text, verticalOffset);
-
-        return (int) height + TRANSPORT_LABEL_GAP;
+    private Point canvasPoint(int packed) {
+        PrimitiveIntList copies = toLocalInstance(client, packed);
+        if (copies.isEmpty()) return null;
+        LocalPoint local = toLocalPoint(client, copies.get(0));
+        if (local == null) return null;
+        int height = Perspective.getTileHeight(client, local, client.getTopLevelWorldView().getPlane());
+        return Perspective.localToCanvas(client, local.getX(), local.getY(), height);
     }
 
     /** Draws a label above the tile, stacked over the labels already drawn on that tile this frame. */
@@ -444,7 +415,6 @@ public class PathTileOverlay extends Overlay {
             if (lp == null) continue;
 
             Point p = Perspective.localToCanvas(client, lp, client.getTopLevelWorldView().getPlane());
-            if (p == null) continue;
 
             // an instanced tile has a copy per chunk: each copy gets the label at the same height
             used = Math.max(used, base + drawLabelAtCanvasPoint(graphics, p, text, base));
@@ -452,7 +422,8 @@ public class PathTileOverlay extends Overlay {
         tileLabelOffsets.put(location, used);
     }
 
-    private double drawLabel(Graphics2D graphics, Point point, String text, int verticalOffset) {
+    private int drawLabelAtCanvasPoint(Graphics2D graphics, Point point, String text, int verticalOffset) {
+        if (point == null || text == null || text.isEmpty()) return 0;
         Rectangle2D textBounds = graphics.getFontMetrics().getStringBounds(text, graphics);
         double height = textBounds.getHeight();
         int x = (int) (point.getX() - textBounds.getWidth() / 2);
@@ -461,7 +432,7 @@ public class PathTileOverlay extends Overlay {
         graphics.drawString(text, x + 1, y + 1);
         graphics.setColor(plugin.display().colourText);
         graphics.drawString(text, x, y);
-        return height;
+        return (int) height + TRANSPORT_LABEL_GAP;
     }
 
     private void drawLabelOnPlayerTile(Graphics2D graphics, String text) {
@@ -502,11 +473,7 @@ public class PathTileOverlay extends Overlay {
         // tile
         LocalPoint playerLocalPoint = client.getLocalPlayer().getLocalLocation();
         int playerPackedPoint = fromLocalInstance(client, playerLocalPoint);
-        int px = unpackWorldX(playerPackedPoint);
-        int py = unpackWorldY(playerPackedPoint);
-        int tx = unpackWorldX(location);
-        int ty = unpackWorldY(location);
-        boolean transportAndPlayerInsidePoh = PlayerOwnedHouse.isInside(tx, ty) && PlayerOwnedHouse.isInside(px, py);
+        boolean transportAndPlayerInsidePoh = PlayerOwnedHouse.isInside(location) && PlayerOwnedHouse.isInside(playerPackedPoint);
         Set<Transport> candidateTransports = plugin.transportsForEdge(currentStep, nextStep);
 
         // When inside POH, only show the POH exit info once (not per-transport)
@@ -516,18 +483,9 @@ public class PathTileOverlay extends Overlay {
 
             // Find the display name of the teleport that brought us to POH using bank-aware
             // lookup
-            String text = null;
-            for (var transport : candidateTransports) {
-                text = transport.getDisplayInfo();
-                if (text != null && !text.isEmpty()) break;
-            }
-            if (text == null || text.isEmpty()) return;
-            text = text + " (Exit: " + pohExitInfo + ")";
-
-            Point p = Perspective.localToCanvas(client, playerLocalPoint, client.getTopLevelWorldView().getPlane());
-            if (p == null) return;
-
-            drawLabel(graphics, p, text, 0);
+            String text = transportHint(candidateTransports, pohExitInfo);
+            Point playerPoint = Perspective.localToCanvas(client, playerLocalPoint, client.getTopLevelWorldView().getPlane());
+            drawLabelAtCanvasPoint(graphics, playerPoint, text, 0);
             return;
         }
 
@@ -610,9 +568,7 @@ public class PathTileOverlay extends Overlay {
             // Check if this transport goes to POH - if so, look ahead to find the exit
             // transport
             String pohExitInfo = PlayerOwnedHouse.exitInfo(locationEnd, path, pathIndex, plugin::transportsForEdge);
-            if (pohExitInfo != null) text = text + " (Exit: " + pohExitInfo + ")";
-
-            drawLabelAtPackedLocation(graphics, location, text);
+            drawLabelAtPackedLocation(graphics, location, withExit(text, pohExitInfo));
         }
 
         // Fallback: the displayed route teleports here (e.g. a charged tablet/jewellery) but the

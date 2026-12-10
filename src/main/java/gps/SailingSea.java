@@ -1,5 +1,6 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.io.*;
@@ -8,9 +9,7 @@ import java.util.concurrent.*;
 import java.util.zip.*;
 
 import static gps.transport.parser.TsvParser.forEachResourceRow;
-import static gps.WorldPointUtil.packWorldPoint;
-import static gps.WorldPointUtil.unpackWorldX;
-import static gps.WorldPointUtil.unpackWorldY;
+import static gps.transport.parser.TsvParser.resourceRows;
 import static gps.transport.TransportType.*;
 
 /**
@@ -166,7 +165,7 @@ import static gps.transport.TransportType.*;
 
     /** Whether this tile is on the sailable ocean (plane 0 only). */
     public static boolean isSailable(int packed) {
-        if (WorldPointUtil.unpackWorldPlane(packed) != 0) return false;
+        if (unpackWorldPlane(packed) != 0) return false;
         SailingSea sea = get();
         int x = unpackWorldX(packed) - sea.minX;
         int y = unpackWorldY(packed) - sea.minY;
@@ -191,7 +190,7 @@ import static gps.transport.TransportType.*;
         if (map == null || targets.isEmpty() || (!aboard && !isCompact(targets))) return Set.of();
         Set<Integer> wet = new HashSet<>();
         for (int target : targets) {
-            if (map.isBlocked(unpackWorldX(target), unpackWorldY(target), WorldPointUtil.unpackWorldPlane(target)))
+            if (map.isBlocked(unpackWorldX(target), unpackWorldY(target), unpackWorldPlane(target)))
                 wet.add(target);
         }
         return wet;
@@ -400,15 +399,19 @@ import static gps.transport.TransportType.*;
      * ~8.2% to ~2.8%, matching the offline matrix. Knight steps require both interposed tiles
      * sailable so no move skips across an obstacle corner.
      */
-    private static final int[][] MOVES = {
-        {1, 0, 100}, {-1, 0, 100}, {0, 1, 100}, {0, -1, 100},
-        {1, 1, 141}, {1, -1, 141}, {-1, 1, 141}, {-1, -1, 141},
-        {2, 1, 224}, {2, -1, 224}, {-2, 1, 224}, {-2, -1, 224},
-        {1, 2, 224}, {1, -2, 224}, {-1, 2, 224}, {-1, -2, 224},
-    };
+    private static final int[][] MOVES = new int[16][];
+    private static final int[][] BEARINGS = new int[16][];
+    static {
+        int angle = 0;
+        for (String[] row : resourceRows("/sailing-bearings.tsv")) {
+            int[] values = Arrays.stream(row).mapToInt(Integer::parseInt).toArray();
+            MOVES[values[0]] = Arrays.copyOfRange(values, 1, 4);
+            BEARINGS[angle++] = Arrays.copyOfRange(values, 4, 6);
+        }
+    }
 
     /** The last wet-endpoint flood, keyed by target: generations repeat the same pin. */
-    private static volatile int cachedTarget = WorldPointUtil.UNDEFINED;
+    private static volatile int cachedTarget = UNDEFINED;
     private static volatile int[] cachedDistances;
 
     /**
@@ -561,7 +564,7 @@ import static gps.transport.TransportType.*;
             trackCache.clear();
             failedTracks.clear();
         }
-        cachedTarget = WorldPointUtil.UNDEFINED;
+        cachedTarget = UNDEFINED;
         cachedDistances = null;
     }
 
@@ -819,16 +822,6 @@ import static gps.transport.TransportType.*;
     }
 
     /**
-     * The 16 boat bearings in angular order — the game's OWN movement vectors (chart-plotter's
-     * DX/DY table): a uniform 22.5-degree grid. NOT knight vectors: (2,1) is 26.6 degrees,
-     * visibly off the heading a boat actually holds; (9,4) is 24.0, within 1.5 of the grid.
-     */
-    private static final int[][] BEARINGS = {
-        {10, 0}, {9, 4}, {7, 7}, {4, 9}, {0, 10}, {-4, 9}, {-7, 7}, {-9, 4},
-        {-10, 0}, {-9, -4}, {-7, -7}, {-4, -9}, {0, -10}, {4, -9}, {7, -7}, {9, -4},
-    };
-
-    /**
      * Rewrites each leg between corners as at most two exact bearing runs (A -> A+a*u -> B,
      * u and v adjacent bearings whose cone contains the displacement). Both runs must keep
      * the standoff or the raw chord stays — port approaches and tight channels degrade
@@ -979,8 +972,8 @@ import static gps.transport.TransportType.*;
             int y = y0 + Math.round((float) (y1 - y0) * s / steps);
             if (!bit(x, y) || obstacleAtGrid(x, y)) return false;
             int world = packWorldPoint(minX + x, minY + y, 0);
-            boolean nearEndpoint = WorldPointUtil.distanceBetween(world, trackStart) <= 8
-                    || WorldPointUtil.distanceBetween(world, trackGoal) <= 8;
+            boolean nearEndpoint = distanceBetween(world, trackStart) <= 8
+                    || distanceBetween(world, trackGoal) <= 8;
             if (!nearEndpoint && nearLand(x, y)) return false;
         }
         return true;

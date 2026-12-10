@@ -1,7 +1,9 @@
 package gps.pathfinder;
 
+import static gps.ConfigOverrides.override;
 import gps.*;
 import java.util.*;
+import com.google.common.primitives.Ints;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -44,6 +46,7 @@ import static gps.transport.TransportType.*;
     @Getter private final Transport[] allTransports;
     // Every data-level transport origin tile, availability-ignored: used to snap blocked
     // object-footprint targets (a Quest Helper cave tile) to the object's real entrance side.
+    @Getter private final Map<Integer, Integer> housePortals = new HashMap<>();
     private final Set<Integer> transportOriginTiles = new HashSet<>();
     private final Map<String, Set<Integer>> allDestinations;
     private final Map<String, Set<Integer>> filteredDestinations;
@@ -76,6 +79,7 @@ import static gps.transport.TransportType.*;
      * also empties every reference to it — so bank-aware item checks fall back to this snapshot.
      */
     @Getter private Item[] bankSnapshot = null;
+    @Getter @Setter private int fossilUnlocks;
     public Set<String> availableSpiritTrees = null;
     /**
      * Bank tiles the player may use for path banking state (requirements satisfied). Rebuilt in {@link #refresh()}.
@@ -142,6 +146,13 @@ import static gps.transport.TransportType.*;
     // The house scan's portal chamber portals by object id (null: never scanned), and whether a
     // portal nexus stands there (its teleports come from the nexus slot varbits on its own rows).
     private Set<Integer> pohBuiltPortals;
+    private HostedHouse hosted = HostedHouse.OFF;
+
+    public boolean setHostedVisit(HostedHouse next) {
+        if (hosted.equals(next)) return false;
+        hosted = next;
+        return true;
+    }
     private boolean pohNexus;
     private Map<Integer, String> pohPortalNames;
     private int costConsumableTeleportationItems;
@@ -162,11 +173,7 @@ import static gps.transport.TransportType.*;
     public int effectiveCoinFare(Transport transport) {
         if (transport == null || transport.getItemRequirements() == null) return 0;
         for (var requirement : transport.getItemRequirements().getRequirements()) {
-            if (requirement.getItemIds() != null) {
-                for (int itemId : requirement.getItemIds()) {
-                    if (itemId == ItemID.COINS) return scaleCoins(requirement.getQuantity(), farePercent(transport));
-                }
-            }
+            if (requiresCoins(requirement)) return scaleCoins(requirement.getQuantity(), farePercent(transport));
         }
         return 0;
     }
@@ -178,11 +185,12 @@ import static gps.transport.TransportType.*;
     /** A requirement's quantity with the coin discount applied when it is a coin requirement. */
     public static int scaledQuantity(ItemRequirement requirement, int coinPercent) {
         int quantity = requirement.getQuantity();
-        if (coinPercent >= 100 || quantity <= 0 || requirement.getItemIds() == null) return quantity;
-        for (int itemId : requirement.getItemIds()) {
-            if (itemId == ItemID.COINS) return scaleCoins(quantity, coinPercent);
-        }
-        return quantity;
+        return coinPercent < 100 && quantity > 0 && requiresCoins(requirement) ? scaleCoins(quantity, coinPercent) : quantity;
+    }
+
+    private static boolean requiresCoins(ItemRequirement requirement) {
+        int[] ids = requirement.getItemIds();
+        return ids != null && Ints.contains(ids, ItemID.COINS);
     }
     // Balloon log storage (chat-parsed, config-persisted): item id -> stored count. A balloon
     // flight's log requirement is satisfiable from this storage as well as from the inventory.
@@ -207,10 +215,8 @@ import static gps.transport.TransportType.*;
      * and is left alone.
      */
     public static final int MIN_BANK_PICKUP_COST = CostUnits.fromTicks(1);
-    @Getter private boolean isOnSailingBoat;
-
     /** Whether the player is aboard their boat (SAILING_BOARDED_BOAT, read at refresh). */
-    public boolean isOnSailingBoat() { return isOnSailingBoat; }
+    @Getter private boolean isOnSailingBoat;
 
     /** Packed mooring land tiles where an owned boat is moored (SAILING_BOAT_N_PORT, read
      * at refresh). Capsized/bottled boats contribute nothing. */
@@ -375,13 +381,16 @@ import static gps.transport.TransportType.*;
         this.config = source.config;
         this.houseFurniture = source.houseFurniture;
         this.checkedCharges = source.checkedCharges;
+        fossilUnlocks = source.fossilUnlocks;
         this.transportTypeConfig = new TransportTypeConfig(source.transportTypeConfig);
         this.mapData = source.mapData;
         this.map = ThreadLocal.withInitial(() -> new CollisionMap(this.mapData));
         this.allTransports = source.allTransports;
         this.pohBuiltPortals = source.pohBuiltPortals;
         this.pohNexus = source.pohNexus;
+        this.hosted = source.hosted;
         this.pohPortalNames = source.pohPortalNames;
+        this.housePortals.putAll(source.housePortals);
         this.transportOriginTiles.addAll(source.transportOriginTiles);
         this.transportAvailabilityWithoutBank = new TransportAvailability.Builder(this.allTransports.length).build();
         this.transportAvailabilityWithBank = new TransportAvailability.Builder(this.allTransports.length).build();
@@ -553,6 +562,8 @@ import static gps.transport.TransportType.*;
     private void indexTransportOrigins() {
         for (var transport : allTransports) {
             if (transport.getOrigin() != Transport.UNDEFINED_ORIGIN) transportOriginTiles.add(transport.getOrigin());
+            if (transport.getType() == TELEPORTATION_PORTAL && transport.getDestination() == PlayerOwnedHouse.LANDING && transport.objectId() != null)
+                housePortals.put(transport.objectId(), transport.getOrigin());
         }
     }
 
@@ -605,13 +616,9 @@ import static gps.transport.TransportType.*;
      * destination whose display matches the route's method — same unfiltered rationale
      * as {@link #transportsOnEdge}. */
     public List<Transport> teleportsOnEdge(int destinationPacked, String displayInfo) {
-        List<Transport> matches = new ArrayList<>();
-        for (var transport : allTransports) {
-            if (transport.getOrigin() == Transport.UNDEFINED_ORIGIN && transport.getDestination() == destinationPacked
-                && displayInfo != null && displayInfo.equals(transport.getDisplayInfo())) {
-                matches.add(transport);
-            }
-        }
+        if (displayInfo == null) return new ArrayList<>();
+        List<Transport> matches = transportsOnEdge(Transport.UNDEFINED_ORIGIN, destinationPacked);
+        matches.removeIf(row -> !displayInfo.equals(row.getDisplayInfo()));
         return matches;
     }
 
@@ -644,47 +651,46 @@ import static gps.transport.TransportType.*;
         // route service's planning copy was made at startup: each refresh takes the current one.
         if (planningSource != null) {
             checkedCharges = planningSource.checkedCharges;
+            fossilUnlocks = planningSource.fossilUnlocks;
             pohBuiltPortals = planningSource.pohBuiltPortals;
             pohNexus = planningSource.pohNexus;
+            hosted = planningSource.hosted;
         }
         calculationCutoffMillis = (long) config.calculationCutoff() * Constants.GAME_TICK_LENGTH;
-        avoidWilderness = ConfigOverrides.override("avoidWilderness", config.avoidWilderness());
-        usePoh = ConfigOverrides.override("usePoh", config.usePoh());
-        useSailing = ConfigOverrides.override("useSailing", config.useSailing());
+        avoidWilderness = override("avoidWilderness", config.avoidWilderness());
+        usePoh = override("usePoh", config.usePoh());
+        useSailing = override("useSailing", config.useSailing());
         // Read before refreshTransports() below — passesStructuralGates() gates farmable spirit
         // trees on it.
-        spiritTreeSmartMode = ConfigOverrides.override("spiritTreeSmartMode", config.spiritTreeSmartMode());
+        spiritTreeSmartMode = override("spiritTreeSmartMode", config.spiritTreeSmartMode());
         leagueModeState.refresh(client);
 
         // Refresh transport type enabled states
         transportTypeConfig.refresh();
         // POH-specific settings
-        usePohFairyRing = ConfigOverrides.override("usePohFairyRing", houseFurniture.fairyRing());
-        usePohSpiritTree = ConfigOverrides.override("usePohSpiritTree", houseFurniture.spiritTree());
-        usePohMountedItems = ConfigOverrides.override("usePohMountedItems", config.usePohMountedItems());
+        usePohFairyRing = override("usePohFairyRing", houseFurniture.fairyRing());
+        usePohSpiritTree = override("usePohSpiritTree", houseFurniture.spiritTree());
+        usePohMountedItems = override("usePohMountedItems", config.usePohMountedItems());
         builtMounts = houseFurniture.enabledMounts();
-        usePohObelisk = ConfigOverrides.override("usePohObelisk", houseFurniture.obelisk());
-        pohJewelleryBoxTier = ConfigOverrides.override("pohJewelleryBoxTier", houseFurniture.jewelleryBoxTier());
+        usePohObelisk = override("usePohObelisk", houseFurniture.obelisk());
+        pohJewelleryBoxTier = override("pohJewelleryBoxTier", houseFurniture.jewelleryBoxTier());
 
         // Other settings (useTeleportationItems is now managed by transportTypeConfig)
-        currencyThreshold = ConfigOverrides.override("currencyThreshold", config.currencyThreshold());
-        includeBankPath = ConfigOverrides.override("includeBankPath", config.includeBankPath());
+        currencyThreshold = override("currencyThreshold", config.currencyThreshold());
+        includeBankPath = override("includeBankPath", config.includeBankPath());
 
         // Note: Transport type costs are now managed by transportTypeConfig.getCost()
-        costConsumableTeleportationItems = ConfigOverrides.override("costConsumableTeleportationItems", config.costConsumableTeleportationItems());
-        int configuredBankPickup = ConfigOverrides.override("costBankPickup", config.costBankPickup());
+        costConsumableTeleportationItems = override("costConsumableTeleportationItems", config.costConsumableTeleportationItems());
+        int configuredBankPickup = override("costBankPickup", config.costBankPickup());
         bankPickupCost = configuredBankPickup < 0 ? configuredBankPickup : Math.max(MIN_BANK_PICKUP_COST, configuredBankPickup);
 
         // Balloon log storage counts (chat-parsed by the plugin; see BalloonLogStorage). Outside
         // smart mode the storage is not tracked, so flights fall back to inventory checks only.
-        canoeAxeStored = ConfigOverrides.override("canoeAxeStored", config.canoeAxeStored());
+        canoeAxeStored = override("canoeAxeStored", config.canoeAxeStored());
         balloonStoredLogs.clear();
         if (config.balloonSmartMode()) {
-            balloonStoredLogs.put(ItemID.LOGS, config.balloonStoredLogs());
-            balloonStoredLogs.put(ItemID.OAK_LOGS, config.balloonStoredOakLogs());
-            balloonStoredLogs.put(ItemID.WILLOW_LOGS, config.balloonStoredWillowLogs());
-            balloonStoredLogs.put(ItemID.YEW_LOGS, config.balloonStoredYewLogs());
-            balloonStoredLogs.put(ItemID.MAGIC_LOGS, config.balloonStoredMagicLogs());
+            int[] counts = BalloonLogStorage.counts(config);
+            for (int i = 0; i < counts.length; i++) balloonStoredLogs.put(BalloonLogStorage.ITEM_IDS[i], counts[i]);
         }
 
         // Alternative-routes "Owned" family: restrict teleport items to what the player possesses —
@@ -874,9 +880,14 @@ import static gps.transport.TransportType.*;
         // so the panel can show — and explain — the methods the player can't use right now in any mode.
         Map<TeleportMethod, MethodAvailability> catalog = planningCopy ? new LinkedHashMap<>() : null;
         Map<TeleportMethod, String> catalogDetail = planningCopy ? new HashMap<>() : null;
+        boolean hostsEligible = hosted.available(client);
         long fingerprint = itemsPacked ? 1 : 0;
         for (int index = 0; index < allTransports.length; index++) {
             Transport transport = allTransports[index];
+            TransportType type = transport.getType();
+            if (HostedHouse.isRoute(transport) && (!hostsEligible || !hosted.allows(transport)
+                || (HostedHouse.garden(type) && !transportTypeConfig.isEnabled(type))
+                || (type == SPIRIT_TREE && !checkPlantedSpiritTrees(transport)))) continue;
             for (var quest : transport.getQuests())
                 // The explicit put also covers getQuestState overrides (the test harness);
                 // with the base memo it is a redundant self-assignment, repeats are map hits.
@@ -950,15 +961,15 @@ import static gps.transport.TransportType.*;
                 return missingLevelsDetail(transport);
             case MISSING_QUEST:
                 return missingQuestsDetail(transport);
-            case MISSING_ITEM: {
-                String items = itemRequirementNames(transport.getItemRequirements());
-                return items == null ? null : "Missing item: " + items;
-            }
+            case MISSING_ITEM:
             case IN_BANK: {
                 String items = itemRequirementNames(transport.getItemRequirements());
-                return items == null ? null : "In your bank: " + items;
+                if (items == null) return null;
+                return (status == MethodAvailability.IN_BANK ? "In your bank: " : "Missing item: ") + items;
             }
             case LOCKED:
+                if (fossilLocked(transport)) return transport.getType() == MAGIC_MUSHTREE
+                    ? "Use this mushtree on Fossil Island to confirm the destination" : "Confirm the Fossil Island pendant teleport in game";
                 String charge = chargeDetail(transport);
                 if (charge != null) return charge;
                 return structuralLockDetail(transport);
@@ -1053,14 +1064,15 @@ import static gps.transport.TransportType.*;
         // Rows never leave the catalog for a structural reason (house off, box tier, a
         // planted tree not detected, no boat at a berth...): they stay, locked, with the
         // rule named in the tooltip. Only the seasonal rules remove rows (passesCatalogGates).
-        if (!passesStructuralGates(transport)) return MethodAvailability.LOCKED;
+        boolean host = HostedHouse.isRoute(transport);
+        if (!host && !passesStructuralGates(transport)) return MethodAvailability.LOCKED;
 
         // A travel option the user switched OFF: the method stays listed, locked, with the toggle
         // named — otherwise the catalog shows it as usable while routing never picks it (field
         // report 2026-08-23: the Civitas charter, crew member in reach, Charter ships off). The
         // teleport-item/box "types" are governed by the teleportation-item setting, which this
         // classification deliberately ignores (see the javadoc).
-        if (!TELEPORTATION_ITEM.equals(type) && !TELEPORTATION_BOX.equals(type) && !transportTypeConfig.isEnabledInConfig(type))
+        if (!host && !TELEPORTATION_ITEM.equals(type) && !TELEPORTATION_BOX.equals(type) && !transportTypeConfig.isEnabledInConfig(type))
             return MethodAvailability.LOCKED;
 
         // Type-level unlock gates: these networks are gated by a quest at the transport-type level
@@ -1072,11 +1084,11 @@ import static gps.transport.TransportType.*;
             return MethodAvailability.MISSING_QUEST;
 
         // A mount the player says isn't built: present in the catalog, locked.
-        if (!mountBuilt(transport)) return MethodAvailability.LOCKED;
+        if (!host && !mountBuilt(transport)) return MethodAvailability.LOCKED;
         // Per-transport unlock gates.
         if (!hasRequiredLevels(transport)) return MethodAvailability.MISSING_LEVEL;
         if (transport.isQuestLocked() && !completedQuests(transport)) return MethodAvailability.MISSING_QUEST;
-        if (varbitChecks(transport) || varPlayerChecks(transport)) return MethodAvailability.LOCKED;
+        if (fossilLocked(transport) || varbitChecks(transport) || varPlayerChecks(transport)) return MethodAvailability.LOCKED;
 
         // Fairy rings additionally need a Dramen/Lunar staff unless the Lumbridge Elite diary is complete
         // (mirrors hasRequiredItems' special case).
@@ -1117,16 +1129,7 @@ import static gps.transport.TransportType.*;
     private boolean balloonStorageCovers(TransportItems items) {
         if (items == null) return true;
         for (var requirement : items.getRequirements()) {
-            boolean covered = false;
-            if (requirement.getItemIds() != null) {
-                for (int itemId : requirement.getItemIds()) {
-                    if (balloonStoredLogs.getOrDefault(itemId, 0) > 0) {
-                        covered = true;
-                        break;
-                    }
-                }
-            }
-            if (!covered) return false;
+            if (!BankPickupRequirements.hasAnyItem(balloonStoredLogs, requirement.getItemIds(), 1)) return false;
         }
         return true;
     }
@@ -1309,6 +1312,9 @@ import static gps.transport.TransportType.*;
 
         // Structural world rules (sailing, POH master switch, league regions, POH variants, planted
         // spirit trees): apply in every mode, including the catalog pass and full planning mode.
+        if (HostedHouse.isRoute(transport))
+            return !fossilLocked(transport) && hasRequiredLevels(transport) && completedQuests(transport)
+                && !varbitChecks(transport) && !varPlayerChecks(transport);
         if (!passesStructuralGates(transport)) return false;
 
         TransportType type = transport.getType();
@@ -1344,7 +1350,7 @@ import static gps.transport.TransportType.*;
                     return false;
             return mountBuilt(transport);
         }
-        return mountBuilt(transport) && hasRequiredLevels(transport)
+        return !fossilLocked(transport) && mountBuilt(transport) && hasRequiredLevels(transport)
             && (!transport.isQuestLocked() || completedQuests(transport)) && !varbitChecks(transport) && routingVarPlayersPass(transport);
     }
 
@@ -1442,8 +1448,12 @@ import static gps.transport.TransportType.*;
         return true;
     }
 
+    private boolean fossilLocked(Transport transport) {
+        return (FossilTravel.required(transport) & ~fossilUnlocks) != 0;
+    }
+
     private boolean checkPlantedSpiritTrees(Transport transport) {
-        if (!spiritTreeSmartMode) return true;
+        if (!spiritTreeSmartMode && !HostedHouse.isRoute(transport)) return true;
         // Menu updates belong to the live character config, including for nested planning probes.
         PathfinderConfig source = this;
         while (source.planningSource != null) source = source.planningSource;
@@ -1534,7 +1544,7 @@ import static gps.transport.TransportType.*;
         if (pohPortalNames == null) {
             Map<Integer, String> names = new HashMap<>();
             for (var transport : allTransports) {
-                Integer id = TELEPORTATION_PORTAL_POH.equals(transport.getType()) && !isNexusRow(transport) ? transport.objectId() : null;
+                Integer id = TELEPORTATION_PORTAL_POH.equals(transport.getType()) && !isNexusRow(transport) && !HostedHouse.isRoute(transport) ? transport.objectId() : null;
                 if (id != null && transport.getDisplayInfo() != null) names.put(id, transport.getDisplayInfo());
             }
             pohPortalNames = Collections.unmodifiableMap(names);
@@ -1690,14 +1700,7 @@ import static gps.transport.TransportType.*;
         if (transportItems == null) return true;
         Map<Integer, Integer> items = itemSnapshot(checkInventory, checkEquipment, checkBank, checkRunePouch, forceBank);
 
-        // One staff is wielded per cast, but a COMBO staff covers both its elements at once: the
-        // old one-credit-only flag let a lava staff satisfy EARTH and then barred it from FIRE,
-        // sending the Civitas spell to the bank for runes the player provably had (field capture
-        // 20260823-232830). Each rune requirement a staff must cover collects the staff ids the
-        // player HAS; a single staff must sit in every such set (you cast with one staff), and
-        // likewise a single offhand (tome) across the offhand-covered requirements.
-        List<int[]> staffNeeds = new ArrayList<>();
-        List<int[]> offhandNeeds = new ArrayList<>();
+        List<ItemRequirement> equipmentNeeds = null;
         for (var req : transportItems.getRequirements()) {
             boolean missing = true;
             int requiredQuantity = scaledQuantity(req, coinPercent);
@@ -1712,58 +1715,24 @@ import static gps.transport.TransportType.*;
                     }
                 }
             }
-            if (missing && req.getStaffIds() != null) {
-                int[] present = presentIds(items, req.getStaffIds(), requiredQuantity);
-                if (requiredQuantity == 0 ? present.length == req.getStaffIds().length : present.length > 0) {
-                    if (requiredQuantity > 0) staffNeeds.add(present);
-                    missing = false;
-                }
+            if (!missing) continue;
+            int[] staves = req.getStaffIds(), offhands = req.getOffhandIds();
+            if (requiredQuantity <= 0) {
+                if (absentEquipment(staves, items, requiredQuantity) || absentEquipment(offhands, items, requiredQuantity)) continue;
+                return false;
             }
-            if (missing && req.getOffhandIds() != null) {
-                int[] present = presentIds(items, req.getOffhandIds(), requiredQuantity);
-                if (requiredQuantity == 0 ? present.length == req.getOffhandIds().length : present.length > 0) {
-                    if (requiredQuantity > 0) offhandNeeds.add(present);
-                    missing = false;
-                }
-            }
-            if (missing) return false;
+            if (staves == null && offhands == null) return false;
+            if (equipmentNeeds == null) equipmentNeeds = new ArrayList<>();
+            equipmentNeeds.add(req);
         }
-        return coveredByOneItem(staffNeeds) && coveredByOneItem(offhandNeeds);
+        return BankPickupRequirements.equipmentCovers(equipmentNeeds, items);
     }
 
-    /**
-     * The subset of {@code ids} the player can produce: for a positive requirement, the ids held
-     * (any quantity — a staff/tome is not consumed); for a forbidden (=0) requirement, the ids NOT
-     * held (preserving the old branch's "absence satisfies" semantics).
-     */
-    private int[] presentIds(Map<Integer, Integer> items, int[] ids, int requiredQuantity) {
-        int n = 0;
-        var out = new int[ids.length];
-        for (int itemId : ids) {
-            int quantity = items.getOrDefault(itemId, 0);
-            if (requiredQuantity > 0 ? quantity >= 1 : quantity == 0) out[n++] = itemId;
-        }
-        return Arrays.copyOf(out, n);
-    }
-
-    /** Whether one single item id appears in every set — one wielded staff / one offhand tome. */
-    private static boolean coveredByOneItem(List<int[]> needs) {
-        if (needs.size() <= 1) return true;
-        outer:
-        for (int candidate : needs.get(0)) {
-            for (int i = 1; i < needs.size(); i++) {
-                boolean found = false;
-                for (int id : needs.get(i)) {
-                    if (id == candidate) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) continue outer;
-            }
-            return true;
-        }
-        return false;
+    private static boolean absentEquipment(int[] ids, Map<Integer, Integer> items, int quantity) {
+        if (ids == null) return false;
+        int absent = 0;
+        for (int id : ids) if (items.getOrDefault(id, 0) == 0) absent++;
+        return quantity == 0 ? absent == ids.length : absent > 0;
     }
 
     /**

@@ -92,6 +92,12 @@ public final class BalloonLogStorage {
         return low;
     }
 
+    /** The chat-parsed stored log counts, in {@link #TYPE_NAMES} order. */
+    public static int[] counts(ShortestPathConfig config) {
+        return new int[]{config.balloonStoredLogs(), config.balloonStoredOakLogs(),
+            config.balloonStoredWillowLogs(), config.balloonStoredYewLogs(), config.balloonStoredMagicLogs()};
+    }
+
     private static String keyOf(String type) {
         if (type.equals("Logs") || type.equals("regular")) return CONFIG_KEYS[0];
         for (int i = 0; i < TYPE_NAMES.length; i++) {

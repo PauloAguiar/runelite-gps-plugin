@@ -1,9 +1,12 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
+import static gps.ConfigOverrides.override;
 import com.google.gson.*;
 import java.io.*;
 import java.nio.charset.*;
 import java.text.*;
+import java.util.stream.Collectors;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,60 +42,62 @@ import net.runelite.client.*;
         Client client = plugin.getClient();
         RouteSession session = plugin.session();
         ShortestPathConfig config = plugin.getGpsConfig();
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("capturedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
-        snapshot.put("pluginVersion", BuildInfo.pluginVersion());
-        snapshot.put("buildCommit", BuildInfo.buildCommit());
-        snapshot.put("varbitSnapshot", varbitSnapshot(client));
         Player local = client.getLocalPlayer();
-        int playerPacked = local != null ? WorldPointUtil.fromLocalInstance(client, local) : WorldPointUtil.UNDEFINED;
-        snapshot.put("player", packedPointJson(playerPacked));
-        snapshot.put("routesMode", String.valueOf(plugin.getRoutesMode()));
-        snapshot.put("routeLimit", session.limit());
-        snapshot.put("routeCostMultiple", session.costMultiple());
-        snapshot.put("targetSource", plugin.getTargetSource());
-        snapshot.put("altStart", packedPointJson(session.lastStart()));
-        List<Object> targets = new ArrayList<>();
-        for (int target : session.lastTargets()) targets.add(packedPointJson(target));
-        snapshot.put("targets", targets);
-        List<String> exclusions = new ArrayList<>();
-        for (var method : plugin.getUserExclusions()) exclusions.add(methodKey(method));
-        snapshot.put("userExclusions", exclusions);
-        snapshot.put("bankContentsKnown", plugin.isBankContentsKnown());
-        snapshot.put("bankRestored", plugin.isBankRestored());
-        // Smart-detection state, for diagnosing "GPS didn't notice my house/trees" reports.
-        snapshot.put("pohSceneLoaded", PlayerOwnedHouse.isHouseScene(client.getTopLevelWorldView()));
-        snapshot.put("pohMappedRoomsLoaded", PlayerOwnedHouse.houseChunksLoaded(client.getTopLevelWorldView()));
-        snapshot.put("pohScanned", plugin.isPohScanned());
-        snapshot.put("pohNexusDestinations", plugin.nexusDestinations());
+        int playerPacked = local != null ? fromLocalInstance(client, local) : UNDEFINED;
+        var view = client.getTopLevelWorldView();
+        var visit = plugin.hostedHouseVisit();
+        var poh = plugin.pohDetection();
         boolean menuOpen = PohNexus.menuOpen(client);
-        snapshot.put("pohNexusMenuOpen", menuOpen);
+        var snapshot = fields(
+            "capturedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()),
+            "pluginVersion", BuildInfo.pluginVersion(),
+            "buildCommit", BuildInfo.buildCommit(),
+            "varbitSnapshot", varbitSnapshot(client),
+            "player", packedPointJson(playerPacked),
+            "routesMode", String.valueOf(plugin.getRoutesMode()),
+            "routeLimit", session.limit(),
+            "routeCostMultiple", session.costMultiple(),
+            "targetSource", plugin.getTargetSource(),
+            "altStart", packedPointJson(session.lastStart()),
+            "targets", session.lastTargets().stream().map(DebugSnapshot::packedPointJson).collect(Collectors.toList()),
+            "userExclusions", methodKeys(plugin.getUserExclusions()),
+            "bankContentsKnown", plugin.isBankContentsKnown(),
+            "bankRestored", plugin.isBankRestored(),
+            "pohSceneLoaded", PlayerOwnedHouse.isHouseScene(view),
+            "pohMappedRoomsLoaded", PlayerOwnedHouse.houseChunksLoaded(view),
+            "pohScanned", plugin.isPohScanned(),
+            "pohNexusDestinations", plugin.nexusDestinations(),
+            "houseVisit", visit.kind().name(),
+            "pohNexusMenuOpen", menuOpen,
+            "pohRescanConfirmed", poh.isConfirmed(),
+            "pohRescannedThisVisit", poh.isConfirmedHere(),
+            "pohRescanMessage", poh.rescanMessage(),
+            "pohObeliskEnabled", plugin.configValue("usePohObelisk", Boolean.class),
+            "pohDetectedFurniture", PohScanner.encode(poh.detected()),
+            "pohMountedTeleportsEnabled", config.usePohMountedItems(),
+            "spiritTreesSynced", plugin.isSpiritTreeSynced(),
+            "spiritTreesParsedLive", plugin.spiritTreesParsedLive());
+        if (visit.kind() == HostedHouseVisit.Kind.HOST) {
+            snapshot.put("hostFurniture", PohScanner.encode(visit.furniture()));
+            snapshot.put("hostNexusDestinations", visit.nexusRead() ? visit.names() : null);
+        }
         if (menuOpen) {
             snapshot.put("pohNexusMenuDestinations", PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.TEXT1));
             snapshot.put("pohNexusMenuExtras", PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS));
             snapshot.put("pohNexusPanelExtras", plugin.nexusMenuExtras());
         }
-        snapshot.put("pohRescanConfirmed", plugin.pohDetection().isConfirmed());
-        snapshot.put("pohRescannedThisVisit", plugin.pohDetection().isConfirmedHere());
-        snapshot.put("pohRescanMessage", plugin.pohDetection().rescanMessage());
-        snapshot.put("pohObeliskEnabled", plugin.configValue("usePohObelisk", Boolean.class));
         Map<String, Boolean> mounts = new LinkedHashMap<>();
         for (PohMount mount : PohMount.values()) mounts.put(mount.label, plugin.configValue(mount.key, Boolean.class));
         snapshot.put("pohMountsBuilt", mounts);
-        snapshot.put("pohMountedTeleportsEnabled", plugin.getGpsConfig().usePohMountedItems());
-        snapshot.put("pohDetectedFurniture", PohScanner.encode(plugin.pohDetection().detected()));
-        snapshot.put("spiritTreesSynced", plugin.isSpiritTreeSynced());
         if (plugin.isSpiritTreeSynced()) snapshot.put("plantedSpiritTrees", plugin.getAvailablePlantedSpiritTrees());
-        snapshot.put("spiritTreesParsedLive", plugin.spiritTreesParsedLive());
 
         // includeBankPath and useTeleportationItems are omitted: the Owned/All mode forces them
         // (see PathfinderConfig.refresh), so their config value is overridden and misleading;
         // routesMode above is the effective control.
-        Map<String, Object> configValues = new LinkedHashMap<>();
-        configValues.put("avoidWilderness", ConfigOverrides.override("avoidWilderness", config.avoidWilderness()));
-        configValues.put("costBankPickup", ConfigOverrides.override("costBankPickup", config.costBankPickup()));
-        configValues.put("defaultRouteCount", ConfigOverrides.override("defaultRouteCount", config.defaultRouteCount()));
-        snapshot.put("config", configValues);
+        snapshot.put("config", fields(
+            "avoidWilderness", override("avoidWilderness", config.avoidWilderness()),
+            "costBankPickup", override("costBankPickup", config.costBankPickup()),
+            "defaultRouteCount", override("defaultRouteCount", config.defaultRouteCount())));
 
         RouteOption displayed = plugin.getDisplayedRoute();
         List<RouteOption> routes = session.routes();
@@ -105,11 +110,10 @@ import net.runelite.client.*;
         if (displayed != null) {
             snapshot.put("directions", stepsJson(plugin.getRouteDirections(displayed)));
             RouteDirectionsOverlay overlay = plugin.routeDirectionsOverlay();
-            Map<String, Object> progress = new LinkedHashMap<>();
-            progress.put("reachedIndex", overlay.getReachedIndex());
-            progress.put("liveRemainingTicks", overlay.getLiveRemainingTicks());
-            progress.put("speedTilesPerSecond", overlay.getSpeedTilesPerSecond());
-            snapshot.put("progress", progress);
+            snapshot.put("progress", fields(
+                "reachedIndex", overlay.getReachedIndex(),
+                "liveRemainingTicks", overlay.getLiveRemainingTicks(),
+                "speedTilesPerSecond", overlay.getSpeedTilesPerSecond()));
         }
         return snapshot;
     }
@@ -134,20 +138,18 @@ import net.runelite.client.*;
     }
 
     private Map<String, Object> routeJson(RouteOption route) {
-        Map<String, Object> routeJson = new LinkedHashMap<>();
-        routeJson.put("totalCost", route.getTotalCost());
-        routeJson.put("rawCost", route.getRawCost());
-        routeJson.put("reached", route.isReached());
-        routeJson.put("viaBank", route.isViaBank());
-        routeJson.put("oncePacked", route.isOncePacked());
-        routeJson.put("usableNow", route.isUsableNow());
-        List<String> methods = new ArrayList<>();
-        for (var method : route.getMethods()) methods.add(methodKey(method));
-        routeJson.put("methods", methods);
-        routeJson.put("methodEdgeIndexes", route.getMethodEdgeIndexes());
-        routeJson.put("methodDurations", route.getMethodDurations());
-        routeJson.put("walkBeforeSteps", route.getWalkBeforeSteps());
-        routeJson.put("trailingWalkSteps", route.getTrailingWalkSteps());
+        var routeJson = fields(
+            "totalCost", route.getTotalCost(),
+            "rawCost", route.getRawCost(),
+            "reached", route.isReached(),
+            "viaBank", route.isViaBank(),
+            "oncePacked", route.isOncePacked(),
+            "usableNow", route.isUsableNow(),
+            "methods", methodKeys(route.getMethods()),
+            "methodEdgeIndexes", route.getMethodEdgeIndexes(),
+            "methodDurations", route.getMethodDurations(),
+            "walkBeforeSteps", route.getWalkBeforeSteps(),
+            "trailingWalkSteps", route.getTrailingWalkSteps());
         List<Integer> packedPath = new ArrayList<>(route.getPath().size());
         List<Integer> bankFlips = new ArrayList<>();
         for (int i = 0; i < route.getPath().size(); i++) {
@@ -170,28 +172,27 @@ import net.runelite.client.*;
     private static Map<String, Object> generationTiming(AlternativeRoutesService service) {
         long[] genTiming = service != null ? service.getLastTimingSummary() : null;
         if (genTiming == null) return null;
-        Map<String, Object> timingJson = new LinkedHashMap<>();
-        timingJson.put("wallMs", genTiming[0]);
-        timingJson.put("clientMs", genTiming[1]);
-        timingJson.put("rebuildMs", genTiming[2]);
-        timingJson.put("searchCpuMs", genTiming[3]);
-        timingJson.put("searches", genTiming[4]);
+        var timingJson = fields(
+            "wallMs", genTiming[0],
+            "clientMs", genTiming[1],
+            "rebuildMs", genTiming[2],
+            "searchCpuMs", genTiming[3],
+            "searches", genTiming[4]);
         if (genTiming.length > 5) timingJson.put("fieldMs", genTiming[5]);
         // Which searches the time went to and how much each explored (a flat A* heuristic shows
         // up as a huge node count).
         List<Object> searchDetails = new ArrayList<>();
         for (var r : service.getLastSearchRecords()) {
-            Map<String, Object> detail = new LinkedHashMap<>();
-            detail.put("label", r.label);
-            detail.put("cpuMs", r.cpuMs);
-            detail.put("cost", r.resultCost);
-            detail.put("reached", r.reached);
-            detail.put("termination", r.termination);
-            detail.put("nodes", r.nodesChecked);
-            detail.put("transports", r.transportsChecked);
-            detail.put("capped", r.capped);
-            detail.put("astar", r.astar);
-            searchDetails.add(detail);
+            searchDetails.add(fields(
+                "label", r.label,
+                "cpuMs", r.cpuMs,
+                "cost", r.resultCost,
+                "reached", r.reached,
+                "termination", r.termination,
+                "nodes", r.nodesChecked,
+                "transports", r.transportsChecked,
+                "capped", r.capped,
+                "astar", r.astar));
         }
         timingJson.put("searchDetails", searchDetails);
         return timingJson;
@@ -210,35 +211,41 @@ import net.runelite.client.*;
     }
 
     /** A method's identity as the dashboard reads it: type, display info, destination. */
-    private static String methodKey(TeleportMethod method) {
-        return method.getType() + "|" + method.getDisplayInfo() + "|" + method.getDestination();
+    private static List<String> methodKeys(Collection<TeleportMethod> methods) {
+        return methods.stream().map(m -> m.getType() + "|" + m.getDisplayInfo() + "|" + m.getDestination())
+            .collect(Collectors.toList());
+    }
+
+    /** Debug files retain field order and can contain nulls. */
+    private static Map<String, Object> fields(Object... pairs) {
+        var row = new LinkedHashMap<String, Object>();
+        for (int i = 0; i < pairs.length; i += 2) row.put((String) pairs[i], pairs[i + 1]);
+        return row;
     }
 
     /** The directions as JSON rows: text, indexes, ticks and the step kind flags. */
     static List<Object> stepsJson(List<RouteDirections.Step> steps) {
         List<Object> stepsJson = new ArrayList<>();
         for (var step : steps) {
-            Map<String, Object> stepJson = new LinkedHashMap<>();
-            stepJson.put("text", step.getText());
-            stepJson.put("startIndex", step.getStartIndex());
-            stepJson.put("endIndex", step.getEndIndex());
-            stepJson.put("ticks", step.getTicks());
-            stepJson.put("transport", step.isTransport());
-            stepJson.put("door", step.isDoor());
-            stepJson.put("obstacle", step.isObstacle());
-            stepsJson.add(stepJson);
+            stepsJson.add(fields(
+                "text", step.getText(),
+                "startIndex", step.getStartIndex(),
+                "endIndex", step.getEndIndex(),
+                "ticks", step.getTicks(),
+                "transport", step.isTransport(),
+                "door", step.isDoor(),
+                "obstacle", step.isObstacle()));
         }
         return stepsJson;
     }
 
     /** A packed point as {packed, x, y, plane}, or null when undefined. */
     static Map<String, Object> packedPointJson(int packed) {
-        if (packed == WorldPointUtil.UNDEFINED) return null;
-        Map<String, Object> point = new LinkedHashMap<>();
-        point.put("packed", packed);
-        point.put("x", WorldPointUtil.unpackWorldX(packed));
-        point.put("y", WorldPointUtil.unpackWorldY(packed));
-        point.put("plane", WorldPointUtil.unpackWorldPlane(packed));
-        return point;
+        if (packed == UNDEFINED) return null;
+        return fields(
+            "packed", packed,
+            "x", unpackWorldX(packed),
+            "y", unpackWorldY(packed),
+            "plane", unpackWorldPlane(packed));
     }
 }

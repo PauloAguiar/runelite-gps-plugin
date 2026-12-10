@@ -23,7 +23,7 @@ import net.runelite.client.config.*;
 @Slf4j @RequiredArgsConstructor final class PohDetectionService {
     /** RSProfile-scoped: the last scan's furniture (see PohScanner.encode); present = scanned. */
     static final String CONFIG_KEY_POH_FURNITURE = "pohFurniture";
-    private static final int MAX_RESCAN_TICKS = 12;
+    static final int MAX_RESCAN_TICKS = 12;
     private static final String CONFIRMED_SUFFIX = ",confirmed";
     /** Bounds the "scene still loading" retries. */
     static final int MAX_ATTEMPTS = 6;
@@ -82,27 +82,38 @@ import net.runelite.client.config.*;
     @Getter private volatile boolean confirmed;
     @Getter private boolean confirmedHere;
     private volatile String rescanMessage;
-    private int rescanTicks;
-    private PohScanner.Detected rescanCandidate;
-    private int rescanMatches;
+    private StableScan rescan;
+
+    /** A replacement snapshot needs consecutive matching observations. A missing room breaks the streak. */
+    static final class StableScan {
+        private int ticks, matches;
+        private PohScanner.Detected last;
+
+        boolean ready(PohScanner.Detected now) {
+            ticks++;
+            matches = now == null ? 0 : now.equals(last) ? matches + 1 : 1;
+            last = now;
+            return matches >= RESCAN_STABLE_TICKS;
+        }
+
+        boolean timedOut() { return ticks >= MAX_RESCAN_TICKS; }
+    }
     private boolean refreshPending;
 
     /** Request a replacement scan; the next ticks must see a stable house scene. */
     boolean requestRescan() {
         Scene current = scene.get();
-        if (current.guestNexus()) {
-            finishRescan("guest");
-            return false;
-        }
         if (!current.isHouse() || buildingMode.getAsBoolean()) {
             finishRescan("outside");
             return false;
         }
-        rescanTicks = 0;
+        if (current.guestNexus()) {
+            finishRescan("guest");
+            return false;
+        }
+        rescan = new StableScan();
         rescanMessage = null;
         rescanPending = true;
-        rescanCandidate = null;
-        rescanMatches = 0;
         spawned.clear();
         return true;
     }
@@ -113,8 +124,7 @@ import net.runelite.client.config.*;
 
     private void finishRescan(String status) {
         rescanPending = false;
-        rescanCandidate = null;
-        rescanMatches = 0;
+        rescan = null;
         rescanMessage = status == null ? null : TravelText.get("scan." + status);
         refreshPending = true;
     }
@@ -133,8 +143,9 @@ import net.runelite.client.config.*;
     PohScanner.Detected detected() { return detected; }
 
     /** Exact detected names grouped by their furniture sprite, in the same order as the scan list. */
-    ImmutableListMultimap<String, String> furnitureGroups() {
-        PohScanner.Detected found = detected;
+    ImmutableListMultimap<String, String> furnitureGroups() { return furnitureGroups(detected); }
+
+    ImmutableListMultimap<String, String> furnitureGroups(PohScanner.Detected found) {
         if (found == null) return ImmutableListMultimap.of();
         var groups = ImmutableListMultimap.<String, String>builder();
         if (found.jewelleryBox != JewelleryBoxTier.NONE) groups.put("jewellery_box", found.jewelleryBox + " jewellery box");
@@ -256,32 +267,28 @@ import net.runelite.client.config.*;
                 finishRescan("guest");
                 return;
             }
-            if (++rescanTicks > MAX_RESCAN_TICKS) {
-                finishRescan("loading");
-                return;
-            }
-            Set<Integer> ids = current.roomsLoaded() ? current.objectIds() : Set.of();
-            if (!ids.contains(ObjectID.POH_EXIT_PORTAL) && !ids.contains(ObjectID.POH_EXIT_PORTAL_WILDERNESS)) {
-                rescanMatches = 0;
-                rescanCandidate = null;
-                return;
-            }
-            PohScanner.Detected candidate = PohScanner.detect(ids, portalNames.get().keySet());
-            rescanMatches = candidate.equals(rescanCandidate) ? rescanMatches + 1 : 1;
-            rescanCandidate = candidate;
-            if (rescanMatches >= RESCAN_STABLE_TICKS) {
+            PohScanner.Detected candidate = loadedFurniture(current, portalNames.get().keySet());
+            if (rescan.ready(candidate)) {
                 finishRescan("saved");
                 scanResult(candidate, true);
                 spawned.clear();
                 foundThisVisit = true;
                 attempts = 0;
             }
+            else if (rescan.timedOut()) finishRescan("loading");
             return;
         }
         if (!smartDetect.getAsBoolean() || foundThisVisit || attempts >= MAX_ATTEMPTS) return;
         attempts++;
         log.debug("[poh] scan attempt {} (sceneIsHouse={}, spawned={})", attempts, sceneIsHouse, spawned);
         foundThisVisit = scan(current);
+    }
+
+    static PohScanner.Detected loadedFurniture(Scene scene, Set<Integer> portals) {
+        if (!scene.roomsLoaded()) return null;
+        Set<Integer> ids = scene.objectIds();
+        if (!ids.contains(ObjectID.POH_EXIT_PORTAL) && !ids.contains(ObjectID.POH_EXIT_PORTAL_WILDERNESS)) return null;
+        return PohScanner.detect(ids, portals);
     }
 
     private boolean scan(Scene current) {

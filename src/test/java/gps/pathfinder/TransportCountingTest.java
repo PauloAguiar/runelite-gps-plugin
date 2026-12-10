@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.Set;
 import static org.junit.Assert.assertEquals;
 import org.junit.Test;
+import gps.HostedHouse;
 import gps.transport.Transport;
 import gps.transport.TransportLoader;
 import gps.transport.TransportType;
@@ -222,13 +223,15 @@ public class TransportCountingTest
 		// All permutations of spirit tree transports are resolved from origins and
 		// destinations
 		int actualCount = 0;
+		int guestCount = 0;
 		for (int origin : transports.keySet())
 		{
 			for (Transport transport : transports.get(origin))
 			{
 				if (TransportType.SPIRIT_TREE.equals(transport.getType()))
 				{
-					actualCount++;
+					if (HostedHouse.isRoute(transport)) guestCount++;
+					else actualCount++;
 				}
 			}
 		}
@@ -252,5 +255,7 @@ public class TransportCountingTest
 		 * = 1846
 		 */
 		assertEquals(1846, actualCount);
+		// The scanned host tree can depart to every network destination except the house.
+		assertEquals(13, guestCount);
 	}
 }

@@ -9,6 +9,7 @@ final class NetworkMenuRows {
     static Widget find(Client client, TeleportMethod method) {
         String name = method.getDisplayInfo();
         if (name == null) return null;
+        if (name.startsWith(HostedHouse.PREFIX)) name = name.substring(HostedHouse.PREFIX.length());
         switch (method.getType()) {
             case TELEPORTATION_PORTAL_POH:
                 if (!name.startsWith("Portal Nexus: ")) return null;
@@ -18,12 +19,7 @@ final class NetworkMenuRows {
                 if (name.startsWith("Respawn (")) name = "Respawn";
                 return row(client, name, TelenexusTeleport.TEXT1, TelenexusTeleport.EXTRAS);
             case SPIRIT_TREE:
-                // Scripts 217 and 9142 reuse these components for many unrelated menus.
-                int options;
-                if (row(client, SpiritTreeSync.TITLE, Menu.LJ_LAYER2) != null) options = Menu.LJ_LAYER1;
-                else if (row(client, SpiritTreeSync.TITLE, MenuNew.TITLE) != null) options = MenuNew.TEXT;
-                else return null;
-                return row(client, PohNexus.menuName(name), options);
+                return spiritRow(client, PohNexus.menuName(name));
             case TELEPORTATION_BOX:
                 if (method.getMount() != null) return null;
                 name = PohNexus.menuName(name);
@@ -34,6 +30,18 @@ final class NetworkMenuRows {
             default:
                 return null;
         }
+    }
+
+    /** The same enabled row the highlighter sees is evidence of a personal house entry. */
+    static boolean ownTreeSelected(Client client, int component, Widget clicked) {
+        return clicked != null && (component == Menu.LJ_LAYER1 || component == MenuNew.TEXT)
+            && clicked == spiritRow(client, "Your house");
+    }
+
+    private static Widget spiritRow(Client client, String name) {
+        if (row(client, SpiritTreeSync.TITLE, Menu.LJ_LAYER2) != null) return row(client, name, Menu.LJ_LAYER1);
+        if (row(client, SpiritTreeSync.TITLE, MenuNew.TITLE) != null) return row(client, name, MenuNew.TEXT);
+        return null;
     }
 
     private static Widget row(Client client, String name, int... components) {

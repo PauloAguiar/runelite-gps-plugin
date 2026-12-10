@@ -1,7 +1,6 @@
 package gps.transport.parser;
 
 import java.util.*;
-import java.util.regex.*;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -20,10 +19,6 @@ import lombok.extern.slf4j.Slf4j;
  * </p>
  */
 @Slf4j public class VarRequirementParser implements FieldParser<Set<VarRequirement>> {
-    private static final String DELIM_MULTI = ";";
-    /** Alternatives within a clause: any one holding satisfies it. */
-    private static final String DELIM_OR = "||";
-
     private final VarRequirement.VarType varType;
 
     /**
@@ -48,11 +43,11 @@ import lombok.extern.slf4j.Slf4j;
         if (value == null || value.isEmpty()) return result;
 
         try {
-            for (var requirement : value.split(DELIM_MULTI)) {
+            for (var requirement : value.split(";")) {
                 if (requirement.isEmpty()) continue;
 
                 List<VarRequirement> clauses = new ArrayList<>();
-                for (var clause : requirement.split(Pattern.quote(DELIM_OR))) {
+                for (var clause : requirement.split("\\|\\|")) {
                     VarRequirement parsed = parseRequirement(clause);
                     if (parsed == null) {
                         clauses.clear();
@@ -72,7 +67,7 @@ import lombok.extern.slf4j.Slf4j;
 
     private VarRequirement parseRequirement(String requirement) {
         for (var checkType : VarCheckType.values()) {
-            String[] parts = requirement.split(Pattern.quote(checkType.getCode()));
+            String[] parts = requirement.split(checkType.getCode());
             if (parts.length == 2) {
                 int id = Integer.parseInt(parts[0]);
                 int val = Integer.parseInt(parts[1]);

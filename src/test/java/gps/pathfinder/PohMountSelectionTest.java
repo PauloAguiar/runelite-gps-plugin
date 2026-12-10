@@ -67,7 +67,9 @@ public class PohMountSelectionTest
 	{
 		for (TeleportMethod method : availability.keySet())
 		{
-			if (method.getType() == TransportType.TELEPORTATION_BOX && method.label().startsWith(mount + ":"))
+			if (method.getType() == TransportType.TELEPORTATION_BOX && method.label().startsWith(mount + ":")
+				&& !method.getDisplayInfo().startsWith("Host's ")
+				&& (!mount.equals("Digsite pendant") || method.getDisplayInfo().equals("1: Digsite")))
 			{
 				return method;
 			}
@@ -90,7 +92,8 @@ public class PohMountSelectionTest
 		for (Transport transport : planning(false, false, true, false).getAllTransports())
 		{
 			String info = transport.getObjectInfo();
-			if (transport.getType() == TransportType.TELEPORTATION_BOX && info != null && info.contains("Digsite Pendant"))
+			if (!gps.HostedHouse.isRoute(transport) && transport.getType() == TransportType.TELEPORTATION_BOX
+				&& info != null && info.contains("Digsite Pendant"))
 			{
 				objects.put(transport.getDisplayInfo(), Integer.parseInt(info.substring(info.lastIndexOf(' ') + 1)));
 			}
@@ -138,6 +141,42 @@ public class PohMountSelectionTest
 		assertTrue(containsMount(all.getTransportsPacked(false), "Amulet of Glory"));
 	}
 
+	@Test
+	public void fossilMachineAndMushtreeDiscoveriesAreRequiredInOwnedRoutesAndOptionalInPlanning()
+	{
+		when(config.useTeleportationItems()).thenReturn(TeleportationItem.INVENTORY);
+		when(config.pohMountDigsite()).thenReturn(true);
+		var live = new TestPathfinderConfig(client, config);
+		live.setPlanningMode(false);
+		live.setBypassItemPossession(false);
+		live.refresh();
+		assertTrue(fossilExits(live).isEmpty());
+		var hypothetical = live.copyForPlanning();
+		hypothetical.setPlanningMode(true);
+		hypothetical.setBypassItemPossession(true);
+		hypothetical.refresh();
+		assertEquals(java.util.Set.of(1, 2, 4, 8, 16), fossilExits(hypothetical));
+		live.setFossilUnlocks(16 | 2);
+		live.refresh();
+		assertEquals(java.util.Set.of(2, 16), fossilExits(live));
+		var packed = live.copyForPlanning();
+		packed.setPlanningMode(false);
+		packed.refresh();
+		assertEquals(java.util.Set.of(2, 16), fossilExits(packed));
+	}
+
+	private static java.util.Set<Integer> fossilExits(PathfinderConfig cfg)
+	{
+		var bits = new java.util.HashSet<Integer>();
+		var graph = cfg.getTransportsPacked(false);
+		for (int tile : graph.keys()) for (Transport t : graph.getOrDefault(tile, new Transport[0]))
+		{
+			int bit = gps.FossilTravel.required(t);
+			if (bit != 0) bits.add(bit);
+		}
+		return bits;
+	}
+
 	private static boolean containsMount(gps.PrimitiveIntHashMap<Transport[]> graph, String name)
 	{
 		for (int tile : graph.keys())
@@ -159,8 +198,8 @@ public class PohMountSelectionTest
 		noXerics.refresh();
 		boolean xericsEdge = false;
 		boolean gloryEdge = false;
-		// The mounts sit on two house tiles (glory/cape at 1960,5750; Xeric's/digsite at
-		// 1886,5760) — scan every origin rather than hard-code either.
+		// The mounts sit on two house tiles (glory/cape at 1960, 5750; Xeric's/digsite at
+		// 1886, 5760) — scan every origin rather than hard-code either.
 		gps.PrimitiveIntHashMap<gps.transport.Transport[]> byOrigin = noXerics.getTransportsPacked(false);
 		for (int origin : byOrigin.keys())
 		{

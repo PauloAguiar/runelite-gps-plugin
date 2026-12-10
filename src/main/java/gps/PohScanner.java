@@ -112,10 +112,14 @@ public final class PohScanner {
 
     /** The physical variants that perform a virtual house departure in the player's actual layout. */
     static IntPredicate exitObjects(Transport exit, int target, Map<Integer, String> portals) {
+        if (target == POH_EXIT_PORTAL) return id -> id == target || id == POH_EXIT_PORTAL_WILDERNESS;
         switch (exit.getType()) {
             case TELEPORTATION_PORTAL_POH:
                 if (exit.getObjectInfo().contains("Portal Nexus")) return NEXUS_IDS::contains;
-                return id -> exit.getDisplayInfo() != null && exit.getDisplayInfo().equals(portals.get(id));
+                return id -> {
+                    String name = portals.get(id);
+                    return name != null && (exit.getOrigin() == HostedHouse.LANDING ? HostedHouse.PREFIX + name : name).equals(exit.getDisplayInfo());
+                };
             case SPIRIT_TREE:
                 return id -> SPIRIT_TREES.contains(id) || COMBINED_TREES.contains(id);
             case FAIRY_RING:

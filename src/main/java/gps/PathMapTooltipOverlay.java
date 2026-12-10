@@ -10,24 +10,16 @@ import net.runelite.api.gameval.*;
 import net.runelite.client.ui.*;
 import net.runelite.client.ui.overlay.*;
 import gps.pathfinder.*;
-import gps.transport.*;
 
-public class PathMapTooltipOverlay extends Overlay {
+public class PathMapTooltipOverlay extends GpsOverlay {
     private static final int TOOLTIP_OFFSET_HEIGHT = 25;
     private static final int TOOLTIP_OFFSET_WIDTH = 15;
     private static final int TOOLTIP_PADDING_HEIGHT = 1;
     private static final int TOOLTIP_PADDING_WIDTH = 2;
     private static final int TOOLTIP_TEXT_OFFSET_HEIGHT = -2;
 
-    private final Client client;
-    private final ShortestPathPlugin plugin;
-
     @Inject private PathMapTooltipOverlay(Client client, ShortestPathPlugin plugin) {
-        this.client = client;
-        this.plugin = plugin;
-        setPosition(OverlayPosition.DYNAMIC);
-        setPriority(Overlay.PRIORITY_HIGHEST);
-        setLayer(OverlayLayer.MANUAL);
+        super(client, plugin, OverlayLayer.MANUAL, PRIORITY_HIGHEST);
         drawAfterInterface(InterfaceID.WORLDMAP);
     }
 
@@ -40,10 +32,11 @@ public class PathMapTooltipOverlay extends Overlay {
             List<PathStep> path = plugin.getDisplayPath();
             Point cursorPos = client.getMouseCanvasPosition();
             for (int i = 0; i < path.size(); i++) {
-                if (drawTooltip(graphics, map, cursorPos, path.get(i).getPackedPosition(), path, i)) return null;
+                int point = path.get(i).getPackedPosition();
+                if (point != HostedHouse.LANDING && drawTooltip(graphics, map, cursorPos, point, path, i)) return null;
             }
             for (int target : plugin.getPathTargets()) {
-                if (!path.isEmpty() && target != path.get(path.size() - 1).getPackedPosition())
+                if (unusedTarget(path, target))
                     drawTooltip(graphics, map, cursorPos, target, path, -1);
             }
         }
@@ -58,18 +51,9 @@ public class PathMapTooltipOverlay extends Overlay {
         List<String> rows = new ArrayList<>(Arrays.asList("GPS route:", pathIndex < 0 ? "Unused target" : ("Step " + (pathIndex + 1) + " of " + path.size())));
         PathStep nextStep = EdgeTransports.nextStep(path, pathIndex);
         if (nextStep != null && nextStep.getPackedPosition() != WorldPointUtil.UNDEFINED) {
-            PathStep currentStep = path.get(pathIndex);
-            for (var transport : plugin.transportsForEdge(currentStep, nextStep)) {
-                if (transport.getDisplayInfo() != null && !transport.getDisplayInfo().isEmpty()) {
-                    String displayInfo = transport.getDisplayInfo();
-                    // Check if this transport goes to POH - if so, look ahead to find the exit
-                    // transport
-                    String pohExitInfo = PlayerOwnedHouse.exitInfo(nextStep.getPackedPosition(), path, pathIndex, plugin::transportsForEdge);
-                    if (pohExitInfo != null) displayInfo = displayInfo + " (Exit: " + pohExitInfo + ")";
-                    rows.add(displayInfo);
-                    break;
-                }
-            }
+            String houseExit = PlayerOwnedHouse.exitInfo(nextStep.getPackedPosition(), path, pathIndex, plugin::transportsForEdge);
+            String info = transportHint(plugin.transportsForEdge(path.get(pathIndex), nextStep), houseExit);
+            if (info != null) rows.add(info);
         }
 
         graphics.setFont(FontManager.getRunescapeFont());
@@ -79,14 +63,10 @@ public class PathMapTooltipOverlay extends Overlay {
         int clippedHeight = tooltipHeight * rows.size() + TOOLTIP_PADDING_HEIGHT * 2;
         int clippedWidth = tooltipWidth + TOOLTIP_PADDING_WIDTH * 2;
 
-        Rectangle worldMapBounds = map.bounds;
-        int worldMapRightBoundary = worldMapBounds.width + worldMapBounds.x;
-        int worldMapBottomBoundary = worldMapBounds.height + worldMapBounds.y;
-
-        int drawPointX = map.pixelX(point) + TOOLTIP_OFFSET_WIDTH;
+        Rectangle bounds = map.bounds;
+        int drawPointX = Math.min(map.pixelX(point) + TOOLTIP_OFFSET_WIDTH, bounds.x + bounds.width - clippedWidth);
         int drawPointY = map.pixelY(point);
-        if (drawPointX + clippedWidth > worldMapRightBoundary) drawPointX = worldMapRightBoundary - clippedWidth;
-        if (drawPointY + clippedHeight > worldMapBottomBoundary) drawPointY -= clippedHeight;
+        if (drawPointY + clippedHeight > bounds.y + bounds.height) drawPointY -= clippedHeight;
         drawPointY += TOOLTIP_OFFSET_HEIGHT;
 
         int tooltipRectX = drawPointX - TOOLTIP_PADDING_WIDTH;

@@ -156,7 +156,7 @@ public final class BankPickupRequirements {
      * Returns true if the player has at least {@code requiredQty} of any id in {@code itemIds}
      * across inventory/equipment/rune-pouch.
      */
-    private static boolean hasAnyItem(Map<Integer, Integer> playerHas, int[] itemIds, int requiredQty) {
+    public static boolean hasAnyItem(Map<Integer, Integer> playerHas, int[] itemIds, int requiredQty) {
         return firstAvailableId(playerHas, itemIds, requiredQty) != -1;
     }
 
@@ -183,17 +183,58 @@ public final class BankPickupRequirements {
     /** As above with the charter fare discount ({@code coinPercent}) applied to coin requirements. */
     public static boolean transportSatisfiedBy(Transport transport, Map<Integer, Integer> playerHas, int coinPercent) {
         if (transport.getItemRequirements() == null) return true;
+        List<ItemRequirement> equipmentNeeds = null;
         for (var req : transport.getItemRequirements().getRequirements()) {
             int qty = PathfinderConfig.scaledQuantity(req, coinPercent);
             if (qty == 0) {
                 if (hasAnyItem(playerHas, req.getItemIds(), 1)) return false;
             }
             else if (!hasAnyItem(playerHas, req.getItemIds(), qty)) {
-                if (!hasAnyItem(playerHas, req.getStaffIds(), 1) && !hasAnyItem(playerHas, req.getOffhandIds(), 1)) return false;
-                return new BankPickupRequirements(playerHas, null, null).pickupsFor(transport, coinPercent) != null;
+                if (req.getStaffIds() == null && req.getOffhandIds() == null) return false;
+                if (equipmentNeeds == null) equipmentNeeds = new ArrayList<>();
+                equipmentNeeds.add(req);
             }
         }
-        return true;
+        return equipmentCovers(equipmentNeeds, playerHas);
+    }
+
+    /** The runes not supplied loose must fit a single wielded staff and a single equipped tome. */
+    public static boolean equipmentCovers(List<ItemRequirement> needs, Map<Integer, Integer> items) {
+        if (needs == null) return true;
+        for (var req : needs)
+            if (!hasAnyItem(items, req.getStaffIds(), 1) && !hasAnyItem(items, req.getOffhandIds(), 1)) return false;
+        if (needs.size() <= 1) return true;
+        return chooseEquipment(needs, items, null) != null;
+    }
+
+    /** Null if no combination works. For a cue prefer the fewest changes, then the fewest items. */
+    public static Set<Integer> chooseEquipment(List<ItemRequirement> needs, Map<Integer, Integer> items, Set<Integer> worn) {
+        if (needs.isEmpty()) return Set.of();
+        IntPredicate held = id -> items.getOrDefault(id, 0) > 0;
+        var staves = equipmentChoices(needs, ItemRequirement::getStaffIds, held);
+        var offhands = equipmentChoices(needs, ItemRequirement::getOffhandIds, held);
+        Set<Integer> best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (int staff : staves) {
+            nextPair:
+            for (int offhand : offhands) {
+                for (var req : needs)
+                    if (!accepts(req.getStaffIds(), staff) && !accepts(req.getOffhandIds(), offhand)) continue nextPair;
+                if (worn == null) return Set.of(); // Route classification needs only the yes/no result.
+                int score = equipmentCost(staff, worn) + equipmentCost(offhand, worn);
+                if (score >= bestScore) continue;
+                bestScore = score;
+                best = new LinkedHashSet<>();
+                if (staff >= 0) best.add(staff);
+                if (offhand >= 0) best.add(offhand);
+            }
+        }
+        return best;
+    }
+
+    private static int equipmentCost(int item, Set<Integer> worn) {
+        if (item < 0) return 0;
+        return worn.contains(item) ? 1 : 4;
     }
 
     /** The bank slots and quantities this row still needs. Null means the bank cannot supply it. */
@@ -204,8 +245,9 @@ public final class BankPickupRequirements {
     private Map<Integer, Integer> pickupsFor(Transport transport, int coinPercent, Map<Integer, Integer> spent) {
         if (transport.getItemRequirements() == null) return Map.of();
         List<ItemRequirement> needs = transport.getItemRequirements().getRequirements();
-        Set<Integer> staves = equipmentChoices(needs, ItemRequirement::getStaffIds);
-        Set<Integer> offhands = equipmentChoices(needs, ItemRequirement::getOffhandIds);
+        IntPredicate available = id -> playerHas.containsKey(id) || bankHas.containsKey(id);
+        Set<Integer> staves = equipmentChoices(needs, ItemRequirement::getStaffIds, available);
+        Set<Integer> offhands = equipmentChoices(needs, ItemRequirement::getOffhandIds, available);
         Map<Integer, Integer> best = null;
         int leastSpent = Integer.MAX_VALUE;
         // A cast can use one staff and one offhand. Prefer the fewest distinct bank items.
@@ -229,12 +271,12 @@ public final class BankPickupRequirements {
         return best;
     }
 
-    private Set<Integer> equipmentChoices(List<ItemRequirement> needs, Function<ItemRequirement, int[]> alternatives) {
+    private static Set<Integer> equipmentChoices(List<ItemRequirement> needs, Function<ItemRequirement, int[]> alternatives, IntPredicate available) {
         Set<Integer> choices = new LinkedHashSet<>();
         choices.add(-1); // Loose items can satisfy the row without this equipment slot.
         for (var req : needs) {
             int[] ids = alternatives.apply(req);
-            if (ids != null) for (int id : ids) if (playerHas.containsKey(id) || bankHas.containsKey(id)) choices.add(id);
+            if (ids != null) for (int id : ids) if (available.test(id)) choices.add(id);
         }
         return choices;
     }

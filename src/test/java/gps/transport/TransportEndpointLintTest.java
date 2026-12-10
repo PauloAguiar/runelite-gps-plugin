@@ -1,5 +1,6 @@
 package gps.transport;
 
+import gps.HostedHouse;
 import gps.ShortestPathConfig;
 import gps.TeleportationItem;
 import gps.WorldPointUtil;
@@ -100,7 +101,7 @@ public class TransportEndpointLintTest
 			}
 			int origin = transport.getOrigin();
 			int destination = transport.getDestination();
-			if (origin != Transport.UNDEFINED_ORIGIN && !inBand(origin) && !gps.SailingSea.isSailable(origin))
+			if (origin != Transport.UNDEFINED_ORIGIN && !virtualOrInstanced(origin) && !gps.SailingSea.isSailable(origin))
 			{
 				checked++;
 				if (!standableOrigin(map, origin))
@@ -108,7 +109,7 @@ public class TransportEndpointLintTest
 					offenders.add("origin " + describe(transport, origin));
 				}
 			}
-			if (destination != WorldPointUtil.UNDEFINED && !inBand(destination) && !gps.SailingSea.isSailable(destination))
+			if (destination != WorldPointUtil.UNDEFINED && !virtualOrInstanced(destination) && !gps.SailingSea.isSailable(destination))
 			{
 				checked++;
 				if (!standableLanding(map, destination))
@@ -153,10 +154,11 @@ public class TransportEndpointLintTest
 			+ String.join("\n  ", stale.subList(0, Math.min(40, stale.size()))), stale.isEmpty());
 	}
 
-	private static boolean inBand(int packed)
+	private static boolean virtualOrInstanced(int packed)
 	{
 		int y = WorldPointUtil.unpackWorldY(packed);
-		return y >= INSTANCE_MIN_Y && y <= INSTANCE_MAX_Y;
+		// The guest instance is represented by an intentionally isolated graph node.
+		return packed == HostedHouse.LANDING || y >= INSTANCE_MIN_Y && y <= INSTANCE_MAX_Y;
 	}
 
 	private static boolean standableOrigin(CollisionMap map, int packed)

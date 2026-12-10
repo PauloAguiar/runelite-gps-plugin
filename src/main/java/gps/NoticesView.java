@@ -1,5 +1,7 @@
 package gps;
 
+import gps.RouteIcons.Glyph;
+
 import java.awt.*;
 import java.util.*;
 import java.util.List;
@@ -48,7 +50,7 @@ final class NoticesView extends JPanel {
 
     static JPanel warning(String key, Runnable action, JComponent details) {
         String[] row = TEXT.get(key);
-        JPanel panel = banner(RouteIcons.BANNER_WARNING, row[1], row[2], BANNER_WARN_ACCENT);
+        JPanel panel = banner(Glyph.BANNER_WARNING.icon, row[1], row[2], BANNER_WARN_ACCENT);
         if (action != null) {
             var footer = new JPanel(new BorderLayout(0, 3));
             footer.setOpaque(false);
@@ -66,7 +68,7 @@ final class NoticesView extends JPanel {
 
     /** The status banner's flavour, which picks its icon and accent. */
     @RequiredArgsConstructor enum Kind {
-        WARNING(RouteIcons.BANNER_WARNING, BANNER_WARN_ACCENT), OK(RouteIcons.CHECK, BANNER_OK_ACCENT), INFO(RouteIcons.BANNER_INFO, BANNER_INFO_ACCENT);
+        WARNING(Glyph.BANNER_WARNING.icon, BANNER_WARN_ACCENT), OK(Glyph.CHECK.icon, BANNER_OK_ACCENT), INFO(Glyph.BANNER_INFO.icon, BANNER_INFO_ACCENT);
         final Icon icon;
         final Color accent;
     }
@@ -158,8 +160,10 @@ final class NoticesView extends JPanel {
         List<String> lowLogs = plugin.getBalloonLowLogTypes();
         if (!lowLogs.isEmpty()) warnings.add(balloonLowBanner.apply(lowLogs));
         ShortestPathConfig cfg = plugin.getGpsConfig();
-        if (cfg.usePoh() && cfg.pohSmartDetect() && !plugin.hasConfirmedHouse() && plugin.getHouseLocationName() != null)
-            warnings.add(plugin.inHouseScene() ? warning("houseHere", plugin.isPohRescanPending() ? null : plugin::rescanPoh)
+        var visit = plugin.hostedHouseVisit();
+        if ((visit == null || visit.kind() == HostedHouseVisit.Kind.OWN || visit.kind() == HostedHouseVisit.Kind.OUTSIDE)
+            && cfg.usePoh() && cfg.pohSmartDetect() && !plugin.hasConfirmedHouse() && plugin.getHouseLocationName() != null)
+            warnings.add(visit != null && visit.kind() == HostedHouseVisit.Kind.OWN ? warning("houseHere", plugin.isPohRescanPending() ? null : plugin::rescanPoh)
                 : warning("house", plugin::routeToHousePortal));
         if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced())
             warnings.add(warning("trees", plugin::routeToSpiritTree));
@@ -188,7 +192,7 @@ final class NoticesView extends JPanel {
      */
     private JButton warningToggleRow(int count, boolean hidden) {
         String label = count + (count == 1 ? " warning" : " warnings") + (hidden ? " · Show" : " · Hide");
-        JButton toggle = subtleButton(new JButton(label, RouteIcons.BANNER_WARNING));
+        JButton toggle = subtleButton(new JButton(label, Glyph.BANNER_WARNING.icon));
         toggle.setHorizontalAlignment(SwingConstants.LEFT);
         toggle.addActionListener(e -> {
             plugin.setPanelConfig("hideWarningBanners", !hidden);
@@ -202,7 +206,7 @@ final class NoticesView extends JPanel {
      * boolean config key and the next render drops the banner for good.
      */
     private JPanel withDismiss(JPanel banner, String dismissedConfigKey) {
-        var close = subtleButton(new JButton(RouteIcons.CROSS_DIM));
+        var close = subtleButton(new JButton(Glyph.CROSS_DIM.icon));
         close.setBorder(new EmptyBorder(0, 4, 0, 2));
         close.setToolTipText("Dismiss permanently");
         close.getAccessibleContext().setAccessibleName("Dismiss permanently");

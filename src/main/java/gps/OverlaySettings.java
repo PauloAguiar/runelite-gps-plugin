@@ -1,5 +1,6 @@
 package gps;
 
+import static gps.ConfigOverrides.override;
 import java.awt.*;
 import net.runelite.client.config.*;
 
@@ -45,39 +46,39 @@ final class OverlaySettings {
     final String unreachableText;
 
     private OverlaySettings(ShortestPathConfig config) {
-        drawMap = ConfigOverrides.override("drawMap", config.drawMap());
-        drawMinimap = ConfigOverrides.override("drawMinimap", config.drawMinimap());
-        drawTiles = ConfigOverrides.override("drawTiles", config.drawTiles());
-        drawRecalculationRanges = ConfigOverrides.override("drawRecalculationRanges", config.drawRecalculationRanges());
-        showTransportInfo = ConfigOverrides.override("showTransportInfo", config.showTransportInfo());
-        showBankPickupInfo = ConfigOverrides.override("showBankPickupInfo", config.showBankPickupInfo());
+        drawMap = override("drawMap", config.drawMap());
+        drawMinimap = override("drawMinimap", config.drawMinimap());
+        drawTiles = override("drawTiles", config.drawTiles());
+        drawRecalculationRanges = override("drawRecalculationRanges", config.drawRecalculationRanges());
+        showTransportInfo = override("showTransportInfo", config.showTransportInfo());
+        showBankPickupInfo = override("showBankPickupInfo", config.showBankPickupInfo());
 
-        colourPath = ConfigOverrides.override("colourPath", config.colourPath());
-        colourPathSailing = ConfigOverrides.override("colourPathSailing", config.colourPathSailing());
-        colourPathBlocked = ConfigOverrides.override("colourPathBlocked", config.colourPathBlocked());
-        colourPathCalculating = ConfigOverrides.override("colourPathCalculating", config.colourPathCalculating());
-        colourPathUnreachable = ConfigOverrides.override("colourPathUnreachable", config.colourPathUnreachable());
-        colourText = ConfigOverrides.override("colourText", config.colourText());
-        colourTeleportPulse = ConfigOverrides.override("colourTeleportPulse", config.colourTeleportPulse());
-        colourOverlayAccent = ConfigOverrides.override("colourOverlayAccent", config.colourOverlayAccent());
-        colourRouteItem = ConfigOverrides.override("colourRouteItem", config.colourRouteItem());
+        colourPath = override("colourPath", config.colourPath());
+        colourPathSailing = override("colourPathSailing", config.colourPathSailing());
+        colourPathBlocked = override("colourPathBlocked", config.colourPathBlocked());
+        colourPathCalculating = override("colourPathCalculating", config.colourPathCalculating());
+        colourPathUnreachable = override("colourPathUnreachable", config.colourPathUnreachable());
+        colourText = override("colourText", config.colourText());
+        colourTeleportPulse = override("colourTeleportPulse", config.colourTeleportPulse());
+        colourOverlayAccent = override("colourOverlayAccent", config.colourOverlayAccent());
+        colourRouteItem = override("colourRouteItem", config.colourRouteItem());
 
-        unreachableTargetDistance = ConfigOverrides.override("unreachableTargetDistanceThreshold", config.unreachableTargetDistance());
+        unreachableTargetDistance = override("unreachableTargetDistanceThreshold", config.unreachableTargetDistance());
         unreachableText = config.unreachableText();
 
-        showTeleportPulse = ConfigOverrides.override("showTeleportPulse", config.showTeleportPulse());
-        showPathPulse = ConfigOverrides.override("showPathPulse", config.showPathPulse());
-        showPathArrows = ConfigOverrides.override("showPathArrows", config.showPathArrows());
-        highlightRouteItem = ConfigOverrides.override("highlightRouteItem", config.highlightRouteItem());
-        showDirections = ConfigOverrides.override("showDirections", config.showDirections());
-        directionsSteps = ConfigOverrides.override("directionsSteps", config.directionsSteps());
-        overrideOverlayTransparency = ConfigOverrides.override("overrideOverlayTransparency", config.overrideOverlayTransparency());
-        overlayTransparency = ConfigOverrides.override("overlayTransparency", config.overlayTransparency());
+        showTeleportPulse = override("showTeleportPulse", config.showTeleportPulse());
+        showPathPulse = override("showPathPulse", config.showPathPulse());
+        showPathArrows = override("showPathArrows", config.showPathArrows());
+        highlightRouteItem = override("highlightRouteItem", config.highlightRouteItem());
+        showDirections = override("showDirections", config.showDirections());
+        directionsSteps = override("directionsSteps", config.directionsSteps());
+        overrideOverlayTransparency = override("overrideOverlayTransparency", config.overrideOverlayTransparency());
+        overlayTransparency = override("overlayTransparency", config.overlayTransparency());
         compactOverlay = config.compactOverlay();
         useCustomOverlayFont = config.useCustomOverlayFont();
         overlayFont = config.overlayFont();
-        arrivalAutoDismiss = ConfigOverrides.override("arrivalAutoDismiss", config.arrivalAutoDismiss());
-        arrivalDismissSeconds = ConfigOverrides.override("arrivalDismissSeconds", config.arrivalDismissSeconds());
+        arrivalAutoDismiss = override("arrivalAutoDismiss", config.arrivalAutoDismiss());
+        arrivalDismissSeconds = override("arrivalDismissSeconds", config.arrivalDismissSeconds());
     }
 
     /** A snapshot of the config as it stands, overrides applied. */

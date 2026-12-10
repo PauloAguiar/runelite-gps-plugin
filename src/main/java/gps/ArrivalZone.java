@@ -2,7 +2,6 @@ package gps;
 
 import gps.pathfinder.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 
@@ -83,38 +82,7 @@ final class ArrivalZone {
      * Without a map, or with no steps, the zone is the end tile alone.
      */
     static Set<Integer> flood(CollisionMap map, int end, int maxSteps) {
-        Set<Integer> zone = new HashSet<>();
-        zone.add(end);
-        if (map == null || maxSteps <= 0) return zone;
-        int plane = WorldPointUtil.unpackWorldPlane(end);
-        List<Integer> frontier = new ArrayList<>();
-        frontier.add(end);
-        for (int depth = 0; depth < maxSteps && !frontier.isEmpty(); depth++) {
-            List<Integer> next = new ArrayList<>();
-            for (int tile : frontier) {
-                int x = WorldPointUtil.unpackWorldX(tile);
-                int y = WorldPointUtil.unpackWorldY(tile);
-                boolean n = map.n(x, y, plane);
-                boolean s = map.s(x, y, plane);
-                boolean e = map.e(x, y, plane);
-                boolean w = map.w(x, y, plane);
-                grow(zone, next, x, y + 1, plane, n);
-                grow(zone, next, x, y - 1, plane, s);
-                grow(zone, next, x + 1, y, plane, e);
-                grow(zone, next, x - 1, y, plane, w);
-                grow(zone, next, x + 1, y + 1, plane, n && e && map.e(x, y + 1, plane) && map.n(x + 1, y, plane));
-                grow(zone, next, x - 1, y + 1, plane, n && w && map.w(x, y + 1, plane) && map.n(x - 1, y, plane));
-                grow(zone, next, x + 1, y - 1, plane, s && e && map.e(x, y - 1, plane) && map.s(x + 1, y, plane));
-                grow(zone, next, x - 1, y - 1, plane, s && w && map.w(x, y - 1, plane) && map.s(x - 1, y, plane));
-            }
-            frontier = next;
-        }
-        return zone;
-    }
-
-    private static void grow(Set<Integer> zone, List<Integer> next, int x, int y, int plane, boolean open) {
-        if (!open) return;
-        int packed = WorldPointUtil.packWorldPoint(x, y, plane);
-        if (zone.add(packed)) next.add(packed);
+        if (map == null || maxSteps <= 0) return Set.of(end);
+        return RouteProgress.walkDistances(map, end, maxSteps).keySet();
     }
 }

@@ -93,6 +93,10 @@ public class RouteIconsTest
 				}
 			}
 		}
+		for (RouteIcons.Glyph glyph : RouteIcons.Glyph.values())
+		{
+			icons.put(glyph.name(), toBuffered(glyph.icon));
+		}
 		for (Field field : RouteIcons.class.getDeclaredFields())
 		{
 			if (!Modifier.isStatic(field.getModifiers()))

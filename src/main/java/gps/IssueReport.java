@@ -1,9 +1,7 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
 import lombok.RequiredArgsConstructor;
-import net.runelite.api.*;
 import net.runelite.api.*;
 import net.runelite.api.gameval.InventoryID;
 
@@ -20,23 +18,14 @@ import net.runelite.api.gameval.InventoryID;
     String body() {
         RouteSession session = plugin.session();
         ShortestPathConfig config = plugin.getGpsConfig();
-        var body = new StringBuilder();
-        // No "describe the issue" headings here: the GitHub issue template provides those; this
-        // block is what the player pastes under them.
-        body.append("*Auto-captured context — please keep:*\n");
-        body.append("- GPS ").append(BuildInfo.pluginVersion()).append('\n');
-        body.append("- Build ").append(BuildInfo.buildCommit()).append('\n');
-        body.append("- Mode: ").append(plugin.getRoutesMode()).append(" · limit ").append(session.limit())
-            .append(" · band x").append(session.costMultiple()).append('\n');
-        body.append("- Start: ").append(pointText(session.lastStart())).append('\n');
         List<String> targets = new ArrayList<>();
         for (int target : session.lastTargets()) targets.add(pointText(target));
-        body.append("- Target(s): ").append(targets.isEmpty() ? "(none)" : String.join("; ", targets)).append('\n');
-        // Only settings that genuinely affect routing here: avoidWilderness applies in every mode,
-        // bankPickup weights the bank detour. The mode (above) already implies bank routing and the
-        // item scope, so those are not repeated (they would show the overridden config value).
-        body.append("- Config: avoidWilderness=").append(ConfigOverrides.override("avoidWilderness", config.avoidWilderness()))
-            .append(", bankPickup=").append(ConfigOverrides.override("costBankPickup", config.costBankPickup())).append('\n');
+        var out = new Formatter(Locale.ROOT);
+        format(out, "header", BuildInfo.pluginVersion(), BuildInfo.buildCommit(), plugin.getRoutesMode(),
+            session.limit(), session.costMultiple(), pointText(session.lastStart()),
+            targets.isEmpty() ? "(none)" : String.join("; ", targets),
+            ConfigOverrides.override("avoidWilderness", config.avoidWilderness()),
+            ConfigOverrides.override("costBankPickup", config.costBankPickup()));
 
         // Method availability at a glance: the full catalog is far too big, so counts per status
         // plus the user's own exclusions (the part that varies by choice, usually short).
@@ -45,12 +34,9 @@ import net.runelite.api.gameval.InventoryID;
         if (!catalog.isEmpty()) {
             Map<MethodAvailability, Integer> counts = new EnumMap<>(MethodAvailability.class);
             for (var status : unavailable.values()) counts.merge(status, 1, Integer::sum);
-            body.append("- Methods: ").append(catalog.size() - unavailable.size()).append(" usable of ").append(catalog.size());
-            for (var entry : counts.entrySet()) {
-                body.append(" · ").append(entry.getValue()).append(' ')
-                    .append(entry.getKey().name().toLowerCase(Locale.ROOT).replace('_', ' '));
-            }
-            body.append('\n');
+            format(out, "methods", catalog.size() - unavailable.size(), catalog.size());
+            counts.forEach((status, count) -> out.format(" · %s %s", count, status.name().toLowerCase(Locale.ROOT).replace('_', ' ')));
+            out.format("\n");
         }
         Set<TeleportMethod> userExclusions = plugin.getUserExclusions();
         if (!userExclusions.isEmpty()) {
@@ -58,36 +44,31 @@ import net.runelite.api.gameval.InventoryID;
             for (var method : userExclusions) excluded.add(method.routeLabel());
             Collections.sort(excluded);
             int cap = Math.min(excluded.size(), 10);
-            body.append("- Excluded by user: ").append(String.join("; ", excluded.subList(0, cap)));
-            if (excluded.size() > cap) body.append(" … ").append(excluded.size() - cap).append(" more");
-            body.append('\n');
+            format(out, "excluded", String.join("; ", excluded.subList(0, cap)));
+            if (excluded.size() > cap) out.format(" … %s more", excluded.size() - cap);
+            out.format("\n");
         }
         // What the player carries decides the Owned modes' teleports, so name it (user-reviewed
         // before submitting: they can trim anything they would rather not share).
         Client client = plugin.getClient();
-        body.append("- Equipped: ").append(itemNames(client, InventoryID.WORN)).append('\n');
-        body.append("- Inventory: ").append(itemNames(client, InventoryID.INV)).append('\n');
-        body.append("- Bank contents known: ").append(plugin.isBankContentsKnown())
-            .append(plugin.isBankRestored() ? " (restored from previous session)" : "").append('\n');
-        body.append("- House scanned: ").append(plugin.isPohScanned());
-        String pohEncoded = PohScanner.encode(plugin.pohDetection().detected());
-        if (pohEncoded != null) body.append(" (").append(pohEncoded).append(')');
-        body.append('\n');
-        body.append("- Spirit trees synced: ").append(plugin.isSpiritTreeSynced())
-            .append(plugin.spiritTreesParsedLive() ? " (live)" : "").append('\n');
-
+        String poh = PohScanner.encode(plugin.pohDetection().detected());
         List<RouteOption> routes = session.routes();
-        body.append("- Routes (").append(routes.size()).append("):\n");
+        format(out, "account", itemNames(client, InventoryID.WORN), itemNames(client, InventoryID.INV),
+            plugin.isBankContentsKnown(), plugin.isBankRestored() ? " (restored from previous session)" : "",
+            plugin.isPohScanned(), poh == null ? "" : " (" + poh + ")", plugin.isSpiritTreeSynced(),
+            plugin.spiritTreesParsedLive() ? " (live)" : "", routes.size());
         int shown = Math.min(routes.size(), 12);
         for (int i = 0; i < shown; i++) {
             RouteOption route = routes.get(i);
-            body.append("  ").append(i).append(". ").append(route.getTotalCost())
-                .append(route.isReached() ? "" : " (closest)").append(" · ").append(methodSummary(route)).append('\n');
+            format(out, "route", i, route.getTotalCost(), route.isReached() ? "" : " (closest)", methodSummary(route));
         }
-        if (routes.size() > shown) body.append("  … ").append(routes.size() - shown).append(" more\n");
-        body.append("\nFor a full reproduction, attach the newest file from your `.runelite/gps-debug/` folder"
-            + " (use \"Save debug snapshot\" in the ⋯ menu first).\n");
-        return body.toString();
+        if (routes.size() > shown) format(out, "more", routes.size() - shown);
+        format(out, "footer");
+        return out.toString();
+    }
+
+    private static void format(Formatter out, String section, Object... values) {
+        out.format(ResourceBundle.getBundle("gps.issue-report").getString(section), values);
     }
 
     /**

@@ -6,12 +6,15 @@ import net.runelite.client.config.*;
 @SuppressWarnings("SameReturnValue") @ConfigGroup(ShortestPathPlugin.CONFIG_GROUP)
 public interface ShortestPathConfig extends Config {
     String METHOD_COST_DESCRIPTION = "Run-tile cost added when a route uses ";
+    String METHOD_COST_HELP = "Adjust the cost per use in run tiles. Two tiles equal one tick. "
+        + "Zero uses travel time alone. Positive values discourage this method and negative values favour it.";
+    String BALLOON_LOG_COUNT = "Number of these logs in balloon station storage, reported in chat.";
 
     @ConfigSection(name = "Settings", position = 0, description = "Pathfinding options")
     String sectionSettings = "sectionSettings";
 
     @ConfigItem(hidden = true, keyName = "avoidWilderness", name = "Avoid the wilderness",
-        description = "Route around the wilderness whenever possible; routes still enter it when the destination is inside")
+        description = "Avoid the Wilderness unless the destination is inside.")
     default boolean avoidWilderness() { return true; }
 
     @ConfigItem(keyName = "defaultRouteCount", name = "Routes per page", position = 1, section = sectionSettings,
@@ -21,11 +24,11 @@ public interface ShortestPathConfig extends Config {
     }
 
     @ConfigItem(hidden = true, keyName = "useSailing", name = "Use sailing routes",
-        description = "Sail your own boat between moorings and port berths; times assume a mid-tier hull")
+        description = "Sail your boat between moorings and berths. Estimates assume a mid-tier hull.")
     default boolean useSailing() { return true; }
 
     @ConfigItem(hidden = true, keyName = "sailingTeleportAbandon", name = "Teleports may abandon the boat",
-        description = "Aboard, teleport routes may leave the boat at sea; off, routes only disembark at moorings and berths")
+        description = "Allow teleporting from your boat at sea. Turn off to disembark only at moorings and berths.")
     default boolean sailingTeleportAbandon() { return false; }
 
     @ConfigItem(hidden = true, keyName = "sailingAssumeSummon", name = "Assume Summon Boat spell",
@@ -33,7 +36,7 @@ public interface ShortestPathConfig extends Config {
     default boolean sailingAssumeSummon() { return false; }
 
     @ConfigItem(hidden = true, keyName = "sailingKeepSailing", name = "Keep sailing while at the helm",
-        description = "Aboard, routes that stay on the water rank first; disembark-and-teleport chains list below them")
+        description = "At the helm, list routes that stay at sea before routes that leave the boat.")
     default boolean sailingKeepSailing() { return true; }
 
     @ConfigItem(hidden = true, keyName = "useHotAirBalloons", name = "Use balloon routes",
@@ -41,7 +44,7 @@ public interface ShortestPathConfig extends Config {
     default boolean useHotAirBalloons() { return true; }
 
     @ConfigItem(keyName = "canoeAxeStored", name = "Axe stored at a canoe station", position = 11, section = sectionSettings,
-        description = "A stored axe works at every canoe station. GPS updates this when you store or withdraw it.")
+        description = "A stored axe works at every canoe station. Storing or withdrawing it updates this setting.")
     default boolean canoeAxeStored() { return false; }
 
     @ConfigItem(hidden = true, keyName = "useSpiritTrees", name = "Use spirit trees",
@@ -49,7 +52,7 @@ public interface ShortestPathConfig extends Config {
     default boolean useSpiritTrees() { return true; }
 
     @ConfigItem(hidden = true, keyName = "spiritTreeSmartMode", name = "Smart tracking",
-        description = "Route only through the farmable spirit trees you have grown, read from the travel menu; off assumes all of them")
+        description = "Use planted trees confirmed by the Travel menu. Turn off to assume all are grown.")
     default boolean spiritTreeSmartMode() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Preview furniture on visits",
@@ -57,7 +60,7 @@ public interface ShortestPathConfig extends Config {
     default boolean pohSmartDetect() { return true; }
 
     @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners",
-        description = "Collapse the panel's warning banners behind the N warnings row")
+        description = "Fold warnings into the warning count.")
     default boolean hideWarningBanners() { return false; }
 
     @ConfigItem(hidden = true, keyName = "rememberBank", name = "Remember between sessions",
@@ -69,31 +72,31 @@ public interface ShortestPathConfig extends Config {
     default TeleportationItem useTeleportationItems() { return TeleportationItem.INVENTORY_NON_CONSUMABLE; }
 
     @ConfigItem(keyName = "useSeasonalTransports", name = "Enable seasonal transports", position = 22, section = sectionSettings,
-        description = "Include Leagues transports; off hides them everywhere, so turn this on only on a seasonal world")
+        description = "Show Leagues transports throughout GPS. Enable on seasonal worlds only.")
     default boolean useSeasonalTransports() { return false; }
 
     @ConfigItem(hidden = true, keyName = "includeBankPath", name = "Include path to bank",
-        description = "Suggest teleports from the bank by routing through the closest bank")
+        description = "Route through the nearest bank to withdraw teleport items.")
     default boolean includeBankPath() { return false; }
 
     @ConfigItem(hidden = true, keyName = "balloonStoredLogs", name = "Balloon stored logs",
-        description = "Logs in the balloon Log storage, read from chat")
+        description = BALLOON_LOG_COUNT)
     default int balloonStoredLogs() { return 0; }
 
     @ConfigItem(hidden = true, keyName = "balloonStoredOakLogs", name = "Balloon stored oak logs",
-        description = "Oak logs in the balloon Log storage, read from chat")
+        description = BALLOON_LOG_COUNT)
     default int balloonStoredOakLogs() { return 0; }
 
     @ConfigItem(hidden = true, keyName = "balloonStoredWillowLogs", name = "Balloon stored willow logs",
-        description = "Willow logs in the balloon Log storage, read from chat")
+        description = BALLOON_LOG_COUNT)
     default int balloonStoredWillowLogs() { return 0; }
 
     @ConfigItem(hidden = true, keyName = "balloonStoredYewLogs", name = "Balloon stored yew logs",
-        description = "Yew logs in the balloon Log storage, read from chat")
+        description = BALLOON_LOG_COUNT)
     default int balloonStoredYewLogs() { return 0; }
 
     @ConfigItem(hidden = true, keyName = "balloonStoredMagicLogs", name = "Balloon stored magic logs",
-        description = "Magic logs in the balloon Log storage, read from chat")
+        description = BALLOON_LOG_COUNT)
     default int balloonStoredMagicLogs() { return 0; }
 
     @ConfigItem(hidden = true, keyName = "balloonSmartMode", name = "Smart Log storage",
@@ -114,31 +117,31 @@ public interface ShortestPathConfig extends Config {
     default int currencyThreshold() { return 100000; }
 
     @ConfigItem(keyName = "autoRecalculate", name = "Auto-recalculate route", position = 25, section = sectionSettings,
-        description = "Recompute the route when you stray past the recalculate distance; off keeps the route and only warns")
+        description = "Recalculate beyond the set distance. Turn off for warnings only.")
     default boolean autoRecalculate() { return true; }
 
     @ConfigItem(keyName = "cancelInstead", name = "Cancel instead of recalculating", position = 26, section = sectionSettings,
-        description = "Cancel the path instead of recalculating it past the recalculate distance")
+        description = "Cancel the route when you cross the recalculate distance.")
     default boolean cancelInstead() { return false; }
 
     @Range(min = -1, max = 20000)
     @ConfigItem(keyName = "recalculateDistance", name = "Recalculate distance", position = 27, section = sectionSettings,
-        description = "Tiles off the path before it is recalculated; -1 never")
+        description = "Tiles off route before recalculating. Use -1 to disable.")
     default int recalculateDistance() { return 18; }
 
     @Range(min = 0, max = 20000)
     @ConfigItem(keyName = "offRouteWarnDistance", name = "Off-route warning distance", position = 28, section = sectionSettings,
-        description = "Tiles off the path before the overlay warns; past the recalculate distance the route recomputes")
+        description = "Tiles off route before a warning appears.")
     default int offRouteWarnDistance() { return 10; }
 
     @Range(min = -1, max = 50)
     @ConfigItem(keyName = "finishDistance", name = "Finish distance", position = 29, section = sectionSettings,
-        description = "Walking steps from the destination at which the journey counts as complete; -1 never, 0 the exact tile")
+        description = "Walking steps from the target that count as arrival. Use 0 for the exact tile or -1 to disable.")
     default int reachedDistance() { return 5; }
 
     @Range(max = 30)
     @ConfigItem(keyName = "seaReachedDistance", name = "Sea finish distance", position = 29, section = sectionSettings,
-        description = "Tiles from a water destination at which parking the boat counts as arrival")
+        description = "Distance in tiles from a water destination where parking counts as arrival.")
     default int seaReachedDistance() { return 12; }
 
     @ConfigItem(hidden = true, keyName = "questHelperBannerDismissed", name = "Quest Helper banner dismissed",
@@ -147,7 +150,7 @@ public interface ShortestPathConfig extends Config {
 
     @Range(max = 20000)
     @ConfigItem(keyName = "unreachableTargetDistanceThreshold", name = "Unreachable target distance", position = 30, section = sectionSettings,
-        description = "Tiles from the target beyond which a finished path counts as not reaching it")
+        description = "Maximum distance in tiles for a finished path to count as reaching its target.")
     default int unreachableTargetDistance() { return 2; }
 
     @Units(value = Units.TICKS) @Range(min = 1, max = 30)
@@ -160,7 +163,7 @@ public interface ShortestPathConfig extends Config {
     default boolean showTransportInfo() { return true; }
 
     @ConfigItem(keyName = "showBankPickupInfo", name = "Show transport hint at pickup", position = 35, section = sectionSettings,
-        description = "At a bank on the path, also show the hint for the next step that needs an item pickup")
+        description = "At a bank stop, also show the transport hint for the item being collected.")
     default boolean showBankPickupInfo() { return false; }
 
     @ConfigItem(hidden = true, keyName = "usePoh", name = "Use my house for routes",
@@ -180,27 +183,27 @@ public interface ShortestPathConfig extends Config {
     default boolean useTeleportationPortalsPoh() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohJewelleryBoxTier", name = "Jewellery box",
-        description = "Select the tier built in your house. Higher tiers include the lower tiers.")
+        description = "Choose your installed tier. Each includes the tiers below it.")
     default JewelleryBoxTier pohJewelleryBoxTier() { return JewelleryBoxTier.ORNATE; }
 
     @ConfigItem(hidden = true, keyName = "usePohMountedItems", name = "Use mounted teleports",
-        description = "Allow GPS to route through the mounts checked below. Scan your house to update those choices.")
+        description = "Route through the selected mounts. Scan your house to update them.")
     default boolean usePohMountedItems() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohMountGlory", name = "Amulet of glory",
-        description = "Mounted Amulet of glory: Edgeville, Karamja, Draynor, Al Kharid")
+        description = "Travel to Edgeville, Karamja, Draynor or Al Kharid.")
     default boolean pohMountGlory() { return false; }
 
     @ConfigItem(hidden = true, keyName = "pohMountXerics", name = "Xeric's talisman",
-        description = "Mounted Xeric's talisman: Lookout, Glade, Inferno, Heart, Honour")
+        description = "Travel to Lookout, Glade, Inferno, Heart or Honour.")
     default boolean pohMountXerics() { return false; }
 
     @ConfigItem(hidden = true, keyName = "pohMountDigsite", name = "Digsite pendant",
-        description = "Mounted Digsite pendant: Digsite, Fossil Island, Lithkren")
+        description = "Travel to the Digsite, Fossil Island or Lithkren.")
     default boolean pohMountDigsite() { return false; }
 
     @ConfigItem(hidden = true, keyName = "pohMountMythical", name = "Mythical cape",
-        description = "Mounted Mythical cape: Myths' Guild")
+        description = "Travel to the Myths' Guild.")
     default boolean pohMountMythical() { return false; }
 
     @ConfigItem(hidden = true, keyName = "usePohObelisk", name = "Wilderness obelisk",
@@ -208,22 +211,22 @@ public interface ShortestPathConfig extends Config {
     default boolean usePohObelisk() { return true; }
 
     @ConfigSection(name = "Travel method modifiers", position = 43, closedByDefault = true,
-        description = METHOD_COST_DESCRIPTION + "a method (2 tiles = 1 tick): 0 judges by travel time alone, positive avoids it, negative favours it")
+        description = METHOD_COST_HELP)
     String sectionThresholds = "sectionThresholds";
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTransports", name = "Object transport modifier", position = 42, section = sectionThresholds,
-        description = "Run-tile cost added for each stairs, ladder or mapped door a route uses; the click costs a moment the ticks do not show")
+        description = "Extra run tiles per stair, ladder or mapped door to account for the click.")
     default int costTransports() { return 2; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costAgilityShortcuts", name = "Agility shortcut modifier", position = 43, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "an agility shortcut")
+        description = METHOD_COST_HELP)
     default int costAgilityShortcuts() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costGrappleShortcuts", name = "Grapple shortcut modifier", position = 44, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a grapple shortcut")
+        description = METHOD_COST_HELP)
     default int costGrappleShortcuts() { return 0; }
 
     @Range(min = -10000, max = 10000)
@@ -233,12 +236,12 @@ public interface ShortestPathConfig extends Config {
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costCanoes", name = "Canoe modifier", position = 46, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a canoe")
+        description = METHOD_COST_HELP)
     default int costCanoes() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costCharterShips", name = "Charter ship modifier", position = 47, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a charter ship")
+        description = METHOD_COST_HELP)
     default int costCharterShips() { return 0; }
 
     @Range(min = -10000, max = 10000)
@@ -253,92 +256,92 @@ public interface ShortestPathConfig extends Config {
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costFairyRings", name = "Fairy ring modifier", position = 49, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a fairy ring")
+        description = METHOD_COST_HELP)
     default int costFairyRings() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costGnomeGliders", name = "Gnome glider modifier", position = 50, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a gnome glider")
+        description = METHOD_COST_HELP)
     default int costGnomeGliders() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costHotAirBalloons", name = "Hot air balloon modifier", position = 51, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a hot air balloon")
+        description = METHOD_COST_HELP)
     default int costHotAirBalloons() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMagicCarpets", name = "Magic carpet modifier", position = 52, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a magic carpet")
+        description = METHOD_COST_HELP)
     default int costMagicCarpets() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMagicMushtrees", name = "Magic mushtree modifier", position = 53, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a magic mushtree")
+        description = METHOD_COST_HELP)
     default int costMagicMushtrees() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMinecarts", name = "Minecart modifier", position = 54, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a minecart")
+        description = METHOD_COST_HELP)
     default int costMinecarts() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costMountainGuides", name = "Mountain guide modifier", position = 54, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a mountain guide")
+        description = METHOD_COST_HELP)
     default int costMountainGuides() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costQuetzals", name = "Quetzal modifier", position = 55, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a quetzal")
+        description = METHOD_COST_HELP)
     default int costQuetzals() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costQuetzalWhistle", name = "Quetzal whistle modifier", position = 56, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a quetzal whistle teleport")
+        description = METHOD_COST_HELP)
     default int costQuetzalWhistle() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costSpiritTrees", name = "Spirit tree modifier", position = 57, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a spirit tree")
+        description = METHOD_COST_HELP)
     default int costSpiritTrees() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costNonConsumableTeleportationItems", name = "Teleport item (reusable) modifier", position = 58, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a reusable teleport item")
+        description = METHOD_COST_HELP)
     default int costNonConsumableTeleportationItems() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costConsumableTeleportationItems", name = "Teleport item (consumable) modifier", position = 59, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a consumable teleport item")
+        description = METHOD_COST_HELP)
     default int costConsumableTeleportationItems() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationBoxes", name = "Jewellery box modifier", position = 60, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a jewellery box")
+        description = METHOD_COST_HELP)
     default int costTeleportationBoxes() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationLevers", name = "Teleport lever modifier", position = 61, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a teleport lever")
+        description = METHOD_COST_HELP)
     default int costTeleportationLevers() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationPortals", name = "Teleport portal modifier", position = 62, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a teleport portal")
+        description = METHOD_COST_HELP)
     default int costTeleportationPortals() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationSpells", name = "Teleport spell modifier", position = 63, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a teleport spell")
+        description = METHOD_COST_HELP)
     default int costTeleportationSpells() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costTeleportationMinigames", name = "Minigame teleport modifier", position = 64, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a minigame teleport")
+        description = METHOD_COST_HELP)
     default int costTeleportationMinigames() { return 0; }
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costWildernessObelisks", name = "Wilderness obelisk modifier", position = 65, section = sectionThresholds,
-        description = METHOD_COST_DESCRIPTION + "a wilderness obelisk")
+        description = METHOD_COST_HELP)
     default int costWildernessObelisks() { return 0; }
 
     @Range(min = -10000, max = 10000)
@@ -348,7 +351,7 @@ public interface ShortestPathConfig extends Config {
 
     @Range(min = -10000, max = 10000)
     @ConfigItem(keyName = "costBankPickup", name = "Bank pickup modifier", position = 67, section = sectionThresholds,
-        description = "Run-tile cost added when a route detours through a bank to withdraw a teleport item (+ Bank mode)")
+        description = "Extra run tiles per detour to withdraw a teleport item in + Bank.")
     default int costBankPickup() {
         // Non-zero unlike the travel methods: banking mid-route is a real interruption, so a small
         // friction cost avoids trivial detours that save only a tile or two.
@@ -375,19 +378,19 @@ public interface ShortestPathConfig extends Config {
     default boolean highlightRouteItem() { return true; }
 
     @ConfigItem(keyName = "showTeleportPulse", name = "Teleport pulse", position = 72, section = sectionDisplay,
-        description = "Pulse the tile where the path says to use a teleport")
+        description = "Pulse the tile where you use a teleport.")
     default boolean showTeleportPulse() { return true; }
 
     @ConfigItem(keyName = "showPathPulse", name = "Path pulse", position = 73, section = sectionDisplay,
-        description = "Animate a pulse flowing along the path on the game tiles")
+        description = "Animate a pulse along the route on game tiles.")
     default boolean showPathPulse() { return true; }
 
     @ConfigItem(keyName = "showPathArrows", name = "Path arrows", position = 74, section = sectionDisplay,
-        description = "Draw arrow heads along the path on the game tiles")
+        description = "Show the direction of travel on game tiles.")
     default boolean showPathArrows() { return true; }
 
     @ConfigItem(keyName = "showDirections", name = "Directions overlay", position = 75, section = sectionDisplay,
-        description = "Show a movable step-by-step directions panel for the route on the map")
+        description = "Show movable directions for the current route.")
     default boolean showDirections() { return true; }
 
     @Range(min = 1, max = 30)
@@ -396,33 +399,33 @@ public interface ShortestPathConfig extends Config {
     default int directionsSteps() { return 14; }
 
     @ConfigItem(keyName = "overrideOverlayTransparency", name = "Override RuneLite transparency", position = 76, section = sectionDisplay,
-        description = "Use the transparency below for the directions overlay instead of RuneLite's overlay background")
+        description = "Apply the directions overlay transparency set below.")
     default boolean overrideOverlayTransparency() { return false; }
 
     @Range(min = 0, max = 100) @Units(Units.PERCENT)
     @ConfigItem(keyName = "overlayTransparency", name = "Overlay transparency", position = 77, section = sectionDisplay,
-        description = "Overlay background transparency with the override on; 100% invisible, 0% solid, RuneLite's look is about 40%")
+        description = "0% is solid and 100% is invisible. RuneLite uses about 40%.")
     default int overlayTransparency() { return 100; }
 
     @ConfigItem(keyName = "compactOverlay", name = "Compact overlay", position = 78, section = sectionDisplay,
-        description = "Steps only: drop the directions overlay's header row (title, pin and the ETA pill), the 'Destination set by' line and each step's time")
+        description = "Show only the steps. Hide the header, destination source and times.")
     default boolean compactOverlay() { return false; }
 
     @ConfigItem(keyName = "useCustomOverlayFont", name = "Custom overlay font", position = 78, section = sectionDisplay,
-        description = "Draw the directions overlay in the font chosen below instead of the text-size presets")
+        description = "Apply the font selected below to route directions.")
     default boolean useCustomOverlayFont() { return false; }
 
     @ConfigItem(keyName = "overlayFont", name = "Overlay font", position = 78, section = sectionDisplay,
-        description = "Family, size and style for the directions overlay while the custom font is on; the current step is drawn bold")
+        description = "Choose the family, size and style. The current step stays bold.")
     default FontType overlayFont() { return FontType.REGULAR; }
 
     @ConfigItem(keyName = "arrivalAutoDismiss", name = "Auto-dismiss arrival", position = 79, section = sectionDisplay,
-        description = "Hide the Arrived panel after a delay; off, it stays until clicked")
+        description = "Hide the Arrived panel after a delay. Turn off to dismiss it by clicking.")
     default boolean arrivalAutoDismiss() { return false; }
 
     @Range(min = 1, max = 300) @Units(Units.SECONDS)
     @ConfigItem(keyName = "arrivalDismissSeconds", name = "Arrival dismiss delay", position = 80, section = sectionDisplay,
-        description = "Seconds the Arrived panel lingers before it hides itself")
+        description = "Seconds before the Arrived panel closes automatically.")
     default int arrivalDismissSeconds() { return 10; }
 
     @ConfigSection(name = "Colours", position = 72, description = "Path, text and overlay colours")
@@ -433,7 +436,7 @@ public interface ShortestPathConfig extends Config {
     default Color colourPath() { return new Color(0x00FFFF); }
 
     @Alpha @ConfigItem(keyName = "colourPathSailing", name = "Sailing legs", position = 73, section = sectionColours,
-        description = "Sailed legs on the world map; amber, the buoy colour, reads over both the ocean and the walking path")
+        description = "World map sailing track. The default amber matches sea buoys.")
     default Color colourPathSailing() { return new Color(0xFFA000); }
 
     @Alpha @ConfigItem(keyName = "colourPathBlocked", name = "Blocked by door", position = 73, section = sectionColours,
@@ -441,11 +444,11 @@ public interface ShortestPathConfig extends Config {
     default Color colourPathBlocked() { return new Color(0xE03E3E); }
 
     @Alpha @ConfigItem(keyName = "colourPathCalculating", name = "Calculating", position = 74, section = sectionColours,
-        description = "Path tiles while a calculation runs, and unused targets when there are several")
+        description = "Path during a search and unused targets after it.")
     default Color colourPathCalculating() { return new Color(0x0000FF); }
 
     @Alpha @ConfigItem(keyName = "colourPathUnreachable", name = "Unreachable", position = 75, section = sectionColours,
-        description = "Path tiles when the target is still out of reach after the calculation")
+        description = "Path when the search cannot reach its target.")
     default Color colourPathUnreachable() { return new Color(0xC828F0); }
 
     @Alpha @ConfigItem(keyName = "colourText", name = "Text", position = 78, section = sectionColours,

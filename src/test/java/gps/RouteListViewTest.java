@@ -13,6 +13,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertSame;
 import static org.mockito.Mockito.*;
 
 /**
@@ -56,6 +57,31 @@ public class RouteListViewTest
 			assertTrue(labels.contains("5s"));
 			assertTrue(labels.contains("3s once packed"));
 			assertFalse(labels.contains("3s"));
+		});
+	}
+
+	@Test
+	public void prospectiveHostIsConditionalEvenWhenItIsFirstOrALaterAlternative() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
+			var entry = new TeleportMethod(gps.transport.TransportType.TELEPORTATION_PORTAL, HostedHouse.ENTER, HostedHouse.LANDING);
+			var house = new RouteOption(List.of(), List.of(entry), List.of(), List.of(), 10, 10, true, Set.of(), List.of(0), 0);
+			assertTrue(house.needsHost());
+			var direct = costing(20);
+			direct.markUsableNow();
+			assertSame(direct, RouteOption.fastestUsable(List.of(house, direct), r -> true));
+			for (List<RouteOption> routes : List.of(List.of(house, direct), List.of(direct, house))) {
+				var view = new RouteListView(plugin, (parent, method) -> { });
+				view.show(routes, house, false, true, Map.of());
+				List<String> labels = new ArrayList<>();
+				collectLabels(view, labels);
+				assertTrue(labels.contains("Needs host"));
+				assertEquals(routes.get(0) == direct, labels.contains("Usable now"));
+			}
 		});
 	}
 

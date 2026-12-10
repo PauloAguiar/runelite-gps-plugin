@@ -1,5 +1,6 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
 import gps.transport.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -11,7 +12,6 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.callback.*;
 import gps.pathfinder.*;
 
-import static gps.WorldPointUtil.distanceBetween;
 import static gps.transport.TransportType.*;
 
 /**
@@ -214,7 +214,10 @@ import static gps.transport.TransportType.*;
         Set<TeleportMethod> exclusions, int limit, int costMultiple, boolean roundTrip, int tolerance) {
         // One search compares the no-bank path with paths that reach a bank and pay the pickup cost.
         // Bank-only methods become available after that stop. For a round trip compare complete loops.
-        Generation owned = prepare(gen, start, targets, exclusions, AlternativeRoutesMode.OWNED_WITH_BANK,
+        // A host advertisement cannot confirm that someone will be available when the player arrives.
+        Set<TeleportMethod> confirmed = new HashSet<>(exclusions);
+        confirmed.add(HostedHouse.BOARD_ENTRY);
+        Generation owned = prepare(gen, start, targets, confirmed, AlternativeRoutesMode.OWNED_WITH_BANK,
             roundTrip ? limit : 1, costMultiple, roundTrip, null);
         if (owned == null || owned.stale()) return null;
         List<RouteOption> candidates = owned.routes;
@@ -350,8 +353,8 @@ import static gps.transport.TransportType.*;
             g.publish(List.of(), false);
 
             log.debug("[alt-routes] searching: start={}, target={}, mode={}, usableTeleports={}, catalog={}",
-                WorldPointUtil.unpackWorldPoint(start),
-                WorldPointUtil.unpackWorldPoint(ends.iterator().next()),
+                unpackWorldPoint(start),
+                unpackWorldPoint(ends.iterator().next()),
                 mode, planningConfig.getUsableTeleports(false).length, g.catalog.size());
 
             // Snapshot the global-teleport candidates now, while availability reflects no exclusions; used
@@ -1083,7 +1086,7 @@ import static gps.transport.TransportType.*;
                 // walk route's sibling): the cost band otherwise culls every keep-sailing option
                 // while cheap disembark-teleport chains fill the page (capture 20260829-204334),
                 // leaving a sailor mid-task with no sea route at all.
-                if (planningConfig.isOnSailingBoat() && seedResult.reached && isPureSail(seedResult.scan.methods)) {
+                if (planningConfig.isOnSailingBoat() && seedResult.reached && RouteOption.onlySailing(seedResult.scan.methods)) {
                     RouteOption prior = g.bestSail.get();
                     if (prior == null || seedResult.totalCost < prior.getTotalCost()) {
                         g.bestSail.set(seedResult.scan.route(seedResult.path, seedResult.totalCost, seedResult.reached));
@@ -1286,7 +1289,7 @@ import static gps.transport.TransportType.*;
                 }
             }
             String seedLabel = seed.getDisplayInfo() != null && !seed.getDisplayInfo().isEmpty() ? seed.getDisplayInfo()
-                : WorldPointUtil.unpackWorldX(seed.getDestination()) + "," + WorldPointUtil.unpackWorldY(seed.getDestination());
+                : unpackWorldX(seed.getDestination()) + "," + unpackWorldY(seed.getDestination());
             // With other global teleports excluded, the seed supplies the heuristic's floor.
             PathfinderResult result = searchAlternative(g, config, effectiveExclusions, costCap, null, "seed:" + seedLabel);
             if (result == null || result.getPathSteps().isEmpty()) return null;
@@ -1330,7 +1333,7 @@ import static gps.transport.TransportType.*;
             // chain and the band culled all keep-sailing options), not a defect - return it,
             // and its cost still serves as the universal ceiling. Any NON-sailing method here
             // remains a defect and must not become the walk cap or route.
-            if (!(planningConfig.isOnSailingBoat() && isPureSail(scan.methods))) return null;
+            if (!(planningConfig.isOnSailingBoat() && RouteOption.onlySailing(scan.methods))) return null;
         }
         boolean reached = result.isReached();
         var route = scan.route(path, result.getTotalCost(), reached);
@@ -1385,7 +1388,7 @@ import static gps.transport.TransportType.*;
             PathfinderConfig config = planningConfig.forReturn(remaining, exhausted, cooldowns);
             long begin = System.nanoTime();
             var back = new Pathfinder(config, endpoint, home, Integer.MAX_VALUE, SearchHeuristic.buildWithField(config, field));
-            String label = "return:" + WorldPointUtil.unpackWorldX(endpoint) + "," + WorldPointUtil.unpackWorldY(endpoint);
+            String label = "return:" + unpackWorldX(endpoint) + "," + unpackWorldY(endpoint);
             PathfinderResult result = runProfiled(g.timer, label, begin, back, Integer.MAX_VALUE, outward.isViaBank());
             if (result == null || !result.isReached() || result.getPathSteps().isEmpty()) return null;
             List<PathStep> path = result.getPathSteps();
@@ -1677,15 +1680,6 @@ import static gps.transport.TransportType.*;
      * its own signature and its own slot). Bankless usability is checked: if the direct teleport
      * only works from the bank, the hop variant is a genuinely different (bankless) route.
      */
-    /** Whether every method is a sailing leg (see RouteOption#isPureSail). */
-    static boolean isPureSail(List<TeleportMethod> methods) {
-        if (methods.isEmpty()) return false;
-        for (var method : methods) {
-            if (method.getType() != SAILING) return false;
-        }
-        return true;
-    }
-
     /**
      * The teleports the hop filter treats as "already available": bankless-usable, of a kind
      * paired with a flight network (sharesDestinationsWith), minus the USER's exclusions — an

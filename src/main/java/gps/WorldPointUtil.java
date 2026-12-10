@@ -163,11 +163,7 @@ public class WorldPointUtil {
      * @return distance or {@code Integer.MAX_VALUE} if planes differ.
      */
     public static int distanceBetween(int previousX, int previousY, int previousZ, int currentX, int currentY, int currentZ, int diagonal) {
-        int dz = previousZ - currentZ;
-
-        if (dz != 0) return Integer.MAX_VALUE;
-
-        return distanceBetween2D(previousX, previousY, currentX, currentY, diagonal);
+        return previousZ == currentZ ? distanceBetween2D(previousX, previousY, currentX, currentY, diagonal) : Integer.MAX_VALUE;
     }
 
     /**
@@ -275,20 +271,16 @@ public class WorldPointUtil {
     }
 
     public static int fromLocalInstance(Client client, Player localPlayer) {
-        WorldView worldView = localPlayer.getWorldView();
-        int worldViewId = worldView.getId();
-        boolean isOnBoat = worldViewId != WorldView.TOPLEVEL;
-        if (isOnBoat) {
+        int worldViewId = localPlayer.getWorldView().getId();
+        if (worldViewId != WorldView.TOPLEVEL) {
             // The boat is a WorldEntity in the top level; byIndex is briefly null during view
             // transitions (boarding, chunk swaps) — a single NPE here used to stall every
             // position consumer for the rest of the session. Resolution goes through
             // RuneLite's own fromLocalInstance, which stays correct on the open sea
             // (port-tasks' path matching depends on the same call mid-sail).
             WorldEntity worldEntity = client.getTopLevelWorldView().worldEntities().byIndex(worldViewId);
-            if (worldEntity == null) return UNDEFINED;
-            LocalPoint boatLocal = worldEntity.getLocalLocation();
-            if (boatLocal == null) return UNDEFINED;
-            return packWorldPoint(WorldPoint.fromLocalInstance(client, boatLocal));
+            LocalPoint boatLocal = worldEntity == null ? null : worldEntity.getLocalLocation();
+            return boatLocal == null ? UNDEFINED : fromLocalInstance(client, boatLocal);
         }
         return fromLocalInstance(client, localPlayer.getLocalLocation());
     }

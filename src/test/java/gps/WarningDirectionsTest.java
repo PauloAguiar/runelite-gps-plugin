@@ -6,6 +6,8 @@ import gps.transport.TransportType;
 import java.awt.Component;
 import java.awt.Container;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Set;
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
@@ -60,7 +62,9 @@ public class WarningDirectionsTest
 			view.show(List.of(), false, false);
 			button(view, "Route to my house portal").doClick(0);
 			verify(plugin).routeToHousePortal();
-			when(plugin.inHouseScene()).thenReturn(true);
+			var visit = new HostedHouseVisit();
+			when(plugin.hostedHouseVisit()).thenReturn(visit);
+			visit.locate(true, false, true, 1);
 			view.show(List.of(), false, false);
 			verify(plugin, never()).rescanPoh();
 			button(view, "Scan my house").doClick(0);
@@ -134,6 +138,38 @@ public class WarningDirectionsTest
 			view.refresh();
 			assertNull(button(view, "Route to a bank"));
 		});
+	}
+
+	@Test
+	public void bothMethodCountsChangeWhenSwitchingTabsWithTheSameBankedItem() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			AtomicReference<AlternativeRoutesMode> mode = new AtomicReference<>(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.getRoutesMode()).thenAnswer(call -> mode.get());
+			when(plugin.getBankRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
+			doAnswer(call -> { mode.set(call.getArgument(0)); return null; }).when(plugin).setRoutesMode(any());
+
+			ShortestPathPanel panel = new ShortestPathPanel(plugin);
+			TeleportMethod tablet = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Varrock tablet", tile(3212, 3424));
+			Runnable render = () -> panel.displayRoutes(List.of(), List.of(tablet), Map.of(tablet, MethodAvailability.IN_BANK),
+				Set.of(), false, false);
+			render.run();
+			assertMethodCounts(panel, "1/1");
+			button(panel, "Inventory").doClick(0);
+			render.run();
+			assertMethodCounts(panel, "0/1");
+			button(panel, "+ Bank").doClick(0);
+			render.run();
+			assertMethodCounts(panel, "1/1");
+		});
+	}
+
+	private static void assertMethodCounts(Container panel, String expected)
+	{
+		for (String title : List.of("Travel options", "Travel methods"))
+			assertNotNull(title + " should show " + expected, label(label(panel, title).getParent(), expected));
 	}
 
 	@Test

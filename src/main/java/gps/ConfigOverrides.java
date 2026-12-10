@@ -20,8 +20,8 @@ import lombok.extern.slf4j.Slf4j;
     // silently inert while this list was maintained by hand.
     private static final Pattern ROUTE_AFFECTING = Pattern.compile("^(avoidWilderness|includeBankPath|currencyThreshold|calculationCutoff|pohJewelleryBoxTier|pohSmartDetect|pohMount\\w+|sailingAssumeSummon|sailingTeleportAbandon|balloonSmartMode|balloonStored\\w+|canoeAxeStored|spiritTreeSmartMode|use\\w+|cost\\w+)$");
 
-    private static final Map<String, Object> OVERRIDES = new HashMap<>(50);
-    private static volatile Set<String> known = withTypeKeys(Collections.emptySet());
+    private static volatile Map<String, Object> active = Collections.emptyMap();
+    private static volatile Set<String> known = withTypeKeys(Set.of());
 
     /**
      * The plugin declares its @ConfigItem keys at start, read from the ConfigManager's descriptor
@@ -49,42 +49,41 @@ import lombok.extern.slf4j.Slf4j;
      * and never be diagnosable from either side, so it is rejected loudly instead.
      */
     static void apply(Map<String, Object> overrides) {
-        OVERRIDES.clear();
+        Map<String, Object> next = new HashMap<>();
         for (var entry : overrides.entrySet()) {
             if (!knownKeys().contains(entry.getKey())) {
                 log.warn("Plugin message config override ignored: unknown key '{}'", entry.getKey());
                 continue;
             }
-            OVERRIDES.put(entry.getKey(), entry.getValue());
+            next.put(entry.getKey(), entry.getValue());
         }
+        active = Collections.unmodifiableMap(next);
     }
 
-    static void clear() { OVERRIDES.clear(); }
+    static void clear() { active = Collections.emptyMap(); }
 
     public static boolean override(String key, boolean defaultValue) {
-        Object value = OVERRIDES.isEmpty() ? null : OVERRIDES.get(key);
+        Object value = active.get(key);
         return value instanceof Boolean ? (boolean) value : defaultValue;
     }
 
     /** Override for a transport type's enabled state, by the config key the enum names. */
     public static boolean override(TransportType type, boolean defaultValue) {
-        String key = type.getEnabledKey();
-        return key != null ? override(key, defaultValue) : defaultValue;
+        return override(type.getEnabledKey(), defaultValue);
     }
 
     /** Override for a transport type's cost threshold, by the config key the enum names. */
     public static int override(TransportType type, int defaultValue) {
-        String key = type.getCostKey();
-        return key != null ? override(key, defaultValue) : defaultValue;
+        return override(type.getCostKey(), defaultValue);
     }
 
     public static int override(String key, int defaultValue) {
-        Object value = OVERRIDES.isEmpty() ? null : OVERRIDES.get(key);
+        Object value = active.get(key);
         return value instanceof Integer ? (int) value : defaultValue;
     }
 
     public static TeleportationItem override(String key, TeleportationItem defaultValue) {
-        Object value = OVERRIDES.isEmpty() ? null : OVERRIDES.get(key);
+        Object value = active.get(key);
         if (value instanceof String) {
             TeleportationItem item = TeleportationItem.fromType((String) value);
             if (item != null) return item;
@@ -93,7 +92,7 @@ import lombok.extern.slf4j.Slf4j;
     }
 
     public static JewelleryBoxTier override(String key, JewelleryBoxTier defaultValue) {
-        Object value = OVERRIDES.isEmpty() ? null : OVERRIDES.get(key);
+        Object value = active.get(key);
         if (value instanceof String) {
             JewelleryBoxTier tier = JewelleryBoxTier.fromType((String) value);
             if (tier != null) return tier;
@@ -102,7 +101,7 @@ import lombok.extern.slf4j.Slf4j;
     }
 
     public static Color override(String key, Color defaultValue) {
-        Object value = OVERRIDES.isEmpty() ? null : OVERRIDES.get(key);
+        Object value = active.get(key);
         return value instanceof Color ? (Color) value : defaultValue;
     }
 }

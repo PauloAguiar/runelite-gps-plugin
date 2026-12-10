@@ -3,6 +3,7 @@ package gps;
 import java.awt.*;
 import java.awt.event.*;
 import javax.swing.*;
+import java.util.function.Consumer;
 
 /**
  * A clickable icon control, modelled on the tile-packs panel action labels: shows a base icon, swaps
@@ -15,13 +16,22 @@ class IconActionLabel extends JLabel {
     private boolean hovered;
 
     IconActionLabel(ImageIcon icon, ImageIcon hoverIcon, String tooltip, Runnable onClick) {
+        this(icon, hoverIcon, tooltip, label -> onClick.run());
+    }
+
+    /** A menu can anchor itself to the label that was clicked. */
+    IconActionLabel(ImageIcon icon, ImageIcon hoverIcon, String tooltip, Consumer<IconActionLabel> onClick) {
+        this(icon, hoverIcon, tooltip, onClick, false);
+    }
+
+    IconActionLabel(ImageIcon icon, ImageIcon hoverIcon, String tooltip, Consumer<IconActionLabel> onClick, boolean anyButton) {
         this.restIcon = icon;
         setIcon(icon);
         setToolTipText(tooltip);
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) {
-                if (SwingUtilities.isLeftMouseButton(e)) onClick.run();
+                if (anyButton || SwingUtilities.isLeftMouseButton(e)) onClick.accept(IconActionLabel.this);
             }
 
             @Override public void mouseEntered(MouseEvent e) {

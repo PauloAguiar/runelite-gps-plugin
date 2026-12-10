@@ -37,7 +37,10 @@ import glob
 # ---------------------------------------------------------------------------
 BOAT_SLOT_FIELDS = {"owned", "port", "namePrefix", "nameDescriptor", "nameNoun", "hull"}
 
+BEARING_FIELDS = {"searchOrder", "stepX", "stepY", "headingX", "headingY"}
+
 KNOWN_COLUMNS = {
+    "zone", *BEARING_FIELDS,
     *BOAT_SLOT_FIELDS,
     "slot", "personalVarbit", "menuVarbit",
     "alias", "rgb", "file", "enabledKey", "costKey", "radius", "vehicle", "travelOption", "gateQuest",
@@ -268,7 +271,7 @@ def validate_plane(value):
 
 # Map column name → validator function
 COLUMN_VALIDATORS = {
-    **dict.fromkeys(BOAT_SLOT_FIELDS, validate_integer),
+    **dict.fromkeys(BOAT_SLOT_FIELDS | BEARING_FIELDS | {"sizeX", "sizeY"}, validate_integer),
     "slot": validate_integer, "personalVarbit": validate_integer, "menuVarbit": validate_integer,
     "radius": validate_integer,
     "x":                validate_integer,

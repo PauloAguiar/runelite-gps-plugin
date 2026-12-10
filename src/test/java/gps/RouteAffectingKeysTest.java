@@ -28,7 +28,8 @@ public class RouteAffectingKeysTest
 
 	/** Config reads inside the engine that do NOT change what routing computes. */
 	private static final Set<String> NOT_ROUTING = Set.of(
-		"rememberBank" // persistence only: whether the bank snapshot is stored across sessions
+		"rememberBank", // persistence only: whether the bank snapshot is stored across sessions
+		"balloonStorageSynced" // warning state; the per-log counts determine flight availability
 	);
 
 	@Test
@@ -37,7 +38,8 @@ public class RouteAffectingKeysTest
 		Set<String> keys = new TreeSet<>();
 		for (String source : List.of(
 			"src/main/java/gps/pathfinder/PathfinderConfig.java",
-			"src/main/java/gps/transport/TransportTypeConfig.java"))
+			"src/main/java/gps/transport/TransportTypeConfig.java",
+			"src/main/java/gps/BalloonLogStorage.java"))
 		{
 			String text = Files.readString(Paths.get(source), StandardCharsets.UTF_8);
 			for (Pattern pattern : List.of(OVERRIDE_READ, DIRECT_READ))

@@ -24,6 +24,23 @@ public class RouteObjectHighlightTest {
 		return new Transport.TransportBuilder().type(type).origin(origin).objectInfo(info).displayInfo(display).build();
 	}
 
+	@Test public void guestHouseExitHighlightsBothExitPortalStylesAndNamesTheOutsideTown() {
+		var exit = exit(TELEPORTATION_PORTAL, HostedHouse.LANDING, "Enter Portal 4525", "Leave host house (Rimmington)");
+		var match = PohScanner.exitObjects(exit, ObjectID.POH_EXIT_PORTAL, Map.of());
+		assertTrue(match.test(ObjectID.POH_EXIT_PORTAL));
+		assertTrue(match.test(ObjectID.POH_EXIT_PORTAL_WILDERNESS));
+		assertFalse(match.test(ObjectID.POH_NEXUS_PORTAL_1));
+		assertEquals("Leave host house (Rimmington)", RouteDirections.methodText(exit.method()));
+	}
+
+	@Test public void aGuestChamberOutlinesOnlyTheMatchingDestination() {
+		var row = exit(TELEPORTATION_PORTAL_POH, HostedHouse.LANDING, "Enter Trollheim Portal 60790", "Host's Trollheim Portal");
+		var matches = PohScanner.exitObjects(row, 60790, Map.of(60800, "Trollheim Portal", 13616, "Varrock Portal"));
+		assertTrue(matches.test(60800));
+		assertFalse(matches.test(13616));
+		assertFalse(matches.test(12345));
+	}
+
 	@Test public void capeMustBeUsedBeforeNexusAndBankMustBeVisitedBeforeDeparture() {
 		Transport cape = exit(TELEPORTATION_ITEM, -1, null, "Construction cape: Tele to POH");
 		Transport nexus = exit(TELEPORTATION_PORTAL_POH, PlayerOwnedHouse.LANDING, "Teleport Portal Nexus 33408", "Portal Nexus: Seers' Village");
@@ -53,6 +70,15 @@ public class RouteObjectHighlightTest {
 		ShortestPathPlugin plugin = mock(ShortestPathPlugin.class, RETURNS_DEEP_STUBS);
 		Transport nexus = exit(TELEPORTATION_PORTAL_POH, PlayerOwnedHouse.LANDING, "Teleport Portal Nexus 33408", "Portal Nexus: Seers' Village");
 		assertSame(actual.getClickbox(), RouteObjectHighlight.find(client, world, nexus, plugin).get());
+		Transport guest = exit(TELEPORTATION_PORTAL_POH, HostedHouse.LANDING, "Teleport Portal Nexus 33408", "Host's Portal Nexus: Seers' Village");
+		assertNull(RouteObjectHighlight.find(client, world, guest, plugin));
+		var visit = new HostedHouseVisit();
+		visit.expect(HostedHouseVisit.Kind.HOST, 1);
+		visit.locate(true, false, false, 2);
+		when(plugin.hostedHouseVisit()).thenReturn(visit);
+		assertSame(actual.getClickbox(), RouteObjectHighlight.find(client, world, guest, plugin).get());
+		assertNull(RouteObjectHighlight.find(client, world, nexus, plugin));
+		visit.leave();
 		tiles[0][9][9] = null;
 		assertNull(RouteObjectHighlight.find(client, world, nexus, plugin));
 	}

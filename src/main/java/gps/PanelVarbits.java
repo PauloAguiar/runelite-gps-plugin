@@ -19,18 +19,13 @@ final class PanelVarbits {
     // ZEP_MULTI_* in {Entrana, Taverley, Castle Wars, Grand Tree, Crafting Guild, Varrock} order.
     private static final int[] BALLOON_UNLOCKS = {2867, 2868, 2869, 2870, 2871, 2872};
 
-    private volatile boolean inHouse;
-    boolean inHouse() { return inHouse; }
-
     private volatile int houseLocationId;
     private volatile int[] balloonUnlockVarbits = new int[BALLOON_UNLOCKS.length];
 
     /** Client thread, once per game tick. */
     boolean onTick(Client client) {
-        boolean inside = PlayerOwnedHouse.isHouseScene(client.getTopLevelWorldView());
         int location = client.getVarbitValue(HOUSE_LOCATION);
-        boolean changed = inside != inHouse || location != houseLocationId;
-        inHouse = inside;
+        boolean changed = location != houseLocationId;
         houseLocationId = location;
         var unlocks = new int[BALLOON_UNLOCKS.length];
         for (int i = 0; i < unlocks.length; i++) unlocks[i] = client.getVarbitValue(BALLOON_UNLOCKS[i]);
@@ -53,7 +48,7 @@ final class PanelVarbits {
     List<String> balloonLowLogTypes(ShortestPathConfig config) {
         if (!config.useHotAirBalloons() || !config.balloonSmartMode() || !config.balloonStorageSynced())
             return List.of();
-        return BalloonLogStorage.lowTypes(balloonStoredCounts(config), balloonRoutesUnlocked(balloonUnlockVarbits),
+        return BalloonLogStorage.lowTypes(BalloonLogStorage.counts(config), balloonRoutesUnlocked(balloonUnlockVarbits),
             config.balloonLogWarningThreshold());
     }
 
@@ -65,11 +60,5 @@ final class PanelVarbits {
     static boolean[] balloonRoutesUnlocked(int[] unlocks) {
         return new boolean[]{
             unlocks[0] >= 2 || unlocks[1] >= 2, unlocks[4] >= 1, unlocks[5] >= 1, unlocks[2] >= 1, unlocks[3] >= 1};
-    }
-
-    /** The chat-parsed stored log counts, in {@link BalloonLogStorage#TYPE_NAMES} order. */
-    static int[] balloonStoredCounts(ShortestPathConfig config) {
-        return new int[]{config.balloonStoredLogs(), config.balloonStoredOakLogs(),
-            config.balloonStoredWillowLogs(), config.balloonStoredYewLogs(), config.balloonStoredMagicLogs()};
     }
 }

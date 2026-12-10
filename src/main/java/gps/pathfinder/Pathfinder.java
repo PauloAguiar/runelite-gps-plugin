@@ -121,12 +121,8 @@ public class Pathfinder implements Runnable {
         targetInWilderness = WildernessChecker.isInWilderness(targets);
         targetInBlockedRegion = anyInBlockedRegion(config.getLeagueModeState(), targets);
         wildernessLevel = 31;
-        targetArray = new int[targets.size()];
-        int i = 0;
-        for (int target : targets) targetArray[i++] = target;
-        // Sorted so the per-node target check is a binary search over ints: Set<Integer>.contains
-        // boxed an Integer for every settled tile (plan step N2).
-        Arrays.sort(targetArray);
+        // Binary search avoids boxing a tile on every visit.
+        targetArray = targets.stream().mapToInt(Integer::intValue).sorted().toArray();
     }
 
     private boolean isTarget(int packed) { return Arrays.binarySearch(targetArray, packed) >= 0; }
@@ -139,12 +135,8 @@ public class Pathfinder implements Runnable {
             || config.getUsableTeleports(false).length > 0 || config.getUsableTeleports(true).length > 0;
     }
 
-    private static boolean anyInBlockedRegion(LeagueModeState league, Set<Integer> packed) {
-        if (!league.isSeasonal() || packed == null || packed.isEmpty()) return false;
-        for (var point : packed) {
-            if (league.isInBlockedRegion(point)) return true;
-        }
-        return false;
+    private static boolean anyInBlockedRegion(LeagueModeState league, Set<Integer> targets) {
+        return league.isSeasonal() && targets != null && targets.stream().anyMatch(league::isInBlockedRegion);
     }
 
     public Pathfinder(PathfinderConfig config, int start, Set<Integer> targets) {
@@ -157,12 +149,8 @@ public class Pathfinder implements Runnable {
      */
     public void setDynamicCostCap(IntSupplier dynamicCostCap) { this.dynamicCostCap = dynamicCostCap; }
 
-    public PathfinderStats getStats() {
-        if (stats.started && stats.ended) return stats;
-
-        // Don't give incomplete results
-        return null;
-    }
+    /** Only publish completed statistics to readers on other threads. */
+    public PathfinderStats getStats() { return stats.ended ? stats : null; }
 
     /** The finished search's path (empty before {@link #run()} completes). */
     public List<PathStep> getPath() {
@@ -234,28 +222,25 @@ public class Pathfinder implements Runnable {
      * - 4) If another tie occurs, pick the path with minimum y-coordinate
      */
     private boolean updateBestPathWhenUnreachable(int node, int packedPosition) {
-        boolean update = false;
+        if (targetArray.length == 0) return false;
+        int remaining = Integer.MAX_VALUE;
+        for (int target : targetArray)
+            remaining = Math.min(remaining, WorldPointUtil.distanceBetween(target, packedPosition, WorldPointUtil.EUCLIDEAN_SQUARED_DISTANCE_METRIC));
 
-        int travelledDistance = graph.cost(node);
-        // Loop-invariant: this runs once per explored node in the post-pass, times every target.
+        int cost = graph.cost(node);
         int x = WorldPointUtil.unpackWorldX(packedPosition);
         int y = WorldPointUtil.unpackWorldY(packedPosition);
-        for (int target : targetArray) {
-            int remainingDistance = WorldPointUtil.distanceBetween(target, packedPosition, WorldPointUtil.EUCLIDEAN_SQUARED_DISTANCE_METRIC);
-            if ((remainingDistance < bestRemainingDistance) ||
-                (remainingDistance == bestRemainingDistance && travelledDistance < bestTravelledDistance) ||
-                (remainingDistance == bestRemainingDistance && travelledDistance == bestTravelledDistance && x < bestX) ||
-                (remainingDistance == bestRemainingDistance && travelledDistance == bestTravelledDistance && x == bestX && y < bestY)) {
-                bestRemainingDistance = remainingDistance;
-                bestTravelledDistance = travelledDistance;
-                bestX = x;
-                bestY = y;
-                bestLastNode = node;
-                update = true;
-            }
+        if (remaining > bestRemainingDistance) return false;
+        if (remaining == bestRemainingDistance) {
+            if (cost > bestTravelledDistance) return false;
+            if (cost == bestTravelledDistance && (x > bestX || (x == bestX && y >= bestY))) return false;
         }
-
-        return update;
+        bestRemainingDistance = remaining;
+        bestTravelledDistance = cost;
+        bestX = x;
+        bestY = y;
+        bestLastNode = node;
+        return true;
     }
 
     @Override public void run() { run(false); }
@@ -285,14 +270,13 @@ public class Pathfinder implements Runnable {
                     && (boundaryHead == NodeGraph.NO_NODE || graph.cost(pendingHead) < graph.cost(boundaryHead));
                 node = ordered ? pending.poll() : boundary.pollFirst();
             }
-            if (ordered) {
+            if (node == NodeGraph.NO_NODE) continue;
+            if (ordered && heapMode) {
                 // In heap mode EVERY node dedups here: nothing is marked at enqueue, and cost
                 // ordering (plus a consistent heuristic in A* mode) makes the first dequeue optimal.
-                if (heapMode) {
-                    if (visited.get(node, graph)) continue;
-                    visited.set(node, graph);
-                }
-                if (validateSettleOrder && heapMode) {
+                if (visited.get(node, graph)) continue;
+                visited.set(node, graph);
+                if (validateSettleOrder) {
                     int settledKey = graph.orderCost(node);
                     if (settledKey < lastSettledOrderCost) {
                         throw new IllegalStateException("Settle order violated: orderCost " + settledKey
@@ -302,12 +286,9 @@ public class Pathfinder implements Runnable {
                 }
                 // Heap mode counts distinct settled states (enqueues include duplicates); the FIFO
                 // search counts at enqueue, where marking makes every count unique.
-                if (heapMode) {
-                    if (graph.isTransport(node)) ++stats.transportsChecked;
-                    else ++stats.nodesChecked;
-                }
+                if (graph.isTransport(node)) ++stats.transportsChecked;
+                else ++stats.nodesChecked;
             }
-            if (node == NodeGraph.NO_NODE) continue;
             // Cost cap, checked against f = g + h (orderCost), not g alone: with an admissible h,
             // g + h > cap proves no completion within the cap exists through this node, so it can be
             // skipped long before its g reaches the ceiling. This is what keeps a capped search that
@@ -316,11 +297,7 @@ public class Pathfinder implements Runnable {
             // probe collapses to almost nothing. For uninformed searches h = 0 and this degenerates to
             // the plain g check. The optional dynamic ceiling can tighten the cap mid-search (the walk
             // search drops it once the chain finds a cheaper route).
-            int effectiveCap = costCap;
-            if (dynamicCostCap != null) {
-                int dynamic = dynamicCostCap.getAsInt();
-                if (dynamic < effectiveCap) effectiveCap = dynamic;
-            }
+            int effectiveCap = dynamicCostCap == null ? costCap : Math.min(costCap, dynamicCostCap.getAsInt());
             if (effectiveCap != Integer.MAX_VALUE && graph.orderCost(node) > effectiveCap) continue;
             // Read the node's tile-ness and position once; every graph.xxx(id) re-indexes a backing
             // array, and these are used by several of the checks below.
@@ -412,14 +389,14 @@ public class Pathfinder implements Runnable {
     public static class PathfinderStats {
         @Getter private int nodesChecked = 0, transportsChecked = 0;
         private long startNanos, endNanos;
-        private volatile boolean started = false, ended = false;
+        private volatile boolean ended;
 
         public int getTotalNodesChecked() { return nodesChecked + transportsChecked; }
 
         public long getElapsedTimeNanos() { return endNanos - startNanos; }
 
         private void start() {
-            started = true;
+            ended = false;
             nodesChecked = 0;
             transportsChecked = 0;
             startNanos = System.nanoTime();

@@ -1,11 +1,7 @@
 package gps;
 
-import gps.pathfinder.*;
 import java.awt.*;
-import java.util.*;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
-import net.runelite.api.*;
 import net.runelite.api.*;
 import net.runelite.api.Point;
 import net.runelite.api.events.*;
@@ -55,9 +51,10 @@ import net.runelite.client.util.*;
             }
         }
 
+        Point mouse = client.getMouseCanvasPosition();
         Widget map = client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER);
         if (map != null) {
-            if (map.getBounds().contains(client.getMouseCanvasPosition().getX(), client.getMouseCanvasPosition().getY())) {
+            if (map.getBounds().contains(mouse.getX(), mouse.getY())) {
                 addMenuEntry(event, SET, TARGET, 0);
                 for (int target : plugin.getPathTargets()) {
                     if (target != WorldPointUtil.UNDEFINED) addMenuEntry(event, CLEAR, PATH, 0);
@@ -68,13 +65,10 @@ import net.runelite.client.util.*;
         }
 
         Shape minimap = minimapClip.area();
-        if (minimap != null && plugin.hasPathTargets()
-            && minimap.contains(client.getMouseCanvasPosition().getX(), client.getMouseCanvasPosition().getY())) {
-            addMenuEntry(event, CLEAR, PATH, 0);
-        }
-        if (minimap != null && plugin.hasPathTargets() && ("Floating World Map".equals(Text.removeTags(event.getOption()))
-            || "Close Floating panel".equals(Text.removeTags(event.getOption())))) {
-            addMenuEntry(event, CLEAR, PATH, 1);
+        if (minimap != null && plugin.hasPathTargets()) {
+            if (minimap.contains(mouse.getX(), mouse.getY())) addMenuEntry(event, CLEAR, PATH, 0);
+            String option = Text.removeTags(event.getOption());
+            if ("Floating World Map".equals(option) || "Close Floating panel".equals(option)) addMenuEntry(event, CLEAR, PATH, 1);
         }
     }
 
@@ -105,17 +99,16 @@ import net.runelite.client.util.*;
     /** The tile under the menu: the selected scene tile, or the world-map tile where the menu opened. */
     private int selectedWorldPoint() {
         if (client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER) == null) {
-            if (client.getTopLevelWorldView().getSelectedSceneTile() != null)
-                return WorldPointUtil.fromLocalInstance(client, client.getTopLevelWorldView().getSelectedSceneTile().getLocalLocation());
-            return WorldPointUtil.UNDEFINED;
+            var tile = client.getTopLevelWorldView().getSelectedSceneTile();
+            return tile == null ? WorldPointUtil.UNDEFINED : WorldPointUtil.fromLocalInstance(client, tile.getLocalLocation());
         }
-        return client.isMenuOpen() ? worldMap.worldPointAt(lastMenuOpenedPoint.getX(), lastMenuOpenedPoint.getY())
-            : worldMap.worldPointAt(client.getMouseCanvasPosition().getX(), client.getMouseCanvasPosition().getY());
+        Point mouse = client.isMenuOpen() ? lastMenuOpenedPoint : client.getMouseCanvasPosition();
+        return mouse == null ? WorldPointUtil.UNDEFINED : worldMap.worldPointAt(mouse.getX(), mouse.getY());
     }
 
     private void addMenuEntry(MenuEntryAdded event, String option, String target, int position) {
-        List<MenuEntry> entries = new LinkedList<>(Arrays.asList(client.getMenu().getMenuEntries()));
-        if (entries.stream().anyMatch(e -> e.getOption().equals(option) && e.getTarget().equals(target))) return;
+        for (MenuEntry entry : client.getMenu().getMenuEntries())
+            if (option.equals(entry.getOption()) && target.equals(entry.getTarget())) return;
         client.getMenu().createMenuEntry(position).setOption(option).setTarget(target).setParam0(event.getActionParam0())
             .setParam1(event.getActionParam1()).setIdentifier(event.getIdentifier()).setType(MenuAction.RUNELITE)
             .onClick(this::onMenuOptionClicked);

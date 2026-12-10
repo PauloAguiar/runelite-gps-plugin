@@ -1,5 +1,7 @@
 package gps;
 
+import gps.RouteIcons.Glyph;
+
 import com.google.common.collect.ImmutableListMultimap;
 import java.awt.Component;
 import java.awt.Container;
@@ -139,7 +141,7 @@ public class ConfigSectionsViewTest
 			assertNotNull(label(house, "exit portal"));
 			assertNull(label(house, "Portal nexus"));
 			AbstractButton scan = button(house, "Scan my house");
-			assertEquals(RouteIcons.HOUSE, scan.getIcon());
+			assertEquals(Glyph.HOUSE.icon, scan.getIcon());
 			scan.doClick(0);
 			verify(plugin).rescanPoh();
 
@@ -159,7 +161,7 @@ public class ConfigSectionsViewTest
 			assertNull("A confirmed house has no passive preview", button(house, preview));
 			AbstractButton repeat = button(house, "Scan my house");
 			assertTrue(repeat instanceof JButton);
-			assertEquals(RouteIcons.HOUSE, repeat.getIcon());
+			assertEquals(Glyph.HOUSE.icon, repeat.getIcon());
 			press(label(house, "Jewellery box").getParent());
 			ShortestPathConfig houseOff = mock(ShortestPathConfig.class);
 			when(plugin.getGpsConfig()).thenReturn(houseOff);
@@ -300,6 +302,109 @@ public class ConfigSectionsViewTest
 		ConfigSectionsView view = new ConfigSectionsView(plugin, () -> { }, () -> { });
 		press(view.sections().get(0).getComponent(0));
 		return view;
+	}
+
+	@Test
+	public void aVisitShowsOnlyTheRelevantScanAndProtectsPersonalSettings() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			var plugin = housePlugin();
+			var visit = new HostedHouseVisit();
+			when(plugin.hostedHouseVisit()).thenReturn(visit);
+			var view = openedHouse(plugin);
+			assertNotNull(button(view.sections().get(0), "Scan my house"));
+			visit.locate(true, false, false, 10);
+			var pending = view.sections().get(0);
+			assertNull(button(pending, "Scan my house"));
+			assertNotNull(button(pending, "Host house"));
+			visit.locate(true, true, false, 11);
+			var guest = view.sections().get(0);
+			assertNull(button(guest, "Scan my house"));
+			assertNull(label(guest, "Rimmington"));
+			button(guest, "Scan host house").doClick(0);
+			verify(plugin).scanVisit(HostedHouseVisit.Kind.HOST, visit.generation());
+			verify(plugin, never()).rescanPoh();
+			visit.leave();
+			assertNotNull(button(view.sections().get(0), "Scan my house"));
+		});
+	}
+
+	@Test
+	public void guestIdentificationWorksWithPersonalHouseRoutesOff() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			var plugin = housePlugin();
+			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
+			var visit = new HostedHouseVisit();
+			when(plugin.hostedHouseVisit()).thenReturn(visit);
+			var view = openedHouse(plugin);
+
+			visit.locate(true, false, false, 4);
+			var unknown = view.sections().get(0);
+			assertFalse(button(unknown, "My house").isEnabled());
+			assertTrue(button(unknown, "Host house").isEnabled());
+			button(unknown, "Host house").doClick(0);
+			verify(plugin).scanVisit(HostedHouseVisit.Kind.HOST, visit.generation());
+
+			visit.choose(HostedHouseVisit.Kind.OWN);
+			var personal = view.sections().get(0);
+			assertFalse(button(personal, "Scan my house").isEnabled());
+			assertTrue(button(personal, "Scan as a host visit").isEnabled());
+			button(personal, "Scan as a host visit").doClick(0);
+			verify(plugin).scanVisit(HostedHouseVisit.Kind.HOST, visit.generation());
+		});
+	}
+
+	@Test
+	public void guestScanAndNexusReflectOnlyTheCurrentVisitEvenWhenRoutingIsRestricted() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			var plugin = housePlugin();
+			var visit = new HostedHouseVisit();
+			when(plugin.hostedHouseVisit()).thenReturn(visit);
+			visit.locate(true, true, false, 4);
+			visit.startScan();
+			var furniture = new PohScanner.Detected(false, false, false, JewelleryBoxTier.BASIC, Set.of(2532), true, Set.of(PohMount.GLORY));
+			for (int tick = 0; tick < PohDetectionService.RESCAN_STABLE_TICKS; tick++) visit.sample(furniture);
+			when(plugin.detectedFurnitureGroups(furniture)).thenReturn(ImmutableListMultimap.of(
+				"jewellery_box", "Basic jewellery box", "mounted_glory", "Mounted amulet of glory",
+				"portal_chamber", "Varrock Portal", "portal_chamber", "Portal nexus"));
+			when(plugin.nexusDestinations()).thenReturn(List.of("Personal destination"));
+			var view = openedHouse(plugin);
+			var guest = view.sections().get(0);
+			assertNotNull(label(guest, "Guest routing unavailable here"));
+			assertNull(button(guest, "Use this host for routes"));
+			assertTrue(button(guest, "Scan host house").isEnabled());
+			assertNull(button(guest, "Scan as my house"));
+			assertNull(label(guest, "Personal destination"));
+			assertNotNull(label(guest, "Open the host's nexus"));
+			press(label(guest, "Host furniture").getParent());
+			guest = view.sections().get(0);
+			assertNotNull(label(guest, "Basic jewellery box"));
+			assertNotNull(label(guest, "Mounted amulet of glory"));
+			assertNotNull(label(guest, "Varrock Portal"));
+
+			visit.currentEligible(true);
+			visit.useThisHost(false);
+			visit.menu(Set.of(12, 13), List.of());
+			guest = view.sections().get(0);
+			assertFalse(button(guest, "Use this host for routes").isSelected());
+			button(guest, "Use this host for routes").doClick(0);
+			verify(plugin).useCurrentHost(true, visit.generation());
+			assertTrue(button(guest, "Scan host house").isEnabled());
+			press(find(guest, JLabel.class, item -> "Portal nexus".equals(item.getText())).getParent());
+			guest = view.sections().get(0);
+			assertNotNull(label(guest, "2 installed"));
+			assertNotNull(label(guest, "Open the host's nexus"));
+			assertNull(label(guest, "No destinations installed."));
+			visit.menu(Set.of(12, 13), List.of("Kourend Castle", "Falador"));
+			assertNotNull(label(view.sections().get(0), "Kourend Castle, Falador"));
+			visit.menu(Set.of(), List.of());
+			assertNotNull(label(view.sections().get(0), "No destinations installed."));
+		});
 	}
 
 	@Test

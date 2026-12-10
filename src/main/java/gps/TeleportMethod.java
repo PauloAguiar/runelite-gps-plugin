@@ -4,7 +4,6 @@ import gps.transport.*;
 import java.util.*;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
-import gps.transport.*;
 import static gps.transport.TransportType.*;
 
 /**
@@ -76,7 +75,7 @@ import static gps.transport.TransportType.*;
         if (displayInfo != null) {
             // A mounted item under the jewellery-box type names its furniture, or the catalog
             // shows "2: Glade" under a "Jewellery box" heading it never belonged to.
-            if (mount != null) return mount + ": " + displayInfo;
+            if (mount != null) return displayInfo.startsWith(HostedHouse.PREFIX) ? routeLabel() : mount + ": " + displayInfo;
             // Charters share the "Boats & ships" bucket with ships to the same towns — two bare
             // "Port Sarim" rows were indistinguishable, and searching "charter" found nothing.
             if (CHARTER_SHIP.equals(type)) return "Charter: " + displayInfo;
@@ -94,6 +93,8 @@ import static gps.transport.TransportType.*;
      * which sit under their category header, keep the bare {@link #label()}.
      */
     public String routeLabel() {
+        if (type == TELEPORTATION_BOX && displayInfo != null && displayInfo.startsWith(HostedHouse.PREFIX))
+            return HostedHouse.PREFIX + (mount == null ? "jewellery box" : mount) + " to " + displayInfo.substring(HostedHouse.PREFIX.length());
         String vehicle = displayInfo == null ? null : (mount != null ? mount : vehiclePhrase(type));
         return vehicle == null ? label() : vehicle + " to " + displayInfo;
     }

@@ -1,13 +1,14 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
 import gps.pathfinder.*;
 import gps.transport.*;
 import gps.transport.requirement.*;
 import java.util.*;
 import lombok.*;
 import net.runelite.api.*;
-import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.*;
+import static net.runelite.api.gameval.ItemID.COINS;
 import static gps.transport.TransportType.*;
 
 /**
@@ -126,7 +127,7 @@ final class RouteDirections {
                 // mapped doors ("Open Door" — flagged so the door progress gate applies), ...
                 flushWalk(steps, walk, legStart, i - 1);
                 walk = 0;
-                String text = objectText(object) + fareOf(plugin, object);
+                String text = objectText(object) + fareLabel(plugin.getPathfinderConfig().effectiveCoinFare(object));
                 boolean isDoor = isDoorway(object);
                 // Advisory note from the transport data ("fire arrow needed", "can fail") — the
                 // route is offered regardless; the player just gets told what to expect.
@@ -151,7 +152,7 @@ final class RouteDirections {
                 // Plain walking, or a small connector (shortcut, dungeon entrance). Cap the
                 // contribution so an unrecognised transport edge can never inflate the leg with its
                 // coordinate distance.
-                int distance = WorldPointUtil.distanceBetween(from.getPackedPosition(), to.getPackedPosition());
+                int distance = distanceBetween(from.getPackedPosition(), to.getPackedPosition());
                 walk += Math.max(1, Math.min(distance, 10));
             }
         }
@@ -202,8 +203,6 @@ final class RouteDirections {
      */
     private static int walkTicks(int tiles) { return (tiles + 1) / 2; }
 
-    private static final int COINS_ITEM_ID = 995;
-
     /**
      * " — N gp fare" when the edge's transport charges coins (Barnaby's ship, charters,
      * travel carts), else "". A paid crossing looked free in the step list — the fare is a
@@ -215,34 +214,13 @@ final class RouteDirections {
         // UNFILTERED edge rows: the route already committed to this edge, and the
         // availability-filtered sets drop a row whose fare is banked (capture 205518).
         for (var transport : plugin.getPathfinderConfig().transportsOnEdge(from.getPackedPosition(), to.getPackedPosition())) {
-            int coins = coinsOf(plugin, transport);
+            int coins = plugin.getPathfinderConfig().effectiveCoinFare(transport);
             if (coins > 0) fare = Math.min(fare, coins);
         }
-        return fare == Integer.MAX_VALUE ? "" : " — " + fare + " gp fare";
+        return fare == Integer.MAX_VALUE ? "" : fareLabel(fare);
     }
 
-    private static String fareOf(ShortestPathPlugin plugin, Transport transport) {
-        int coins = coinsOf(plugin, transport);
-        return coins > 0 ? " — " + coins + " gp fare" : "";
-    }
-
-    /** The fare the player actually pays: the listed coins scaled by the charter discount. */
-    private static int coinsOf(ShortestPathPlugin plugin, Transport transport) {
-        int base = coinsOf(transport);
-        if (base <= 0 || plugin == null || plugin.getPathfinderConfig() == null) return base;
-        // A mocked config answers 0: treat anything outside 1..99 as no discount.
-        return PathfinderConfig.scaleCoins(base, plugin.getPathfinderConfig().farePercent(transport));
-    }
-
-    private static int coinsOf(Transport transport) {
-        if (transport.getItemRequirements() == null) return 0;
-        for (var requirement : transport.getItemRequirements().getRequirements()) {
-            for (int itemId : requirement.getItemIds()) {
-                if (itemId == COINS_ITEM_ID) return requirement.getQuantity();
-            }
-        }
-        return 0;
-    }
+    private static String fareLabel(int coins) { return coins > 0 ? " — " + coins + " gp fare" : ""; }
 
     private static Transport findObjectTransport(ShortestPathPlugin plugin, PathStep from, PathStep to) {
         Set<Transport> candidates = plugin.transportsForEdge(from, to);
@@ -301,6 +279,8 @@ final class RouteDirections {
      * (ZANARIS) are shouted in the data and get title-cased. Everything else keeps "Use X".
      */
     static String methodText(TeleportMethod method) {
+        String info = method.getDisplayInfo();
+        if (HostedHouse.ENTER.equals(info) || method.getType() == TELEPORTATION_PORTAL && info != null && info.startsWith(HostedHouse.LEAVE)) return info;
         if (FAIRY_RING.equals(method.getType()) && method.getDisplayInfo() != null)
             // The mushroom renders via the JVM's system-font fallback (verified in-game on
             // Windows, monochrome); if other platforms report missing-glyph boxes, drop it.
@@ -352,12 +332,9 @@ final class RouteDirections {
         for (var row : rows)
             if (CANOE.equals(row.getType()) && plugin.getPathfinderConfig().isCanoeAxeStored())
                 return List.of("Axe stored at the canoe station");
-        RouteItemCue cue = RouteItemCue.ofStep(rows, BankPickupRequirements.fairyRingStaves(client), carried);
+        Set<Integer> worn = BankPickupRequirements.collectItems(client, false, true, null, false).keySet();
+        RouteItemCue cue = RouteItemCue.ofStep(rows, BankPickupRequirements.fairyRingStaves(client), carried, worn);
         if (cue == null) return List.of();
-        Set<Integer> worn = new HashSet<>();
-        ItemContainer equipment = client.getItemContainer(InventoryID.WORN);
-        if (equipment != null)
-            for (var item : equipment.getItems()) worn.add(item.getId());
         return cue.callouts(carried, worn, plugin::wornOnly, id -> client.getItemDefinition(id).getName());
     }
 
@@ -444,8 +421,8 @@ final class RouteDirections {
         for (var row : rows) {
             Map<Integer, Integer> pickups = supplies.pickupsFor(row, config.farePercent(row));
             if (pickups == null || pickups.isEmpty()) continue;
-            if (pickups.size() == 1 && pickups.containsKey(COINS_ITEM_ID))
-                return pickups.get(COINS_ITEM_ID) + " gp — " + label + " fare";
+            if (pickups.size() == 1 && pickups.containsKey(COINS))
+                return pickups.get(COINS) + " gp — " + label + " fare";
             List<String> names = new ArrayList<>();
             pickups.forEach((id, quantity) -> {
                 String name = plugin.getClient().getItemDefinition(id).getName();
@@ -499,8 +476,8 @@ final class RouteDirections {
         int origin = transport.getOrigin();
         int destination = transport.getDestination();
         return text != null && text.startsWith("Open ")
-            && WorldPointUtil.unpackWorldPlane(origin) == WorldPointUtil.unpackWorldPlane(destination)
-            && WorldPointUtil.distanceBetween2D(origin, destination) <= 2;
+            && unpackWorldPlane(origin) == unpackWorldPlane(destination)
+            && distanceBetween2D(origin, destination) <= 2;
     }
 
     static String objectText(Transport transport) {

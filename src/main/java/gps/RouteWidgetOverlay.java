@@ -7,17 +7,11 @@ import net.runelite.api.widgets.*;
 import net.runelite.client.ui.overlay.*;
 
 /** Frames the active route's destination in an open travel menu, or the next spell in the spellbook. */
-final class RouteWidgetOverlay extends Overlay {
-    private final Client client;
-    private final ShortestPathPlugin plugin;
+final class RouteWidgetOverlay extends GpsOverlay {
     private final FairyRingHighlighter fairyRing = new FairyRingHighlighter();
 
     RouteWidgetOverlay(Client client, ShortestPathPlugin plugin) {
-        this.client = client;
-        this.plugin = plugin;
-        setPosition(OverlayPosition.DYNAMIC);
-        setLayer(OverlayLayer.ABOVE_WIDGETS);
-        setPriority(PRIORITY_LOW);
+        super(client, plugin, OverlayLayer.ABOVE_WIDGETS, PRIORITY_LOW);
     }
 
     @Override public Dimension render(Graphics2D graphics) {

@@ -2,7 +2,7 @@ package gps.leagues;
 
 import gps.pathfinder.*;
 import java.io.*;
-import java.nio.charset.*;
+import static gps.transport.parser.TsvParser.forEachResourceRow;
 import java.util.*;
 
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +30,7 @@ import gps.*;
 @Slf4j public class LeagueRegionChecker {
     private static final String RESOURCE_PATH = "/leagues/regions.tsv";
 
-    private static volatile Map<Integer, LeagueRegion> regionsById;
+    private static volatile Map<Integer, LeagueRegion> regionsById = loadFromResource();
 
     /**
      * Returns the league region containing the supplied packed world point.
@@ -41,7 +41,7 @@ import gps.*;
         int x = WorldPointUtil.unpackWorldX(packedPoint);
         int y = WorldPointUtil.unpackWorldY(packedPoint);
         int regionId = ((x >> 6) << 8) | (y >> 6);
-        return regions().getOrDefault(regionId, LeagueRegion.NEUTRAL);
+        return regionsById.getOrDefault(regionId, LeagueRegion.NEUTRAL);
     }
 
     /**
@@ -49,83 +49,42 @@ import gps.*;
      */
     public static boolean isInMisthalin(int packedPoint) { return getRegion(packedPoint) == LeagueRegion.MISTHALIN; }
 
-    /**
-     * Returns the underlying region-id-to-region map. Lazily initialised on
-     * first call. Visible to tests via {@link #reload(String)}.
-     */
-    private static Map<Integer, LeagueRegion> regions() {
-        Map<Integer, LeagueRegion> snapshot = regionsById;
-        if (snapshot == null) {
-            synchronized (LeagueRegionChecker.class) {
-                snapshot = regionsById;
-                if (snapshot == null) {
-                    snapshot = loadFromResource();
-                    regionsById = snapshot;
-                }
-            }
-        }
-        return snapshot;
-    }
-
-    /**
-     * Replaces the in-memory mapping with a parsed copy of the supplied
-     * TSV body. Intended for tests. Pass {@code null} to clear the cache so
-     * the next call re-loads from the resource file.
-     */
-    static synchronized void reload(String tsv) {
+    /** Replaces the map for tests. A null value restores the packaged map. */
+    static void reload(String tsv) {
         if (tsv == null) {
-            regionsById = null;
+            regionsById = loadFromResource();
             return;
         }
-        regionsById = parse(tsv);
+        Map<Integer, LeagueRegion> result = new HashMap<>();
+        for (String line : tsv.split("\\R")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) addRegion(result, trimmed.split("\\s+", 2));
+        }
+        regionsById = result;
     }
 
     private static Map<Integer, LeagueRegion> loadFromResource() {
-        try (InputStream in = ShortestPathPlugin.class.getResourceAsStream(RESOURCE_PATH)) {
-            if (in == null) {
-                log.warn("League regions resource not found at {}; defaulting all tiles to NEUTRAL", RESOURCE_PATH);
-                return new HashMap<>();
-            }
-            var body = new String(Util.readAllBytes(Objects.requireNonNull(in)), StandardCharsets.UTF_8);
-            return parse(body);
+        Map<Integer, LeagueRegion> result = new HashMap<>();
+        try {
+            forEachResourceRow(RESOURCE_PATH, false, row -> addRegion(result, row));
         }
         catch (IOException e) {
             log.error("Failed to load league regions from {}", RESOURCE_PATH, e);
-            return new HashMap<>();
-        }
-    }
-
-    private static Map<Integer, LeagueRegion> parse(String tsv) {
-        Map<Integer, LeagueRegion> result = new HashMap<>();
-        if (tsv == null || tsv.isEmpty()) return result;
-        int lineNumber = 0;
-        for (var rawLine : tsv.split("\\R")) {
-            lineNumber++;
-            String line = rawLine.trim();
-            if (line.isEmpty() || line.startsWith("#")) continue;
-            String[] parts = line.split("\\s+", 2);
-            if (parts.length != 2) {
-                log.warn("Skipping malformed league regions row {}: '{}'", lineNumber, rawLine);
-                continue;
-            }
-            int regionId;
-            try {
-                regionId = Integer.parseInt(parts[0]);
-            }
-            catch (NumberFormatException e) {
-                log.warn("Skipping league regions row {} with non-numeric region id '{}'", lineNumber, parts[0]);
-                continue;
-            }
-            LeagueRegion region;
-            try {
-                region = LeagueRegion.valueOf(parts[1]);
-            }
-            catch (IllegalArgumentException e) {
-                log.warn("Skipping league regions row {} with unknown region '{}'", lineNumber, parts[1]);
-                continue;
-            }
-            result.put(regionId, region);
+            return Map.of();
         }
         return result;
+    }
+
+    private static void addRegion(Map<Integer, LeagueRegion> regions, String[] row) {
+        if (row.length == 2) {
+            try {
+                regions.put(Integer.parseInt(row[0]), LeagueRegion.valueOf(row[1]));
+                return;
+            }
+            catch (IllegalArgumentException ignored) {
+                // Unknown region or nonnumeric map id.
+            }
+        }
+        log.warn("Skipping malformed league region row {}", Arrays.toString(row));
     }
 }

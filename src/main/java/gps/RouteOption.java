@@ -129,9 +129,11 @@ import gps.pathfinder.*;
     @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
 
     static RouteOption fastestUsable(List<RouteOption> routes, Predicate<RouteOption> reaches) {
-        return routes.stream().filter(reaches)
+        return routes.stream().filter(route -> !route.needsHost()).filter(reaches)
             .min(Comparator.comparingInt(RouteOption::getTotalCost).thenComparing(RouteOption::isViaBank)).orElse(null);
     }
+
+    boolean needsHost() { return methods.contains(HostedHouse.BOARD_ENTRY); }
 
     // Set once on the owned-items search's result, before publishing it to listeners.
     void markUsableNow() { usableNow = true; }
@@ -180,7 +182,9 @@ import gps.pathfinder.*;
     public boolean isViaBank() { return !bankMethods.isEmpty() || !getBankTransports().isEmpty(); }
 
     /** Whether every method is a sailing leg: the route never leaves the water system. */
-    public boolean isPureSail() {
+    public boolean isPureSail() { return onlySailing(methods); }
+
+    static boolean onlySailing(List<TeleportMethod> methods) {
         if (methods.isEmpty()) return false;
         for (var method : methods) {
             if (method.getType() != TransportType.SAILING) return false;
@@ -196,11 +200,6 @@ import gps.pathfinder.*;
             if (edge > progress) return turnaroundIndex <= progress || edge <= turnaroundIndex ? i : -1;
         }
         return -1;
-    }
-
-    boolean nextMethodEntersHouse(int progress) {
-        int i = nextMethodIndex(progress);
-        return i >= 0 && path.get(methodEdgeIndexes.get(i)).getPackedPosition() == PlayerOwnedHouse.LANDING;
     }
 
     TeleportMethod nextMenuMethod(int progress) {

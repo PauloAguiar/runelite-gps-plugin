@@ -4,6 +4,8 @@ import gps.MethodAvailability;
 import gps.pathfinder.PathfinderConfig;
 import gps.pathfinder.TestPathfinderConfig;
 import gps.transport.TransportType;
+import gps.transport.Transport;
+import gps.transport.BankPickupRequirements;
 import java.util.Map;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -75,6 +77,19 @@ public class StaffComboPossessionTest
 		}
 		assertNotNull("the Civitas spell must be in the catalog", null);
 		return null;
+	}
+
+	@Test
+	public void aCarriedSpareStaffDoesNotHideTheWorkingStaffAndTomePair()
+	{
+		Map<Integer, Integer> supplies = Map.of(ItemID.LAWRUNE, 2, ItemID.STAFF_OF_EARTH, 1,
+			ItemID.STAFF_OF_FIRE, 1, ItemID.TOME_OF_FIRE, 1);
+		Transport spell = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+			.itemRequirements("EARTH_RUNE=1&&FIRE_RUNE=1&&LAW_RUNE=2").build();
+		assertTrue(BankPickupRequirements.transportSatisfiedBy(spell, supplies));
+		assertEquals(MethodAvailability.AVAILABLE, civitasSpell(
+			new Item[]{new Item(ItemID.LAWRUNE, 2), new Item(ItemID.STAFF_OF_FIRE, 1)},
+			new Item[]{new Item(ItemID.STAFF_OF_EARTH, 1), new Item(ItemID.TOME_OF_FIRE, 1)}));
 	}
 
 	@Test

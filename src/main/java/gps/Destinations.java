@@ -1,5 +1,6 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
 import gps.pathfinder.*;
 import java.io.*;
 import java.util.*;
@@ -9,12 +10,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import gps.transport.*;
 import net.runelite.api.coords.WorldArea;
-import static gps.transport.parser.TsvParser.forEachResourceRow;
+import static gps.transport.parser.TsvParser.*;
+import static java.util.stream.Collectors.toUnmodifiableList;
 
-import static gps.WorldPointUtil.packWorldPoint;
-import static gps.WorldPointUtil.unpackWorldPlane;
-import static gps.WorldPointUtil.unpackWorldX;
-import static gps.WorldPointUtil.unpackWorldY;
 import static gps.transport.TransportType.*;
 
 /**
@@ -51,7 +49,7 @@ import static gps.transport.TransportType.*;
             this.category = category;
             this.name = name;
             this.packedPosition = packedPosition;
-            this.tiles = tiles != null ? tiles : (packedPosition == WorldPointUtil.UNDEFINED ? Set.of() : Set.of(packedPosition));
+            this.tiles = tiles != null ? tiles : (packedPosition == UNDEFINED ? Set.of() : Set.of(packedPosition));
             this.nearest = nearest;
         }
     }
@@ -75,17 +73,8 @@ import static gps.transport.TransportType.*;
      * to ALL tiles of that category at once — the alternative-routes engine then ranks the shortest
      * paths (using available teleports), which may lead to different sites.
      */
-    public static final List<NearestOption> NEAREST_OPTIONS = List.of(new NearestOption("bank", "Bank"),
-        new NearestOption("bank_round_trip", "Bank (and back)"),
-        new NearestOption("altar", "Altar"),
-        new NearestOption("water", "Water source"),
-        new NearestOption("furnace", "Furnace"),
-        new NearestOption("anvil", "Anvil"),
-        new NearestOption("range", "Cooking range"),
-        new NearestOption("spinning_wheel", "Spinning wheel"),
-        new NearestOption("pottery", "Potter's wheel"),
-        new NearestOption("fairy_ring", "Fairy ring"),
-        new NearestOption("spirit_tree", "Spirit tree"));
+    public static final List<NearestOption> NEAREST_OPTIONS = resourceRows("/nearest-options.tsv").stream()
+        .map(row -> new NearestOption(row[0], row[1])).collect(toUnmodifiableList());
 
     /** The named places (cities/towns/landmarks) from the bundled resource. */
     public static List<Entry> places() {
@@ -241,7 +230,7 @@ import static gps.transport.TransportType.*;
         final WorldArea area;
         final int anchor;
 
-        boolean contains(int packed) { return WorldPointUtil.distanceToArea(packed, area) == 0; }
+        boolean contains(int packed) { return distanceToArea(packed, area) == 0; }
     }
 
     private static final class Zones {
@@ -272,7 +261,7 @@ import static gps.transport.TransportType.*;
                     int[] c = new int[hasAnchor ? 8 : 5];
                     for (int i = 0; i < c.length; i++) c[i] = Integer.parseInt(fields[i].trim());
                     var area = new WorldArea(c[0], c[1], c[2] - c[0] + 1, c[3] - c[1] + 1, c[4]);
-                    zones.add(new Zone(area, hasAnchor ? packWorldPoint(c[5], c[6], c[7]) : WorldPointUtil.UNDEFINED));
+                    zones.add(new Zone(area, hasAnchor ? packWorldPoint(c[5], c[6], c[7]) : UNDEFINED));
                 }
                 catch (NumberFormatException e) {
                     log.warn("Skipping malformed zone in {}: {}", path, Arrays.toString(fields));
@@ -324,7 +313,7 @@ import static gps.transport.TransportType.*;
                 else if (type == TELEPORTATION_MINIGAME) {
                     int destination = transport.getDestination();
                     String name = minigameName(transport.getDisplayInfo());
-                    if (destination == WorldPointUtil.UNDEFINED || !seenMinigames.add(name.toLowerCase(Locale.ROOT)))
+                    if (destination == UNDEFINED || !seenMinigames.add(name.toLowerCase(Locale.ROOT)))
                         continue;
                     entries.add(new Entry("minigame", name, destination));
                 }

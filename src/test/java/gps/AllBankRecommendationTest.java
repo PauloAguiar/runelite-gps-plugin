@@ -168,6 +168,19 @@ public class AllBankRecommendationTest
 		assertFalse(page.stream().anyMatch(RouteOption::isOncePacked));
 	}
 
+	@Test
+	public void anUnconfirmedPublicHostCannotReplaceTheRouteYouCanTakeNow() throws Exception
+	{
+		when(client.getWorld()).thenReturn(330);
+		when(client.getWorldType()).thenReturn(java.util.EnumSet.of(net.runelite.api.WorldType.MEMBERS));
+		when(client.getAccountType()).thenReturn(net.runelite.api.vars.AccountType.NORMAL);
+		live.setHostedVisit(new HostedHouse(true, false, null, Set.of(), WorldPointUtil.UNDEFINED));
+		var page = routes(HostedHouse.BOARD, WorldPointUtil.packWorldPoint(2440, 3090, 0), OWNED_PREPARED);
+		assertTrue(page.get(0).isUsableNow());
+		assertFalse(page.get(0).needsHost());
+		assertTrue(page.stream().anyMatch(RouteOption::needsHost));
+	}
+
 	private static void assertSameRecommendation(RouteOption planning, List<RouteOption> usable)
 	{
 		RouteOption first = RouteOption.fastestUsable(usable, r -> RouteVerdicts.reachesTarget(r, Set.of(VARROCK_SQUARE), 2));

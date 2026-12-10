@@ -54,6 +54,15 @@ final class PohNexus {
         return false;
     }
 
+    static java.util.Set<Integer> openHouseSlots(Client client) {
+        var ids = new java.util.HashSet<Integer>();
+        for (int[] slot : SLOTS) {
+            int value = client.getVarbitValue(slot[1]);
+            if (value > 0) ids.add(value);
+        }
+        return ids;
+    }
+
     final List<String> destinations;
     final String shortcut;
 

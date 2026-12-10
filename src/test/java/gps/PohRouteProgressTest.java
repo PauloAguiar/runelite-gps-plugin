@@ -91,6 +91,14 @@ public class PohRouteProgressTest
 		when(player.getLocalLocation()).thenReturn(new LocalPoint(3 << 7, 5 << 7, WorldView.TOPLEVEL));
 	}
 
+	private void enteredUsingCape()
+	{
+		var visit = plugin.hostedHouseVisit();
+		visit.clicked(-1, -1, -1, "Tele to POH", "Construction cape(t)", 5, true, java.util.Map.of(), START);
+		room(7791);
+		visit.locate(true, false, false, 6);
+	}
+
 	private String instruction()
 	{
 		List<RouteDirections.Step> steps = RouteDirections.build(plugin, route);
@@ -102,7 +110,7 @@ public class PohRouteProgressTest
 	public void capeArrivalAdvancesToNexusAndAReplanStartsInside()
 	{
 		assertTrue(instruction().contains("Construction cape"));
-		room(7791);
+		enteredUsingCape();
 		assertEquals("Use Portal Nexus: Seers' Village", instruction());
 		assertEquals(LANDING, plugin.altStart());
 		route = trip(false);
@@ -117,12 +125,13 @@ public class PohRouteProgressTest
 	public void aDifferentGuestNexusRevokesThisVisitEvenAfterTheMenuCloses()
 	{
 		assertEquals(START, plugin.altStart());
-		room(7791);
+		enteredUsingCape();
 		assertEquals(LANDING, plugin.altStart());
 		Widget menu = mock(Widget.class);
 		when(client.getWidget(InterfaceID.TelenexusTeleport.UNIVERSE)).thenReturn(menu);
 		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_45)).thenReturn(11);
 		assertEquals(ROOM, plugin.altStart());
+		plugin.hostedHouseVisit().locate(true, PohNexus.differentOpenMenu(client), false, 7);
 		when(menu.isHidden()).thenReturn(true);
 		assertEquals(ROOM, plugin.altStart());
 	}
@@ -131,7 +140,7 @@ public class PohRouteProgressTest
 	public void changingCharacterWhileIndoorsForgetsTheRoutedVisit()
 	{
 		assertEquals(START, plugin.altStart());
-		room(7791);
+		enteredUsingCape();
 		assertEquals(LANDING, plugin.altStart());
 		plugin.onRuneScapeProfileChanged(null);
 		assertEquals(ROOM, plugin.altStart());
@@ -153,13 +162,13 @@ public class PohRouteProgressTest
 	}
 
 	@Test
-	public void aReturnOnlyHouseHopDoesNotArmOnTheOutwardLeg()
+	public void aPersonalRouteOnScreenIsNotEvidenceOfWhoseHouseThePlayerEntered()
 	{
-		RouteOption loop = new RouteOption(List.of(new PathStep(START, false), new PathStep(SEERS, false),
-			new PathStep(LANDING, false), new PathStep(START, false)), List.of(CAPE), List.of(2), List.of(4),
-			10, 10, true, Set.of(), List.of(1), 1, 1);
-		assertFalse(loop.nextMethodEntersHouse(0));
-		assertTrue(loop.nextMethodEntersHouse(1));
+		assertEquals(START, plugin.altStart());
+		room(7791);
+		plugin.hostedHouseVisit().locate(true, false, false, 3);
+		assertEquals(ROOM, plugin.altStart());
+		assertTrue(instruction().contains("Construction cape"));
 	}
 
 	@Test

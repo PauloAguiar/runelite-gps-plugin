@@ -1,6 +1,8 @@
 package gps.transport;
 
 import gps.Destination;
+import gps.HostedHouse;
+import gps.PlayerOwnedHouse;
 import gps.DestinationRequirements;
 import gps.WorldPointUtil;
 import java.util.List;
@@ -21,10 +23,17 @@ public class TravelUnlocksTest
 	private List<Transport> itemAndHouseMethods(int x, int y, int plane)
 	{
 		int destination = WorldPointUtil.packWorldPoint(x, y, plane);
-		return TransportLoader.loadAllFromResources().values().stream().flatMap(Set::stream)
+		List<Transport> methods = TransportLoader.loadAllFromResources().values().stream().flatMap(Set::stream)
 			.filter(t -> t.getDestination() == destination)
 			.filter(t -> t.getType() == TransportType.TELEPORTATION_ITEM || t.getType() == TransportType.TELEPORTATION_BOX)
 			.collect(Collectors.toList());
+		if (!methods.isEmpty()) {
+			assertEquals(3, methods.size());
+			assertTrue(methods.stream().anyMatch(t -> t.getType() == TransportType.TELEPORTATION_ITEM));
+			assertTrue(methods.stream().anyMatch(t -> PlayerOwnedHouse.isInside(t.getOrigin())));
+			assertTrue(methods.stream().anyMatch(HostedHouse::isRoute));
+		}
+		return methods;
 	}
 
 	@Test
@@ -43,10 +52,10 @@ public class TravelUnlocksTest
 	}
 
 	@Test
-	public void bothColosseumTeleportsUnlockAtTwelveThousandGlory()
+	public void colosseumTeleportsUnlockAtTwelveThousandGlory()
 	{
 		List<Transport> methods = itemAndHouseMethods(1793, 3107, 0);
-		assertEquals(2, methods.size());
+		assertFalse(methods.isEmpty());
 		for (Transport method : methods)
 		{
 			assertFalse(method.getVarPlayers().stream().allMatch(r -> r.check(Map.of(VarPlayerID.COLOSSEUM_GLORY, 11999))));
@@ -56,10 +65,10 @@ public class TravelUnlocksTest
 	}
 
 	@Test
-	public void bothLithkrenPendantsRequireActivatingTheMachine()
+	public void lithkrenPendantsRequireActivatingTheMachine()
 	{
 		List<Transport> methods = itemAndHouseMethods(3549, 10456, 0);
-		assertEquals(2, methods.size());
+		assertFalse(methods.isEmpty());
 		for (Transport method : methods)
 		{
 			assertFalse(method.getVarbits().stream().allMatch(r -> r.checkWith(id -> 0)));
@@ -70,7 +79,7 @@ public class TravelUnlocksTest
 	@Test
 	public void necklaceAndHouseBoxLandOnTheChasmOfTearsLedge()
 	{
-		assertEquals(2, itemAndHouseMethods(3245, 9500, 2).size());
+		assertFalse(itemAndHouseMethods(3245, 9500, 2).isEmpty());
 		assertTrue(itemAndHouseMethods(3245, 9500, 0).isEmpty());
 	}
 

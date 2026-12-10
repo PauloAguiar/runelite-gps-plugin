@@ -72,7 +72,10 @@ final class RouteObjectHighlight {
         if (tiles == null || plane < 0 || plane >= tiles.length || tiles[plane] == null) return null;
         Tile[][] floor = tiles[plane];
         Best best = new Best();
-        if (PlayerOwnedHouse.isInside(action.getOrigin())) {
+        boolean hosted = action.getOrigin() == HostedHouse.LANDING;
+        if (hosted || PlayerOwnedHouse.isInside(action.getOrigin())) {
+            var visit = plugin == null ? null : plugin.hostedHouseVisit();
+            if ((visit != null && visit.kind() == HostedHouseVisit.Kind.HOST) != hosted) return null;
             if (id == null || !PlayerOwnedHouse.isHouseScene(world) || client.getLocalPlayer() == null) return null;
             LocalPoint player = client.getLocalPlayer().getLocalLocation();
             Map<Integer, String> portals = plugin.getPathfinderConfig().getPohPortalNames();

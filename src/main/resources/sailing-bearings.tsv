@@ -1,0 +1,18 @@
+# Counter-clockwise from east. Search order breaks ties between otherwise equivalent paths.
+searchOrder	stepX	stepY	centitiles	headingX	headingY
+0	1	0	100	10	0
+8	2	1	224	9	4
+4	1	1	141	7	7
+12	1	2	224	4	9
+2	0	1	100	0	10
+14	-1	2	224	-4	9
+6	-1	1	141	-7	7
+10	-2	1	224	-9	4
+1	-1	0	100	-10	0
+11	-2	-1	224	-9	-4
+7	-1	-1	141	-7	-7
+15	-1	-2	224	-4	-9
+3	0	-1	100	0	-10
+13	1	-2	224	4	-9
+5	1	-1	141	7	-7
+9	2	-1	224	9	-4

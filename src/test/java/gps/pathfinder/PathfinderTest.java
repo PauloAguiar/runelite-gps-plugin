@@ -32,6 +32,7 @@ import org.mockito.Mock;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.MockitoJUnitRunner;
+import gps.HostedHouse;
 import gps.ItemVariations;
 import gps.PrimitiveIntHashMap;
 import gps.ShortestPathConfig;
@@ -1647,6 +1648,11 @@ public class PathfinderTest
 		TeleportationItem useTeleportationItems)
 	{
 		setupConfig(questState, skillLevel, useTeleportationItems);
+		if (transportType == TransportType.MAGIC_MUSHTREE)
+		{
+			pathfinderConfig.setFossilUnlocks(15);
+			pathfinderConfig.refresh();
+		}
 
 		int counter = 0;
 		int cheaperRoutes = 0;
@@ -1696,14 +1702,14 @@ public class PathfinderTest
 	{
 		setupConfig(QuestState.FINISHED, 99, TeleportationItem.NONE);
 
-		// Count expected transports from the full transport list
+		// This fixture is outside a host. Guest-only departures exist in the raw graph.
 		int expectedCount = 0;
 		Transport sampleTransport = null;
 		for (int origin : transports.keySet())
 		{
 			for (Transport transport : transports.get(origin))
 			{
-				if (transportType.equals(transport.getType()))
+				if (transportType.equals(transport.getType()) && !HostedHouse.isRoute(transport))
 				{
 					expectedCount++;
 					if (sampleTransport == null)
@@ -1720,6 +1726,7 @@ public class PathfinderTest
 		{
 			if (transportType.equals(t.getType()))
 			{
+				assertFalse("Guest-only departure available outside a host", HostedHouse.isRoute(t));
 				actualCount++;
 			}
 		}

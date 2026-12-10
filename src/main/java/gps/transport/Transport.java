@@ -187,6 +187,8 @@ import static gps.transport.parser.TransportRecord.Fields.*;
     private Transport() {
     }
 
+    protected Transport(TransportBuilder builder) { builder.buildInto(this); }
+
     /**
      * Hands back a shared immutable empty set when the builder accumulated nothing, so empty
      * requirement sets do not allocate a {@code HashSet}/{@code HashMap} per transport. A non-empty
