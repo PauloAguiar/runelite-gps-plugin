@@ -6,15 +6,22 @@ import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.QuestState;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarbitID;
 import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.*;
 
 public class KeldagrimAccessTest
@@ -51,6 +58,46 @@ public class KeldagrimAccessTest
 		setStage(10);
 		assertRoute(EXCHANGE, STATION);
 		assertRoute(WorldPointUtil.packWorldPoint(2923, 10172, 0), EXCHANGE);
+	}
+
+	@Test
+	public void iceMountainAcceptsTheFareOrAnUnusedTicketForThatDirection()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		int carts = WorldPointUtil.packWorldPoint(2923, 10176, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 150)});
+		setStage(5);
+		assertFalse(cartTo(ice, STATION).isPresent());
+		setStage(10);
+		assertTrue(cartTo(ice, STATION).isPresent());
+		assertTrue(cartTo(carts, ice).isPresent());
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 149)});
+		config.refresh();
+		assertFalse(cartTo(ice, STATION).isPresent());
+		assertFalse(cartTo(carts, ice).isPresent());
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.DWARF_MINECART_TICKET_ICE_KELDA, 1)});
+		config.refresh();
+		assertTrue("the ticket rides to Keldagrim", cartTo(ice, STATION).isPresent());
+		assertFalse("but not the other way", cartTo(carts, ice).isPresent());
+	}
+
+	@Test
+	public void theRingOfCharosHalvesTheFare()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 75), new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1)});
+		setStage(10);
+		assertTrue(cartTo(ice, STATION).filter(row -> row.hasDisplayInfo("(charm fare)")).isPresent());
+	}
+
+	private Optional<Transport> cartTo(int start, int landing)
+	{
+		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
+			.filter(row -> row.isType(TransportType.MINECART) && row.getDestination() == landing).findFirst();
 	}
 
 	private void setStage(int stage)
