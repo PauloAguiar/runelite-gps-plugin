@@ -86,9 +86,7 @@ final class TravelOptionsView extends JPanel {
 
     private JPanel section() {
         List<TeleportMethod> methods = catalog.catalog();
-        var title = new JLabel("Travel options");
-        if (!expanded && plugin.balloonWarning() != null) title.setIcon(RouteIcons.Glyph.BANNER_WARNING.icon);
-        JPanel section = sectionShell(title,
+        JPanel section = sectionShell(new JLabel("Travel options"),
             sidebarText("travelOptions"),
             expanded, this::toggle,
             methods.isEmpty() ? "" : catalog.enabledCount() + "/" + methods.size(),

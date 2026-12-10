@@ -680,6 +680,7 @@ public class ConfigSectionsViewTest
 			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
 			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
 			var preferences = new HashMap<String, Boolean>();
+			when(plugin.balloonWarning()).thenReturn("low logs");
 			when(plugin.configValue("travelOptionsCollapsed", Boolean.class))
 				.thenAnswer(call -> preferences.get("travelOptionsCollapsed"));
 			doAnswer(call -> preferences.put(call.getArgument(0), call.getArgument(1)))
@@ -694,10 +695,13 @@ public class ConfigSectionsViewTest
 			assertNull(button(panel, "Scan my house"));
 			press(label(panel, "Travel options").getParent());
 			assertNull(label(panel, "Player-owned house"));
+			assertNull(label(panel, "Travel options").getIcon());
 			ShortestPathPanel restarted = new ShortestPathPanel(plugin);
 			restarted.onActivate();
 			assertNull(label(restarted, "Player-owned house"));
+			assertNull(label(restarted, "Travel options").getIcon());
 			press(label(restarted, "Travel options").getParent());
+			assertSame(RouteIcons.Glyph.BANNER_WARNING.icon, label(restarted, "Hot air balloons").getIcon());
 			assertNotNull(label(new ShortestPathPanel(plugin), "Player-owned house"));
 		});
 	}
