@@ -34,7 +34,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     // get ellipsized (clipping "Use Rat Pits M…" is worse than a wider panel).
     private static final int MIN_WIDTH = 140;
     private static final int MAX_WIDTH = 360;
-    // Component insets plus the gap between the left text and the right-aligned time.
+    // Leave room for panel insets and the text shadow.
     private static final int PANEL_PADDING = 18;
 
     private static final Color DONE = new Color(0x808080);
@@ -139,7 +139,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         if (steps.isEmpty() && !pickups.isEmpty()) {
             arrivalShowing = false;
             nearEndAtMillis = Long.MIN_VALUE / 2;
-            return renderPanel(graphics, directionsHeader(pickups));
+            arrivalDestination = plugin.getDestinationLine();
+            return renderPanel(graphics, arrivalDestination, null, pickupLines(pickups));
         }
         if (route == null) {
             // A fresh destination whose routes are still computing: the ground stays clear, the
@@ -171,28 +172,21 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // The first step whose span the player hasn't finished yet is the one being executed.
         int current = currentStepIndex(steps);
 
-        String time = RouteDirections.formatTicks(liveRemainingTicks);
-        String etaText = "ETA: " + time;
-
-        // First pass: collect the lines, then size the panel to the widest one (within bounds) so
-        // content is neither wrapped nor needlessly clipped; only lines beyond MAX_WIDTH truncate.
-        List<Line> lines = directionsHeader(pickups);
-        // "Destination set by ...", or during a bank trip what resumes after it (BankDetour.headerLine).
-        // The compact overlay shows the steps only, without their times.
-        boolean compact = plugin.display().compactOverlay;
+        arrivalDestination = plugin.getDestinationLine();
+        List<Line> lines = pickupLines(pickups);
         // Drifting off the drawn path: warn before the route is recomputed (the middle of the three
         // distance bands — see ShortestPathPlugin's off-route handling).
         if (plugin.isOffRouteWarning()) {
             // With auto-recalculate off the route is deliberately kept, so don't promise a recompute.
             lines.add(new Line(plugin.isAutoRecalculateEnabled() ? "Off route — recomputing if you drift further"
-                : "Off route", fontNext, OFF_ROUTE, null));
+                : "Off route", fontNext, OFF_ROUTE));
         }
 
         // Window: collapse all but the most recent completed step into one summary line, then show
         // the current step and what follows, capped.
         int windowStart = max(0, current - 1);
         if (windowStart > 0)
-            lines.add(new Line("✓ " + windowStart + (windowStart == 1 ? " step done" : " steps done"), fontOther, DONE, null));
+            lines.add(new Line("✓ " + windowStart + (windowStart == 1 ? " step done" : " steps done"), fontOther, DONE));
         // The line budget is the player's ("Steps shown"): a long route folds into "… N more".
         int maxLines = plugin.display().directionsSteps;
         int shown = 0;
@@ -200,9 +194,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         for (; i < steps.size() && shown < maxLines; i++, shown++) {
             Step step = steps.get(i);
             String stepText = i >= current && step.isDoor() ? doorStepText(route, step) : step.getText();
-            int ticks = i == current && step.isWait() && step.getStartIndex() == reachedIndex ? remainingWaitTicks : step.getTicks();
-            String duration = RouteDirections.formatTicks(ticks);
-            if (compact && step.isWait()) stepText += " (" + duration + ")";
             String text = (i + 1) + ". " + stepText;
             Color colour;
             Font font;
@@ -223,49 +214,45 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 colour = UPCOMING;
                 font = fontOther;
             }
-            lines.add(new Line(text, font, colour, compact ? null : duration));
+            lines.add(new Line(text, font, colour));
             // The withdraw step's per-item list: indented, un-numbered, no own time.
             for (var detail : step.getDetails()) {
                 if (shown + 1 >= maxLines) break;
-                lines.add(new Line("      • " + detail, fontOther, colour, null));
+                lines.add(new Line("      • " + detail, fontOther, colour));
                 shown++;
             }
         }
-        if (i < steps.size()) lines.add(new Line("… " + (steps.size() - i) + " more", fontOther, DONE, null));
+        if (i < steps.size()) lines.add(new Line("… " + (steps.size() - i) + " more", fontOther, DONE));
 
-        // Compact overlay: the steps only, no header row, no ETA pill and no step times.
-        Dimension dimension = renderPanel(graphics, lines);
-        if (dimension != null && !compact) drawEtaBadge(graphics, dimension, etaText);
-        return dimension;
+        return renderPanel(graphics, arrivalDestination, "ETA: " + RouteDirections.formatTicks(liveRemainingTicks), lines);
     }
 
-    /**
-     * Sizes the panel to its widest line (within bounds), emits the header spacer and the lines, and
-     * draws the decorated title over the reserved header row.
-     */
-    private Dimension renderPanel(Graphics2D graphics, List<Line> lines) {
-        // Fit the panel to the content: widest left text + its time column, clamped to sane bounds.
+    /** Size the destination and ETA together, then use the full body width for each instruction. */
+    private Dimension renderPanel(Graphics2D graphics, String destination, String eta, List<Line> lines) {
         // The bounds scale with the text-size preset (2x for Large) — at doubled glyph widths a
         // fixed cap would ellipsize twice as much of every step.
         float widthScale = fontCurrent.getSize2D() / 16f;
-        int minWidth = round(MIN_WIDTH * widthScale);
-        int maxWidth = round(MAX_WIDTH * widthScale);
-        int contentWidth = minWidth;
+        int contentWidth = round(MIN_WIDTH * widthScale);
+        boolean header = !plugin.display().compactOverlay;
+        String title = labelFor(fontCurrent, destination == null || destination.isBlank() ? "GPS" : destination);
+        TextLayout badge = header && eta != null ? new TextLayout(eta, fontOther, graphics.getFontRenderContext()) : null;
+        int titleX = 8 + round(13 * widthScale);
+        int rightInset = badge == null ? 6 : badgeWidth(badge) + 8;
+        if (header) contentWidth = max(contentWidth, titleX + graphics.getFontMetrics(fontCurrent).stringWidth(title) + rightInset);
         for (var line : lines) {
             // A centred line (arrival, finding) reads as a label, not a list row: give it the
             // margin on both sides, or the text hugs the panel edges.
             int width = graphics.getFontMetrics(line.font).stringWidth(line.left)
-                + rightWidth(graphics, line) + (line.centred ? 2 * PANEL_PADDING : PANEL_PADDING);
+                + (line.centred ? 2 * PANEL_PADDING : PANEL_PADDING);
             contentWidth = max(contentWidth, width);
         }
-        int panelWidth = min(contentWidth, maxWidth);
+        int panelWidth = min(contentWidth, round(MAX_WIDTH * widthScale));
         panelComponent.setPreferredSize(new Dimension(panelWidth, 0));
 
-        // Spacer reserving the header row; the decorated title (pin glyph + bold text + accent rule)
-        // is custom-drawn over it after the panel renders — TitleComponent supports no font/styling.
-        // The compact overlay has no header row at all.
-        boolean compact = plugin.display().compactOverlay;
-        if (!compact) panelComponent.getChildren().add(LineComponent.builder().left(" ").leftFont(fontCurrent).build());
+        // RuneLite can override the computed width when the player resizes the overlay.
+        int bodyWidth = getPreferredSize() == null ? panelWidth : getPreferredSize().width;
+        LineComponent heading = header ? LineComponent.builder().left(" ").leftFont(fontCurrent).build() : null;
+        if (header) panelComponent.getChildren().add(heading);
         for (var line : lines) {
             if (line.centred) {
                 // Reserve the row with a spacer in the same font; the text itself is drawn
@@ -273,17 +260,18 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 panelComponent.getChildren().add(LineComponent.builder().left(" ").leftFont(line.font).build());
                 continue;
             }
-            LineComponent.LineComponentBuilder builder = LineComponent.builder()
-                .left(ellipsize(graphics, line.font, line.left, panelWidth - rightWidth(graphics, line) - PANEL_PADDING))
-                .leftColor(line.colour).leftFont(line.font);
-            if (line.right != null)
-                builder.right(line.right).rightColor(line.colour).rightFont(line.font == fontCurrent ? fontNext : fontOther);
-            panelComponent.getChildren().add(builder.build());
+            panelComponent.getChildren().add(LineComponent.builder()
+                .left(ellipsize(graphics, line.font, line.left, bodyWidth - PANEL_PADDING))
+                .leftColor(line.colour).leftFont(line.font).build());
         }
 
         Dimension dimension = super.render(graphics);
         if (dimension != null) {
-            if (!compact) drawTitle(graphics, dimension);
+            if (header) {
+                int dividerY = heading.getBounds().y + heading.getBounds().height - 1;
+                drawTitle(graphics, dimension, dividerY, titleX, ellipsize(graphics, fontCurrent, title, dimension.width - titleX - rightInset));
+                if (badge != null) drawEtaBadge(graphics, dimension, badge, dividerY);
+            }
             drawCentredLines(graphics, dimension, lines);
         }
         return dimension;
@@ -365,14 +353,14 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     }
 
     /**
-     * Decorated header drawn over the reserved top row: a small location-pin glyph, bold "GPS", and
+     * Decorated header drawn over the reserved top row: a small location-pin glyph, the destination and
      * a navigation-blue rule under the header separating it from the steps.
      */
-    private void drawTitle(Graphics2D graphics, Dimension panelSize) {
+    private void drawTitle(Graphics2D graphics, Dimension panelSize, int dividerY, int titleX, String title) {
         // All header geometry scales with the header font (1x at the native 16, 2x for Large).
         float s = fontCurrent.getSize2D() / 16f;
         int px = 8;
-        int py = 4;
+        int py = max(1, (dividerY - round(13 * s)) / 2);
         // The destination's glyph: a location pin, or a bank while a bank trip will resume a
         // replaced route (the destination line says what comes after it).
         Graphics2D glyph = (Graphics2D) graphics.create();
@@ -397,33 +385,32 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             glyph.dispose();
         }
 
-        graphics.setFont(fontCurrent);
-        graphics.setColor(Color.BLACK);
-        graphics.drawString("GPS", px + round(14 * s), py + round(12 * s));
-        graphics.setColor(Color.WHITE);
-        graphics.drawString("GPS", px + round(13 * s), py + round(11 * s));
-
-        // Accent rule under the header row.
+        if (!title.isEmpty()) {
+            var layout = new TextLayout(title, fontCurrent, graphics.getFontRenderContext());
+            Rectangle2D bounds = layout.getBounds();
+            drawLayout(graphics, layout, titleX, (float) ((dividerY - bounds.getHeight()) / 2 - bounds.getY()), Color.WHITE);
+        }
         graphics.setColor(colorWithAlpha(accent, 170));
-        graphics.drawLine(4, py + round(15 * s), panelSize.width - 4, py + round(15 * s));
+        graphics.drawLine(4, dividerY, panelSize.width - 4, dividerY);
     }
+
+    private static int badgeWidth(TextLayout layout) { return (int) ceil(layout.getBounds().getWidth()) + 12; }
 
     /**
      * The ETA as a floating pill overlapping the panel's top-right corner — a badge rather than a
      * list row, map-app style.
      */
-    private void drawEtaBadge(Graphics2D graphics, Dimension panelSize, String etaText) {
+    private void drawEtaBadge(Graphics2D graphics, Dimension panelSize, TextLayout layout, int dividerY) {
         // TextLayout gives the glyphs' tight pixel bounds — the RuneScape fonts' metrics (ascent,
         // leading) don't match their visual size, which kept mis-centring the text in the pill.
-        var layout = new TextLayout(etaText, fontOther, graphics.getFontRenderContext());
         Rectangle2D bounds = layout.getBounds();
-        int width = (int) ceil(bounds.getWidth()) + 12;
-        int height = (int) ceil(bounds.getHeight()) + 8;
+        int width = badgeWidth(layout);
+        int height = min(dividerY - 2, (int) ceil(bounds.getHeight()) + 8);
         // Right edge pinned just inside the panel corner; the pill grows leftward as the countdown's
         // text widens. No overhang: with the overlay snapped to the screen edge, an overhanging pill
         // gets clipped and its text looks misaligned.
         int x = panelSize.width - width - 2;
-        int y = 2;
+        int y = (dividerY - height) / 2;
 
         graphics.setColor(accent);
         graphics.fillRoundRect(x, y, width, height, 8, 8);
@@ -443,13 +430,12 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         private final String left;
         private final Font font;
         private final Color colour;
-        private final String right;
         // Centred lines are reserved as spacer rows and custom-drawn centred over the panel
         // afterwards — LineComponent only aligns left/right. Only trailing lines may be centred.
         private final boolean centred;
 
-        private Line(String left, Font font, Color colour, String right) {
-            this(labelFor(font, left), font, colour, right, false);
+        private Line(String left, Font font, Color colour) {
+            this(labelFor(font, left), font, colour, false);
         }
 
     }
@@ -460,10 +446,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         return text.replace("• ", "- ").replace("✓ ", "").replace("🍄 ", "").replace("⛵ ", "").replace("→", "->").replace('’', '\'');
     }
 
-    private int rightWidth(Graphics2D graphics, Line line) {
-        return line.right == null ? 0 : graphics.getFontMetrics(fontOther).stringWidth(line.right) + 6;
-    }
-
     /**
      * Truncates a line to {@code maxWidth} instead of letting LineComponent wrap it — wrapped steps
      * blur into their neighbours and break the list rhythm. With the panel sized to its content this
@@ -472,9 +454,12 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     private static String ellipsize(Graphics2D graphics, Font font, String text, int maxWidth) {
         FontMetrics metrics = graphics.getFontMetrics(font);
         if (metrics.stringWidth(text) <= maxWidth) return text;
+        String suffix = font.canDisplay('…') ? "…" : "...";
+        if (metrics.stringWidth(suffix) > maxWidth) return "";
         int end = text.length();
-        while (end > 1 && metrics.stringWidth(text.substring(0, end) + "…") > maxWidth) end--;
-        return text.substring(0, end) + "…";
+        while (metrics.stringWidth(text.substring(0, end) + suffix) > maxWidth)
+            end = text.offsetByCodePoints(end, -1);
+        return text.substring(0, end) + suffix;
     }
 
     /**
@@ -501,41 +486,30 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     }
 
     /**
-     * The lingering arrival panel: who set the destination, a green "Arrived!" and the total
-     * wall time the journey took. The whole panel is the dismiss button (see
-     * {@link #dismissArrivalAt}).
-     */
-    /**
      * The HUD while a fresh destination's routes compute: no route yet, just the label with a row
      * of air above and below it. Static text on purpose — animated dots shift the centred label
      * and the panel width a few pixels every beat, which reads as jitter, not progress.
      */
     private Dimension renderFinding(Graphics2D graphics) {
-        List<Line> lines = destinationLines(plugin.getDestinationLine());
-        lines.add(new Line(" ", fontOther, UPCOMING, null));
-        lines.add(new Line("Finding the best route...", fontCurrent, NEXT, null, true));
-        lines.add(new Line(" ", fontOther, NEXT, null, true));
-        return renderPanel(graphics, lines);
-    }
-
-    private Dimension renderArrival(Graphics2D graphics) {
-        List<Line> lines = destinationLines(arrivalDestination);
-        lines.add(new Line("Arrived!", fontCurrent, ARRIVED, null, true));
-        lines.add(new Line("in " + RouteDirections.formatDuration((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, true));
-        lines.add(new Line("(click to dismiss)", fontOther, DONE, null, true));
-        return renderPanel(graphics, lines);
-    }
-
-    private List<Line> directionsHeader(List<String> pickups) {
-        arrivalDestination = plugin.getDestinationLine();
-        List<Line> lines = destinationLines(arrivalDestination);
-        for (String pickup : pickups) lines.add(new Line("Planned pickup: " + pickup, fontOther, NEXT, null));
-        return lines;
-    }
-
-    private List<Line> destinationLines(String label) {
         List<Line> lines = new ArrayList<>();
-        if (label != null && !plugin.display().compactOverlay) lines.add(new Line(label, fontOther, UPCOMING, null));
+        lines.add(new Line(" ", fontOther, UPCOMING));
+        lines.add(new Line("Finding the best route...", fontCurrent, NEXT, true));
+        lines.add(new Line(" ", fontOther, NEXT, true));
+        return renderPanel(graphics, plugin.getDestinationLine(), null, lines);
+    }
+
+    /** Shows the saved destination and the total elapsed journey time until dismissed. */
+    private Dimension renderArrival(Graphics2D graphics) {
+        List<Line> lines = new ArrayList<>();
+        lines.add(new Line("Arrived!", fontCurrent, ARRIVED, true));
+        lines.add(new Line("in " + RouteDirections.formatDuration((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, true));
+        lines.add(new Line("(click to dismiss)", fontOther, DONE, true));
+        return renderPanel(graphics, arrivalDestination, null, lines);
+    }
+
+    private List<Line> pickupLines(List<String> pickups) {
+        List<Line> lines = new ArrayList<>();
+        for (String pickup : pickups) lines.add(new Line("Planned pickup: " + pickup, fontOther, NEXT));
         return lines;
     }
 

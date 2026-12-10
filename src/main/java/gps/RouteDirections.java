@@ -214,7 +214,7 @@ final class RouteDirections {
         if (walk <= 0) return;
         // No coordinates or tile counts: they mean nothing to the player. The leg's endpoint is
         // marked in the world instead (section marker / destination pulse), the next step names
-        // what's there, and the time column already sizes the leg.
+        // what's there.
         steps.add(new Step("Walk", legStart, endIndex, walkTicks(walk)));
     }
 

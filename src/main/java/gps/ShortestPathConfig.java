@@ -375,7 +375,7 @@ public interface ShortestPathConfig extends Config {
     default int overlayTransparency() { return 100; }
 
     @ConfigItem(keyName = "compactOverlay", name = "Compact overlay", position = 78, section = sectionDisplay,
-        description = "Show only the steps. Hide the header, destination source and times.")
+        description = "Show only the steps. Hide the destination header and ETA.")
     default boolean compactOverlay() { return false; }
 
     @ConfigItem(keyName = "useCustomOverlayFont", name = "Custom overlay font", position = 78, section = sectionDisplay,

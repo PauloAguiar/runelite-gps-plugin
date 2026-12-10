@@ -35,7 +35,7 @@ final class OverlaySettings {
     final boolean overrideOverlayTransparency;
     final int overlayTransparency;
     // Display-only preferences; not part of the capture-replay override set. Compact: the steps
-    // only, no header row (title, pin, ETA pill) and no step times. Custom font: RuneLite's font
+    // only, with the destination header and ETA hidden. Custom font: RuneLite's font
     // editor replaces the native RuneScape faces.
     final boolean compactOverlay;
     final boolean useCustomOverlayFont;
