@@ -83,7 +83,7 @@ import net.runelite.client.config.*;
         return seconds;
     }
 
-    /** Keep the inventory recommendation first. Apply arrival and preference ordering to the remaining options. */
+    /** Keep the fastest usable recommendation first. Apply arrival and preference ordering to the remaining options. */
     Comparator<RouteOption> effectiveOrder() {
         return Comparator.comparing(RouteOption::isUsableNow).reversed()
             .thenComparingInt(r -> r.isReached() ? 0 : 1)

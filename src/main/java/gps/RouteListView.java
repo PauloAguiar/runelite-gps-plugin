@@ -275,10 +275,10 @@ final class RouteListView extends JPanel {
         right.setOpaque(false);
         if (index == 0 && plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING) {
             boolean usable = route.isUsableNow();
-            var status = new JLabel(usable ? "Usable now" : "Planning only");
+            var status = new JLabel(usable ? (route.isViaBank() ? "Via bank" : "Usable now") : "Planning only");
             status.setFont(FontManager.getRunescapeSmallFont());
             status.setForeground(usable ? ColorScheme.PROGRESS_COMPLETE_COLOR : Color.LIGHT_GRAY);
-            status.setToolTipText(usable ? "Fastest route found with your current items and unlocks"
+            status.setToolTipText(usable ? "Fastest usable route, including any bank pickup"
                 : "GPS could not confirm a route to this destination with your current items and unlocks");
             right.add(status);
         }

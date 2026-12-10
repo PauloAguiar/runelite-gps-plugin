@@ -132,7 +132,7 @@ import static gps.transport.TransportType.*;
                     }
                     else {
                         resumeState = null;
-                        usable = inventoryRecommendation(gen, start, targetsCopy, userExclusionsCopy,
+                        usable = usableRecommendation(gen, start, targetsCopy, userExclusionsCopy,
                             limit, costMultiple, roundTrip, arrivalTolerance);
                     }
                     if (gen != generation.get()) return;
@@ -191,8 +191,7 @@ import static gps.transport.TransportType.*;
     /**
      * The catalog is the full method universe in every mode; this maps each entry the player can't
      * use straight from the inventory to WHY (missing item/level/quest, in the bank, not unlocked),
-     * mode-independently — the panel decides usability per mode (a banked item is usable in the
-     * "Inventory + bank" mode, whose route walks to a bank) and filters by these reasons.
+     * mode-independently. The panel counts banked items in modes that can visit a bank.
      */
     private Map<TeleportMethod, MethodAvailability> notUsable(List<TeleportMethod> catalog) {
         Map<TeleportMethod, MethodAvailability> statuses = planningConfig.getMethodAvailability();
@@ -211,11 +210,11 @@ import static gps.transport.TransportType.*;
         cachedFieldKey = null;
     }
 
-    private RouteOption inventoryRecommendation(int gen, int start, Set<Integer> targets,
+    private RouteOption usableRecommendation(int gen, int start, Set<Integer> targets,
         Set<TeleportMethod> exclusions, int limit, int costMultiple, boolean roundTrip, int tolerance) {
-        // One shortest-path search is sufficient for a one-way trip. For a round trip compare
-        // complete loops: a different outbound journey can have a much cheaper return.
-        Generation owned = prepare(gen, start, targets, exclusions, AlternativeRoutesMode.OWNED_INVENTORY,
+        // One search compares the no-bank path with paths that reach a bank and pay the pickup cost.
+        // Bank-only methods become available after that stop. For a round trip compare complete loops.
+        Generation owned = prepare(gen, start, targets, exclusions, AlternativeRoutesMode.OWNED_WITH_BANK,
             roundTrip ? limit : 1, costMultiple, roundTrip, null);
         if (owned == null || owned.stale()) return null;
         List<RouteOption> candidates = owned.routes;
@@ -230,7 +229,7 @@ import static gps.transport.TransportType.*;
         }
         RouteOption first = candidates.stream()
             .filter(route -> RouteVerdicts.reachesTarget(route, owned.ends, tolerance))
-            .min(Comparator.comparingInt(RouteOption::getTotalCost)).orElse(null);
+            .min(Comparator.comparingInt(RouteOption::getTotalCost).thenComparing(RouteOption::isViaBank)).orElse(null);
         if (first != null) first.markUsableNow();
         return first;
     }
@@ -863,7 +862,7 @@ import static gps.transport.TransportType.*;
         // from-scratch run would (seed routes must not shift the counts between the two paths).
         final Map<String, Integer> chainTailCounts;
 
-        // A wider page can reuse the same inventory result and arrival rule.
+        // A wider page can reuse the same recommendation and arrival rule.
         int arrivalTolerance = -1;
         RouteOption recommendation;
     }

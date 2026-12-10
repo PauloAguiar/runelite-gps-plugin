@@ -150,11 +150,11 @@ final class MethodCatalogView {
 
     /**
      * Whether a method with {@code status} is usable in {@code mode}. The availability map is
-     * mode-independent (a banked item is always recorded IN_BANK); a banked item counts as usable
-     * in the "Inventory + bank" mode, whose route walks to a bank to withdraw it.
+     * mode-independent. A banked item counts in modes that can route through a bank.
      */
     static boolean usable(MethodAvailability status, AlternativeRoutesMode mode) {
-        return status == null || (status == MethodAvailability.IN_BANK && mode == AlternativeRoutesMode.OWNED_WITH_BANK);
+        return status == null || (status == MethodAvailability.IN_BANK
+            && (mode == AlternativeRoutesMode.OWNED_WITH_BANK || mode == AlternativeRoutesMode.ALL_EVERYTHING));
     }
 
     /**
@@ -197,7 +197,7 @@ final class MethodCatalogView {
         }
         // Same collapsible shell as the other Travel options sub-sections; the enabled count is
         // the state text.
-        JPanel section = sectionShell("Travel methods", enabled + " enabled (usable and included) · " + usable + " usable now · "
+        JPanel section = sectionShell("Travel methods", enabled + " enabled (usable and included) · " + usable + " usable in this mode · "
                 + included + " included in searches · " + catalog.size() + " total",
             expanded, () -> expanded = !expanded,
             enabled + "/" + catalog.size(), ColorScheme.LIGHT_GRAY_COLOR, false, rebuild);

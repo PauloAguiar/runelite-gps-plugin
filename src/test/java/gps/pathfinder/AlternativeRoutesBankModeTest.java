@@ -8,6 +8,7 @@ import net.runelite.api.ItemContainer;
 import net.runelite.api.Skill;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import org.junit.Before;
 import org.junit.Test;
@@ -169,6 +170,26 @@ public class AlternativeRoutesBankModeTest
 			bankedCost < walkProhibitive.getResult().getTotalCost());
 	}
 
+	@Test
+	public void bothSearchesSkipABankTeleportThatTiesTheDirectRoute()
+	{
+		int directCost = runInventoryOnly().getResult().getTotalCost();
+		int bankCostAtFloor = runWithBankCost(0).getResult().getTotalCost();
+		int equalPickup = directCost - bankCostAtFloor + PathfinderConfig.MIN_BANK_PICKUP_COST;
+		PathfinderConfig planning = configWithBankCost(equalPickup);
+		Set<Integer> target = Set.of(COWBELL_DESTINATION);
+		SearchHeuristic heuristic = SearchHeuristic.buildWithField(planning, DistanceField.build(planning, target));
+		assertNotNull(heuristic);
+		for (SearchHeuristic ordering : new SearchHeuristic[]{null, heuristic})
+		{
+			Pathfinder tied = new Pathfinder(planning, VARROCK_CENTRE, target, Integer.MAX_VALUE, ordering);
+			tied.run();
+			assertTrue(tied.getResult().isReached());
+			assertEquals(directCost, tied.getResult().getTotalCost());
+			assertFalse(tied.getPath().stream().anyMatch(PathStep::isBankVisited));
+		}
+	}
+
 	private Pathfinder runInventoryOnly()
 	{
 		doReturn(new Item[]{new Item(COWBELL_AMULET, 1)}).when(bank).getItems();
@@ -179,11 +200,16 @@ public class AlternativeRoutesBankModeTest
 
 	private Pathfinder runWithBankCost(int bankCost)
 	{
+		return run(configWithBankCost(bankCost));
+	}
+
+	private PathfinderConfig configWithBankCost(int bankCost)
+	{
 		when(config.costBankPickup()).thenReturn(bankCost);
 		doReturn(new Item[]{new Item(COWBELL_AMULET, 1)}).when(bank).getItems();
 		PathfinderConfig base = new TestPathfinderConfig(client, config);
 		base.bank = bank;
-		return run(planningCopy(true, base));
+		return planningCopy(true, base);
 	}
 
 	@Test

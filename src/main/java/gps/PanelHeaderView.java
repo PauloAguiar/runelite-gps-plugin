@@ -69,8 +69,7 @@ final class PanelHeaderView extends JPanel {
         styleModeButton(bankModeButton, mode == AlternativeRoutesMode.OWNED_WITH_BANK);
         styleModeButton(allModeButton, mode == AlternativeRoutesMode.ALL_EVERYTHING);
 
-        // The bank container is only populated once the bank has been opened this session; without
-        // it Bank mode cannot see banked items (the same constraint as Shortest Path itself).
+        // Explain a missing bank snapshot when the player explicitly asks for bank routes.
         modeBankWarning.removeAll();
         if (mode == AlternativeRoutesMode.OWNED_WITH_BANK && !plugin.isBankContentsKnown()) {
             modeBankWarning.add(banner(RouteIcons.BANNER_WARNING, "Bank contents unknown", plugin.getGpsConfig().rememberBank()
@@ -193,9 +192,9 @@ final class PanelHeaderView extends JPanel {
         modeRow.add(modeButton(inventoryModeButton, AlternativeRoutesMode.OWNED_INVENTORY,
             "Use methods available with your inventory and equipment."));
         modeRow.add(modeButton(bankModeButton, AlternativeRoutesMode.OWNED_WITH_BANK,
-            "<html>Also allow a bank stop to pick up items.<br>Open your bank once per session to sync its contents.</html>"));
+            "<html>Also allow a bank stop to pick up items.<br>Open your bank to sync its contents.</html>"));
         modeRow.add(modeButton(allModeButton, AlternativeRoutesMode.ALL_EVERYTHING,
-            "<html>Show the fastest route you can use now first.<br>Explore other routes, including missing items and unlocks.</html>"));
+            "<html>Show the fastest usable route, including a pickup from your known bank if it saves time.<br>Other options can require missing items or unlocks.</html>"));
         return modeRow;
     }
 

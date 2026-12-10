@@ -53,7 +53,7 @@ class IntMinHeap {
     void clear() { size = 0; }
 
     /**
-     * Ordering: orderCost (f = g + h) first, then HIGHER g, then node id (creation order).
+     * Order by f, then prefer no bank visit, higher g, and finally creation order.
      * <p>
      * The g tie-break is what keeps a near-exact heuristic from flooding its own plateau: every
      * tile on any optimal corridor shares the same f, so f-only ordering explores that whole
@@ -71,6 +71,8 @@ class IntMinHeap {
         int costA = graph.orderCost(a);
         int costB = graph.orderCost(b);
         if (costA != costB) return costA < costB;
+        boolean bankA = graph.bankVisited(a);
+        if (bankA != graph.bankVisited(b)) return !bankA;
         int gA = graph.cost(a);
         int gB = graph.cost(b);
         if (gA != gB) return gA > gB;

@@ -201,7 +201,7 @@ public class Pathfinder implements Runnable {
             // (pop) rather than here: enqueues include duplicates, so counting them would make the
             // explored-size numbers incomparable with the FIFO search.
             if (heapMode) {
-                if (buckets != null) buckets.add(neighbor, graph.cost(neighbor));
+                if (buckets != null) buckets.add(neighbor, graph.cost(neighbor), graph.bankVisited(neighbor));
                 else pending.add(neighbor);
                 continue;
             }

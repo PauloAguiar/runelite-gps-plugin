@@ -123,7 +123,7 @@ import gps.pathfinder.*;
 
     private boolean usableNow;
 
-    // Set once on the inventory search's result, before publishing it to listeners.
+    // Set once on the owned-items search's result, before publishing it to listeners.
     void markUsableNow() { usableNow = true; }
 
     List<RouteOption> aheadOf(List<RouteOption> alternatives) {

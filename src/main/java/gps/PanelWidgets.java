@@ -382,7 +382,7 @@ final class PanelWidgets {
     static String statusReason(MethodAvailability status) {
         switch (status) {
             case IN_BANK:
-                return "In your bank: switch to + Bank or withdraw it";
+                return "In your bank. Withdraw it before use.";
             case MISSING_ITEM:
                 return "You don't have the required item";
             case MISSING_LEVEL:
