@@ -52,7 +52,7 @@ import gps.transport.requirement.*;
         playerHas = carried;
         addItems(bankHas, bankItems);
         bankPouch = pouchIn(bankHas);
-        if (client != null && bankPouch != null && pouchIn(carried) == null) readPouch(client, (id, count) -> addCount(pouchRunes, id, count));
+        if (client != null && bankPouch != null && pouchIn(carried) == null) readPouch(client, pouchRunes);
     }
 
     public BankPickupRequirements(BankPickupRequirements source) {
@@ -375,7 +375,7 @@ import gps.transport.requirement.*;
         if (inventory) addContainer(totals, client.getItemContainer(InventoryID.INV));
         if (worn) addContainer(totals, client.getItemContainer(InventoryID.WORN));
         addItems(totals, bank);
-        if (includePouch && pouchIn(totals) != null) readPouch(client, (id, count) -> addCount(totals, id, count));
+        if (includePouch && pouchIn(totals) != null) readPouch(client, totals);
         return totals;
     }
 
@@ -398,14 +398,14 @@ import gps.transport.requirement.*;
         return null;
     }
 
-    private static void readPouch(Client client, BiConsumer<Integer, Integer> add) {
+    private static void readPouch(Client client, Map<Integer, Integer> totals) {
         EnumComposition types = client.getEnum(EnumID.RUNEPOUCH_RUNE);
         if (types == null) return;
         for (int i = 0; i < PathfinderConfig.RUNE_POUCH_RUNE_VARBITS.length; i++) {
             int type = client.getVarbitValue(PathfinderConfig.RUNE_POUCH_RUNE_VARBITS[i]);
             int id = type > 0 ? types.getIntValue(type) : 0;
             int quantity = client.getVarbitValue(PathfinderConfig.RUNE_POUCH_AMOUNT_VARBITS[i]);
-            if (id > 0 && quantity > 0) add.accept(id, quantity);
+            if (id > 0 && quantity > 0) addCount(totals, id, quantity);
         }
     }
 }
