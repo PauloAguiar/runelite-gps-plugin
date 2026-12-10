@@ -307,6 +307,53 @@ public class PathfinderTest
 		return path.get(path.size() - 1).getPackedPosition();
 	}
 
+	/** Shantay's arrest lands in the Port Sarim cell, whose door picks open only from the inside. */
+	@Test
+	public void shantayTripWalksOutOfTheCellThroughItsOneWayLock()
+	{
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of());
+		int shantay = WorldPointUtil.packWorldPoint(3304, 3124, 0);
+		int port = WorldPointUtil.packWorldPoint(3016, 3183, 0);
+		int inside = WorldPointUtil.packWorldPoint(3014, 3181, 0);
+		int outside = WorldPointUtil.packWorldPoint(3014, 3182, 0);
+		Pathfinder trip = runPathfinder(shantay, port);
+		assertEquals(port, lastTile(trip));
+		assertTrue("the arrest", usedTransportWithDisplayInfo(trip, TransportType.TRANSPORT, "Shantay Pass arrest"));
+		assertTrue("the lock", usedTransportWithDisplayInfo(trip, TransportType.TRANSPORT, "Leave the Port Sarim jail cell"));
+		assertFalse(transportsForStep(outside, false).stream().anyMatch(row -> row.getDestination() == inside));
+	}
+
+	/** Before the Fremennik Trials Jarvald takes 1,000 coins out and brings the visitor back free. */
+	@Test
+	public void jarvaldChargesOnDepartureAndCanBringAnUnfundedVisitorBack()
+	{
+		int mainland = WorldPointUtil.packWorldPoint(2621, 3683, 0);
+		int island = WorldPointUtil.packWorldPoint(2544, 3761, 0);
+		setupInventory(new Item(ItemID.COINS, 999));
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of());
+		assertEquals(0, ferries(mainland, island));
+		assertEquals("the return is free", 1, ferries(island, mainland));
+		setupInventory(new Item(ItemID.COINS, 1000));
+		pathfinderConfig.refresh();
+		assertEquals(1, ferries(mainland, island));
+		// After the Trials (varp 347 at 9) only the free crossing is offered, coins or not.
+		when(client.getVarpValue(VarPlayerID.VIKING)).thenReturn(9);
+		pathfinderConfig = new TestPathfinderConfig(client, config, QuestState.FINISHED, false, false);
+		pathfinderConfig.refresh();
+		assertEquals(1, ferries(mainland, island));
+		assertTrue(transportsForStep(mainland, false).stream()
+			.anyMatch(row -> row.getDestination() == island && row.getDisplayInfo().equals("Waterbirth Island")));
+	}
+
+	private long ferries(int from, int to)
+	{
+		return transportsForStep(from, false).stream()
+			.filter(row -> row.getDestination() == to && row.getObjectInfo().contains("Jarvald")).count();
+	}
+
 	@Test
 	public void testFairyRingsNotUsedWithoutDramenStaff()
 	{

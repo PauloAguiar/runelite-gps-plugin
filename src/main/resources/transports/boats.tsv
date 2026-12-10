@@ -1,4 +1,4 @@
-# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Varbits	Duration	Display info
+# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Varbits	Duration	Display info	VarPlayers	Note
 # Fishing Platform								
 2720 3301 0	2782 3273 0	Travel Holgart 7789			Sea Slug		9	Fishing Platform
 2782 3273 0	2720 3301 0	Travel Holgart 5070			Sea Slug		9	Witchaven
@@ -22,8 +22,10 @@
 3522 3286 0	3498 3380 0	Quick-board Swamp Boaty 6969		COINS=10	Nature Spirit		18	Mort Myre
 								
 # Rellekka, Waterbirth Island								
-2621 3683 0	2544 3761 0	Waterbirth Island Jarvald 6535			The Fremennik Trials		7	Waterbirth Island
-2544 3761 0	2621 3683 0	Rellekka Jarvald 10407			The Fremennik Trials		7	Rellekka
+# Jarvald quotes the pre-Trials fare for the outbound journey and its return. Talking also works before quick travel is unlocked.
+2621 3683 0	2544 3761 0	Talk-to Jarvald 6535		COINS=1000			7	Waterbirth Island	347<9	Ask to join the expedition. The 1,000 coins cover your return.
+2621 3683 0	2544 3761 0	Talk-to Jarvald 6535			The Fremennik Trials		7	Waterbirth Island
+2544 3761 0	2621 3683 0	Talk-to Jarvald 10407					7	Rellekka		Ask to return to Rellekka.
 								
 # Rellekka, Jatizso								
 2644 3709 0	2421 3781 0	Jatizso Mord Gunnars 1900			The Fremennik Trials		10	Jatizso

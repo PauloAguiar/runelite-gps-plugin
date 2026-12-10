@@ -7848,7 +7848,9 @@
 3144 3471 0	2440 3089 0	Join Castle Wars Zamorakian recruiter 10732						4
 
 # Al Kharid (upstream 8e25aaee Add Shantay Pass arrest transport to Port Sarim jail (#576))
-3304 3124 0	3013 3180 0	Talk-to Shantay 4642						4	Shantay Pass arrest
+3304 3124 0	3013 3180 0	Talk-to Shantay 4642						15	Shantay Pass arrest	Say you're an outlaw and refuse the fine twice.
+# The cell door blocks walking. Pick-lock only works from the inside; attempts retry automatically.
+3014 3181 0	3014 3182 0	Pick-lock Door 9565						10	Leave the Port Sarim jail cell	Wait for the lock to open.
 
 # Wilderness (upstream 20dcdff2 Add Mage Arena entrance/exit levers to transports (#560))
 3105 3956 0	3105 3951 0	Pull Lever 9706					267>0	5
