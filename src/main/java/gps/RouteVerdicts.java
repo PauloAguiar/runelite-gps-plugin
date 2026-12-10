@@ -19,7 +19,9 @@ final class RouteVerdicts {
         if (route.isReached()) return false;
         List<PathStep> path = route.getPath();
         if (path == null || path.isEmpty() || targets.isEmpty()) return false;
-        return closestTargetDistance(route, targets) > tolerance;
+        int end = arrivalTile(route);
+        for (int target : targets) if (WorldPointUtil.distanceBetween(target, end) <= tolerance) return false;
+        return true;
     }
 
     /**
@@ -38,11 +40,9 @@ final class RouteVerdicts {
         return route.getPath().get(route.isRoundTrip() ? route.getTurnaroundIndex() : route.getPath().size() - 1).getPackedPosition();
     }
 
-    private static int closestTargetDistance(RouteOption route, Set<Integer> targets) {
-        int endPoint = arrivalTile(route);
-        int closest = Integer.MAX_VALUE;
-        for (int target : targets) closest = Math.min(closest, WorldPointUtil.distanceBetween(target, endPoint));
-        return closest;
+    static ClosedDoors.Door stepDoor(List<PathStep> path, RouteDirections.Step step) {
+        if (step.getStartIndex() < 0 || step.getEndIndex() >= path.size()) return null;
+        return ClosedDoors.doorBetween(path.get(step.getStartIndex()).getPackedPosition(), path.get(step.getEndIndex()).getPackedPosition());
     }
 
     /**
@@ -55,8 +55,7 @@ final class RouteVerdicts {
         for (var step : steps) {
             if (!step.gatesWalk() || step.getEndIndex() <= progress) continue;
             if (step.isDoor()) {
-                ClosedDoors.Door door = ClosedDoors.doorBetween(path.get(step.getStartIndex()).getPackedPosition(),
-                    path.get(step.getEndIndex()).getPackedPosition());
+                ClosedDoors.Door door = stepDoor(path, step);
                 if (door == null || doorOpen.test(door)) continue;
             }
             return step.getEndIndex();

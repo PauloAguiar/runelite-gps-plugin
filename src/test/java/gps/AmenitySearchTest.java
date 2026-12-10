@@ -66,6 +66,11 @@ public class AmenitySearchTest
 		assertEquals("bank", Destinations.parseNearest("bank").id);
 		assertEquals("bank_round_trip", Destinations.parseNearest("nearest bank (and back)").id);
 		assertEquals("bank_round_trip", Destinations.parseNearest("nearest bank and back").id);
+		for (String query : List.of("Bank (and back)", "nearest BANK round TRIP", "bank_round_trip", "Bank and return here"))
+		{
+			assertEquals(query, "bank_round_trip", Destinations.parseNearest(query).id);
+		}
+		assertEquals("Bank and return here", Destinations.parseNearest("nearest bank round trip").label);
 		assertEquals("range", Destinations.parseNearest("nearest cooking range").id);
 		assertNull("a named search is not a nearest query", Destinations.parseNearest("falador bank"));
 		assertNull(Destinations.parseNearest("nearest"));

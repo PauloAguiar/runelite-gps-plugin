@@ -116,19 +116,7 @@ public class PathTileOverlay extends GpsOverlay {
                         int sailedUpTo = -1;
                         if (!done && client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT) != 0) {
                             int playerPacked = fromLocalInstance(client, client.getLocalPlayer());
-                            if (playerPacked != UNDEFINED) {
-                                int nearestDistance = Integer.MAX_VALUE;
-                                for (int w = 0; w < track.length; w++) {
-                                    int d = distanceBetween(playerPacked, track[w]);
-                                    if (d < nearestDistance) {
-                                        nearestDistance = d;
-                                        sailedUpTo = w;
-                                    }
-                                }
-                                if (nearestDistance > 30) {
-                                    sailedUpTo = -1; // aboard on a DIFFERENT leg: grey nothing here
-                                }
-                            }
+                            if (playerPacked != UNDEFINED) sailedUpTo = SailingSea.nearestWaypoint(track, playerPacked, 31);
                         }
                         Color sailColor = halfAlpha(plugin.getSailingPathColor());
                         for (int s = 1; s < track.length; s++) {

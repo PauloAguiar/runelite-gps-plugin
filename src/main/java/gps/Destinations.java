@@ -13,7 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import gps.transport.*;
 import net.runelite.api.coords.WorldArea;
 import static gps.transport.parser.TsvParser.*;
-import static java.util.stream.Collectors.toUnmodifiableList;
+import static java.util.stream.Collectors.*;
 
 import static gps.transport.TransportType.*;
 
@@ -24,14 +24,6 @@ import static gps.transport.TransportType.*;
  * from the live transport data because their world objects carry no name in the cache.
  */
 @Slf4j public final class Destinations {
-    private static final String RESOURCE_PATH = "/destinations.tsv";
-    // Hand-curated additions (agility courses, skilling spots) kept OUT of the machine-dumped
-    // resource above, so regenerating the dump never erases them.
-    private static final String CURATED_PATH = "/destinations-curated.tsv";
-    // Locations imported from the OSRS wiki's infobox map pins (see WikiLocationDumperTest):
-    // searchable places that have no in-game world-map label, deduplicated against the above.
-    private static final String WIKI_PATH = "/destinations-wiki.tsv";
-
     /**
      * One searchable destination: a category, a display name, a representative packed world tile,
      * and every target tile it stands for (one for a place; all access tiles for a named amenity
@@ -46,9 +38,7 @@ import static gps.transport.TransportType.*;
         public final NearestOption nearest;
 
         int distanceFrom(int player) {
-            int closest = Integer.MAX_VALUE;
-            for (int tile : tiles) closest = Math.min(closest, distanceBetween(player, tile));
-            return closest;
+            return nearestDistance(player, tiles);
         }
 
         Entry(String category, String name, int packedPosition) { this(category, name, packedPosition, null, null); }
@@ -86,7 +76,7 @@ import static gps.transport.TransportType.*;
 
     /** Named places from the bundled resources. */
     public static List<Entry> places() {
-        return resourceEntries().stream().filter(entry -> "place".equals(entry.category)).collect(java.util.stream.Collectors.toList());
+        return resourceEntries().stream().filter(entry -> "place".equals(entry.category)).collect(toList());
     }
 
     /**
@@ -106,9 +96,8 @@ import static gps.transport.TransportType.*;
         }
         for (var site : amenities.asMap().values()) {
             Entry first = site.iterator().next();
-            Set<Integer> tiles = new HashSet<>();
-            for (Entry entry : site) tiles.add(entry.packedPosition);
-            out.add(new Entry(first.category, first.name, first.packedPosition, Set.copyOf(tiles), null));
+            Set<Integer> tiles = site.stream().map(entry -> entry.packedPosition).collect(toUnmodifiableSet());
+            out.add(new Entry(first.category, first.name, first.packedPosition, tiles, null));
         }
         return out;
     }
@@ -122,9 +111,10 @@ import static gps.transport.TransportType.*;
         String q = query == null ? "" : query.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
         String rest = q.startsWith("nearest ") ? q.substring("nearest ".length()).trim() : q;
         if (rest.isEmpty()) return null;
+        if (rest.equals("bank and back") || rest.equals("bank (and back)")) rest = "bank round trip";
         for (var option : NEAREST_OPTIONS) {
             String label = option.label.toLowerCase(Locale.ROOT);
-            if (rest.equals(option.id.replace('_', ' ')) || rest.equals(label) || rest.equals(label.replace("(", "").replace(")", "")))
+            if (rest.equals(option.id.replace('_', ' ')) || rest.equals(option.id) || rest.equals(label))
                 return option;
         }
         return null;
@@ -237,7 +227,7 @@ import static gps.transport.TransportType.*;
 
     private static final class Zones {
         static final List<Zone> REMAPS = loadZones("/destination-remaps.tsv", true);
-        static final List<Zone> EXCLUSIONS = loadZones(EXCLUSIONS_PATH, false);
+        static final List<Zone> EXCLUSIONS = loadZones("/destination-exclusions.tsv", false);
     }
 
     /**
@@ -339,9 +329,6 @@ import static gps.transport.TransportType.*;
         return name.trim();
     }
 
-    /** Minigame-only interior boxes (destination-exclusions.tsv): pins inside them are dropped. */
-    private static final String EXCLUSIONS_PATH = "/destination-exclusions.tsv";
-
     /**
      * Whether a destination pin sits inside a minigame-only interior (Trouble Brewing's water
      * sources): such amenities serve the activity, not overworld routing, so the pin is dropped
@@ -355,7 +342,8 @@ import static gps.transport.TransportType.*;
 
     private static List<Entry> load() {
         List<Entry> entries = new ArrayList<>();
-        for (String path : List.of(RESOURCE_PATH, CURATED_PATH, WIKI_PATH)) {
+        // Keep the generated cache dump separate from curated additions and wiki map pins.
+        for (String path : List.of("/destinations.tsv", "/destinations-curated.tsv", "/destinations-wiki.tsv")) {
             entries.addAll(loadRows(path, true, fields -> {
                 if (fields.length < 5) return null;
                 int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));

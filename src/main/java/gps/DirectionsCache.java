@@ -11,16 +11,10 @@ import java.util.*;
  * key beside another's steps.
  */
 final class DirectionsCache {
-    private static final class Entry {
+    @lombok.RequiredArgsConstructor private static final class Entry {
         final RouteOption route;
         final int itemsVersion;
         final List<RouteDirections.Step> steps;
-
-        Entry(RouteOption route, int itemsVersion, List<RouteDirections.Step> steps) {
-            this.route = route;
-            this.itemsVersion = itemsVersion;
-            this.steps = steps;
-        }
     }
 
     private volatile Entry entry = new Entry(null, 0, List.of());

@@ -171,7 +171,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // The first step whose span the player hasn't finished yet is the one being executed.
         int current = currentStepIndex(steps);
 
-        String time = RouteDirections.formatDuration((int) ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
+        String time = RouteDirections.formatTicks(liveRemainingTicks);
         String etaText = "ETA: " + time;
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
@@ -201,7 +201,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             Step step = steps.get(i);
             String stepText = i >= current && step.isDoor() ? doorStepText(route, step) : step.getText();
             int ticks = i == current && step.isWait() && step.getStartIndex() == reachedIndex ? remainingWaitTicks : step.getTicks();
-            String duration = RouteDirections.formatDuration((int) ceil(ticks * RouteDirections.SECONDS_PER_TICK));
+            String duration = RouteDirections.formatTicks(ticks);
             if (compact && step.isWait()) stepText += " (" + duration + ")";
             String text = (i + 1) + ". " + stepText;
             Color colour;
@@ -483,14 +483,9 @@ public class RouteDirectionsOverlay extends OverlayPanel {
      * themselves, so closed is the safe assumption until the door is visible.
      */
     private String doorStepText(RouteOption route, Step step) {
-        ClosedDoors.Door door = stepDoor(route.getPath(), step);
+        ClosedDoors.Door door = RouteVerdicts.stepDoor(route.getPath(), step);
         if (door != null && ClosedDoors.state(client, door) == ClosedDoors.State.OPEN) return "Go through " + door.name;
         return step.getText();
-    }
-
-    private static ClosedDoors.Door stepDoor(List<PathStep> path, Step step) {
-        if (step.getStartIndex() < 0 || step.getEndIndex() >= path.size()) return null;
-        return ClosedDoors.doorBetween(path.get(step.getStartIndex()).getPackedPosition(), path.get(step.getEndIndex()).getPackedPosition());
     }
 
     /**
@@ -661,15 +656,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
                 }
                 int[] track = sailingRide ? SailingSea.seaPath(origin, destination) : null;
                 if (track != null && track.length > 1) {
-                    int nearest = 0;
-                    int nearestDistance = Integer.MAX_VALUE;
-                    for (int w = 0; w < track.length; w++) {
-                        int d = distanceBetween(playerPacked, track[w]);
-                        if (d < nearestDistance) {
-                            nearestDistance = d;
-                            nearest = w;
-                        }
-                    }
+                    int nearest = SailingSea.nearestWaypoint(track, playerPacked, Integer.MAX_VALUE);
+                    if (nearest < 0) return;
                     // Last FEW waypoints, not the literal last: waypoints are decimated
                     // (every 3rd tile) and the hull parks short of the pin.
                     if (nearest >= track.length - 3) finishSail(ride);
@@ -747,7 +735,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         List<PathStep> path = route.getPath();
         for (var step : steps) {
             if (!step.isDoor() || step.getEndIndex() <= reachedIndex) continue;
-            ClosedDoors.Door door = stepDoor(path, step);
+            ClosedDoors.Door door = RouteVerdicts.stepDoor(path, step);
             if (door != null && ClosedDoors.state(client, door) != ClosedDoors.State.OPEN) return false;
         }
         return true;
@@ -809,7 +797,10 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             // If the sea track was invalidated while approaching a port, its endpoints still identify the leg.
             int distance = Integer.MAX_VALUE;
             if (track == null) distance = min(distanceBetween(playerPacked, origin), distanceBetween(playerPacked, destination));
-            else for (int waypoint : track) distance = min(distance, distanceBetween(playerPacked, waypoint));
+            else {
+                int nearest = SailingSea.nearestWaypoint(track, playerPacked, bestDistance);
+                if (nearest >= 0) distance = distanceBetween(playerPacked, track[nearest]);
+            }
             if (distance < bestDistance) {
                 bestDistance = distance;
                 best = step;

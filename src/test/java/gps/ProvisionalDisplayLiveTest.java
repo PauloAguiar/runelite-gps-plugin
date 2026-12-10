@@ -74,6 +74,7 @@ public class ProvisionalDisplayLiveTest
 		Set<Integer> targets = Set.of(target);
 		ShortestPathPlugin plugin = Mockito.mock(ShortestPathPlugin.class);
 		Mockito.when(plugin.getGpsConfig()).thenReturn(cfg);
+		Mockito.when(plugin.roundTripReturnTile()).thenReturn(WorldPointUtil.UNDEFINED);
 		Mockito.when(plugin.getClientThread()).thenReturn(ct);
 		Mockito.doAnswer(i ->
 		{

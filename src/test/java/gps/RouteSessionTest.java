@@ -185,7 +185,7 @@ public class RouteSessionTest
 	public void previewOnlyPageCannotDriveTheHud()
 	{
 		RouteSession session = new RouteSession();
-		session.begin(1, T1, AlternativeRoutesMode.ALL_EVERYTHING, false);
+		session.begin(1, T1, AlternativeRoutesMode.ALL_EVERYTHING, WorldPointUtil.UNDEFINED);
 		RouteOption packed = route(100, SPELL), unavailable = route(90, RING);
 		packed.markOncePacked();
 		session.settle(List.of(unavailable, packed), false, 25, () -> 0);

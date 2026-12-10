@@ -1,6 +1,6 @@
 category	name
 bank	Bank
-bank_round_trip	Bank (and back)
+bank_round_trip	Bank and return here
 altar	Altar
 water	Water source
 furnace	Furnace

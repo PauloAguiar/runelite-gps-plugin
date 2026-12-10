@@ -28,7 +28,7 @@ final class RouteSession {
     // so the overlay stays clear until the routes settle.
     private volatile RouteOption committed;
     private volatile AlternativeRoutesMode mode = AlternativeRoutesMode.OWNED_INVENTORY;
-    private boolean roundTrip;
+    private int returnTile = WorldPointUtil.UNDEFINED;
     private volatile boolean inFlight;
     // Whether the last generation left routes unshown (the cost cap or the route-count budget).
     private volatile boolean moreLikely;
@@ -77,16 +77,16 @@ final class RouteSession {
      * the SAME destination (off-route recalc, method toggle, "more") keeps it, so the overlay holds
      * the current route steadily rather than blinking blank. The page empties either way.
      */
-    void begin(int start, Set<Integer> targets) { begin(start, targets, mode, roundTrip); }
+    void begin(int start, Set<Integer> targets) { begin(start, targets, mode, returnTile); }
 
-    void begin(int start, Set<Integer> targets, AlternativeRoutesMode mode, boolean roundTrip) {
+    void begin(int start, Set<Integer> targets, AlternativeRoutesMode mode, int returnTile) {
         Set<Integer> ends = targets == null ? Set.of() : Set.copyOf(targets);
-        if (!ends.equals(lastTargets) || this.mode != mode || this.roundTrip != roundTrip) {
+        if (!ends.equals(lastTargets) || this.mode != mode || this.returnTile != returnTile) {
             clearSelection();
             committed = null;
         }
         this.mode = mode;
-        this.roundTrip = roundTrip;
+        this.returnTile = returnTile;
         lastStart = start;
         lastTargets = ends;
         lastLimit = limit;

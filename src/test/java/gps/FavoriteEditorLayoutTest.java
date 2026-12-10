@@ -58,21 +58,29 @@ public class FavoriteEditorLayoutTest
 		position.setText("invalid");
 		position.postActionEvent();
 		JLabel error = checkMessage(panel, "invalidPosition", clipped);
-		verify(plugin, never()).addFavoriteDestination(anyString(), anyInt());
+		verify(plugin, never()).tryAddFavoriteDestination(anyString(), anyInt());
 
 		position.setText("3221 3218");
 		save.doClick(0);
-		verify(plugin).addFavoriteDestination("My bank", WorldPointUtil.packWorldPoint(3221, 3218, 0));
+		checkMessage(panel, "favoriteLimit", clipped, ChoiceStore.FAVORITES_LIMIT);
+		assertEquals("My bank", name.getText());
+		assertEquals("3221 3218", position.getText());
+
+		name.setText("Existing bank");
+		int tile = WorldPointUtil.packWorldPoint(3221, 3218, 0);
+		when(plugin.tryAddFavoriteDestination("Existing bank", tile)).thenReturn(true);
+		name.postActionEvent();
+		verify(plugin).tryAddFavoriteDestination("Existing bank", tile);
 		open(heart);
 		assertEquals("", name.getText());
 		assertFalse("A new favourite starts without the previous error", error.isVisible());
 		assertTrue("Clipped at " + width + "px: " + clipped, clipped.isEmpty());
 	}
 
-	private static JLabel checkMessage(ShortestPathPanel panel, String key, List<String> clipped)
+	private static JLabel checkMessage(ShortestPathPanel panel, String key, List<String> clipped, Object... values)
 	{
 		layoutPanel(panel);
-		String message = PanelWidgets.sidebarText(key);
+		String message = PanelWidgets.sidebarText(key, values);
 		JLabel label = find(panel, JLabel.class, c -> c.isVisible() && c.getText() != null && c.getText().contains(message));
 		Rectangle visible = label.getVisibleRect();
 		if (label.getPreferredSize().width > visible.width || label.getPreferredSize().height > visible.height)

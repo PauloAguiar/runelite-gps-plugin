@@ -20,7 +20,6 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -88,7 +87,7 @@ public class DestinationControllerTest
 		lenient().when(plugin.getPlayerLocation()).thenReturn(HERE);
 		// The route controller reads the destination through the plugin's delegates.
 		lenient().when(plugin.getPathTargets()).thenAnswer(i -> destination.targets());
-		lenient().when(plugin.isRoundTripWanted()).thenAnswer(i -> destination.isRoundTrip());
+		lenient().when(plugin.roundTripReturnTile()).thenAnswer(i -> destination.returnTile());
 		lenient().when(plugin.altStart()).thenReturn(HERE);
 
 		ChoiceStore choices = new ChoiceStore(() -> configManager, Gson::new, "gps");
@@ -142,14 +141,14 @@ public class DestinationControllerTest
 	public void changingCharacterDropsThePackedTripAndPreservesAnOrdinaryPin()
 	{
 		destination.pin(THERE);
-		destination.cancelPacking();
+		destination.forgetCharacterTrip();
 		assertEquals(Set.of(THERE), destination.targets());
 		var route = new RouteOption(java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(),
 			10, 10, true, Set.of(), java.util.List.of(), 0);
 		route.markOncePacked();
 		destination.goToNearestBank(false, route);
 		assertNotNull(destination.pendingResume());
-		destination.cancelPacking();
+		destination.forgetCharacterTrip();
 		assertTrue(destination.targets().isEmpty());
 		assertNull(destination.pendingResume());
 		assertNull(destination.packedChoice());
@@ -200,7 +199,7 @@ public class DestinationControllerTest
 		assertTrue(destination.targets().isEmpty());
 		assertNull(destination.source());
 		assertEquals(WorldPointUtil.UNDEFINED, marker.pinnedTile());
-		verify(service).generate(eq(WorldPointUtil.UNDEFINED), eq(Set.of()), any(), any(), anyInt(), anyInt(), anyBoolean(), eq(0), any());
+		verify(service).generate(eq(WorldPointUtil.UNDEFINED), eq(Set.of()), any(), any(), anyInt(), anyInt(), anyInt(), eq(0), any());
 	}
 
 	@Test
@@ -221,7 +220,7 @@ public class DestinationControllerTest
 		assertEquals(Set.of(BANK, THERE), destination.targets());
 		assertEquals("nearest bank", destination.source());
 		assertEquals("a category has no single tile to pin", WorldPointUtil.UNDEFINED, marker.pinnedTile());
-		verify(service, times(1)).generate(eq(HERE), eq(Set.of(BANK, THERE)), any(), any(), anyInt(), anyInt(), eq(true), eq(0), any());
+		verify(service, times(1)).generate(eq(HERE), eq(Set.of(BANK, THERE)), any(), any(), anyInt(), anyInt(), eq(HERE), eq(0), any());
 
 		destination.pin(THERE);
 		assertFalse("an ordinary destination is one-way again", destination.isRoundTrip());
@@ -272,7 +271,102 @@ public class DestinationControllerTest
 		int elsewhere = WorldPointUtil.packWorldPoint(3250, 3250, 0);
 		destination.recalculateFrom(elsewhere, Set.of(THERE));
 		assertEquals(elsewhere, destination.start());
-		verify(service).generate(eq(elsewhere), eq(Set.of(THERE)), any(), any(), anyInt(), anyInt(), anyBoolean(), eq(0), any());
+		verify(service).generate(eq(elsewhere), eq(Set.of(THERE)), any(), any(), anyInt(), anyInt(), anyInt(), eq(0), any());
+	}
+
+	@Test
+	public void reroutingDuringEitherLegKeepsTheOriginalStartingTileAndResumesOnlyAfterReturning()
+	{
+		int partway = HERE + 4;
+		when(plugin.getClient()).thenReturn(client);
+		destination.routeToPlace(new Destinations.Entry("place", "Dwarven Mine", THERE));
+		destination.visitStop(Set.of(BANK, THERE), "nearest bank (and back)", true);
+		destination.recalculateFrom(partway, destination.targets());
+		verify(service).generate(eq(partway), eq(Set.of(BANK, THERE)), any(), any(), anyInt(), anyInt(), eq(HERE), anyInt(), any());
+		var path = java.util.List.of(new gps.pathfinder.PathStep(partway, false), new gps.pathfinder.PathStep(BANK, false),
+			new gps.pathfinder.PathStep(HERE, false));
+		var loop = new RouteOption(path, java.util.List.of(), java.util.List.of(), java.util.List.of(), 8, 8, true,
+			Set.of(), java.util.List.of(), 0, 1);
+		assertFalse(destination.startReturnIfAtStop(HERE, loop));
+		assertFalse(destination.startReturnIfAtStop(THERE, loop)); // A different bank candidate.
+		assertFalse(destination.startReturnIfAtStop(BANK, null)); // Still generating.
+		assertTrue(destination.startReturnIfAtStop(BANK, loop));
+		assertEquals("Back to your starting spot, then Dwarven Mine", destination.headerLine());
+		assertEquals(HERE, marker.pinnedTile());
+		assertFalse(destination.isRoundTrip());
+		assertEquals(Set.of(HERE), destination.targets());
+		verify(service).generate(eq(BANK), eq(Set.of(HERE)), any(), any(), anyInt(), anyInt(),
+			eq(WorldPointUtil.UNDEFINED), anyInt(), any());
+		destination.recalculateFrom(partway, destination.targets());
+		verify(service).generate(eq(partway), eq(Set.of(HERE)), any(), any(), anyInt(), anyInt(),
+			eq(WorldPointUtil.UNDEFINED), anyInt(), any());
+		destination.arrived();
+		assertEquals("To Dwarven Mine", destination.headerLine());
+	}
+
+	@Test
+	public void aBankThreeTilesAwayStillRequiresTheExactStartingTileOnReturn()
+	{
+		int closeBank = WorldPointUtil.dxdy(HERE, 3, 0);
+		destination.pin(THERE);
+		destination.visitStop(Set.of(closeBank), "nearest bank (and back)", true);
+		var path = java.util.List.of(new gps.pathfinder.PathStep(HERE, false), new gps.pathfinder.PathStep(closeBank, false),
+			new gps.pathfinder.PathStep(HERE, false));
+		var loop = new RouteOption(path, java.util.List.of(), java.util.List.of(), java.util.List.of(), 6, 6, true,
+			Set.of(), java.util.List.of(), 0, 1);
+		assertTrue(destination.startReturnIfAtStop(closeBank, loop));
+		assertTrue(destination.isReturning());
+		assertEquals(Set.of(HERE), destination.returnArrivalTiles(5));
+		assertFalse(destination.returnArrivalTiles(5).contains(closeBank));
+		assertFalse(destination.returnArrivalTiles(5).contains(WorldPointUtil.dxdy(HERE, 1, 0)));
+		assertTrue(destination.returnArrivalTiles(-1).isEmpty());
+		assertEquals(Set.of(THERE), destination.pendingResume().targets);
+		destination.clear();
+		assertFalse(destination.isReturning());
+	}
+
+	@Test
+	public void pickingGearOnTheReturnLegKeepsBothHomeAndTheOriginalDestination()
+	{
+		when(plugin.getClient()).thenReturn(client);
+		destination.pin(THERE);
+		destination.visitStop(Set.of(BANK), "nearest bank (and back)", true);
+		var path = java.util.List.of(new gps.pathfinder.PathStep(HERE, false), new gps.pathfinder.PathStep(BANK, false),
+			new gps.pathfinder.PathStep(HERE, false));
+		var loop = new RouteOption(path, java.util.List.of(), java.util.List.of(), java.util.List.of(), 8, 8, true,
+			Set.of(), java.util.List.of(), 0, 1);
+		assertTrue(destination.startReturnIfAtStop(BANK, loop));
+		var packed = new RouteOption(java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(), 8, 8,
+			true, Set.of(), java.util.List.of(), 0);
+		packed.markOncePacked();
+		destination.goToNearestBank(false, packed);
+		assertFalse(destination.packingList().isEmpty());
+		destination.arrived(); // Finished withdrawing.
+		assertTrue(destination.isReturning());
+		assertEquals(Set.of(HERE), destination.targets());
+		assertEquals(Set.of(THERE), destination.pendingResume().targets);
+		destination.arrived(); // Back at the saved tile.
+		assertEquals(Set.of(THERE), destination.targets());
+	}
+
+	@Test
+	public void changingCharactersClearsAnUnfinishedBankRoundTrip()
+	{
+		destination.pin(THERE);
+		destination.visitStop(Set.of(BANK), "nearest bank (and back)", true);
+		destination.forgetCharacterTrip();
+		assertFalse(destination.isRoundTrip());
+		assertNull(destination.pendingResume());
+		assertFalse(destination.hasTargets());
+	}
+
+	@Test
+	public void settingANewTargetOnTheWayOutForgetsTheOldReturnTile()
+	{
+		destination.setNearestCategory(Set.of(BANK), "nearest bank", true);
+		destination.pin(THERE);
+		assertEquals(WorldPointUtil.UNDEFINED, destination.returnTile());
+		assertNull(destination.pendingResume());
 	}
 
 	private static Destinations.NearestOption nearest(String id)

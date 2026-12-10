@@ -27,14 +27,14 @@ public class BankDetourTest
 		assertEquals("Al Kharid Bank", Destinations.bankName(WorldPointUtil.packWorldPoint(3269, 3161, 0)));
 		assertEquals("Bank near Grand Exchange", Destinations.bankName(WorldPointUtil.packWorldPoint(3162, 3489, 0)));
 		assertEquals("Al Kharid Bank, then Varrock", BankDetour.headerLine("nearest bank", "Al Kharid Bank",
-			BankDetour.Route.of(VARROCK, "search", "Varrock", false, WorldPointUtil.UNDEFINED), false));
+			BankDetour.Route.of(VARROCK, "search", "Varrock", WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED), false));
 	}
 
 	@Test
 	public void aBankTripResumesTheDestinationItReplaced()
 	{
 		BankDetour detour = new BankDetour();
-		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, false, WorldPointUtil.UNDEFINED)));
+		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED)));
 		assertTrue(detour.isActive());
 
 		BankDetour.Route resumed = detour.complete();
@@ -48,7 +48,7 @@ public class BankDetourTest
 	@Test
 	public void aBankTripWithNothingActiveResumesNothing()
 	{
-		assertNull("no destination, no route", BankDetour.Route.of(Set.of(), null, null, false, WorldPointUtil.UNDEFINED));
+		assertNull("no destination, no route", BankDetour.Route.of(Set.of(), null, null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED));
 		BankDetour detour = new BankDetour();
 		detour.begin(detour.replacing(null));
 		assertTrue(detour.isActive());
@@ -59,7 +59,7 @@ public class BankDetourTest
 	public void anyOtherDestinationChangeForgetsTheRoute()
 	{
 		BankDetour detour = new BankDetour();
-		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "search", null, false, WorldPointUtil.UNDEFINED)));
+		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "search", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED)));
 		// A new pin, a clear, another plugin's target: the trip was replaced, not completed.
 		detour.cancel();
 		assertFalse(detour.isActive());
@@ -70,12 +70,12 @@ public class BankDetourTest
 	public void aSecondBankClickKeepsTheOriginalRoute()
 	{
 		BankDetour detour = new BankDetour();
-		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, false, WorldPointUtil.UNDEFINED)));
+		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED)));
 
 		// "And back" pressed during the one-way trip: what it replaces is the bank trip itself,
 		// so the route kept is still the original. The plugin's target setter forgets the trip
 		// between the two calls, exactly as here.
-		BankDetour.Route kept = detour.replacing(BankDetour.Route.of(BANKS, "nearest bank", null, false, WorldPointUtil.UNDEFINED));
+		BankDetour.Route kept = detour.replacing(BankDetour.Route.of(BANKS, "nearest bank", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED));
 		detour.cancel();
 		detour.begin(kept);
 		assertEquals(VARROCK, detour.complete().targets);
@@ -86,10 +86,10 @@ public class BankDetourTest
 	{
 		Set<Integer> live = new HashSet<>(VARROCK);
 		int pin = WorldPointUtil.packWorldPoint(3212, 3423, 0);
-		BankDetour.Route route = BankDetour.Route.of(live, "search", null, true, pin);
+		BankDetour.Route route = BankDetour.Route.of(live, "search", null, pin - 1, false, pin);
 		live.clear();
 		assertEquals(VARROCK, route.targets);
-		assertTrue(route.roundTrip);
+		assertEquals(pin - 1, route.returnTile);
 		assertEquals(pin, route.marker);
 	}
 
@@ -98,7 +98,7 @@ public class BankDetourTest
 	{
 		BankDetour detour = new BankDetour();
 		assertNull(detour.pending());
-		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, false, WorldPointUtil.UNDEFINED)));
+		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED)));
 		assertEquals(VARROCK, detour.pending().targets);
 		detour.cancel();
 		assertNull(detour.pending());
@@ -109,13 +109,13 @@ public class BankDetourTest
 	@Test
 	public void theHeaderLineSaysWhatResumesDuringATrip()
 	{
-		BankDetour.Route pin = BankDetour.Route.of(VARROCK, "map pin", null, false, WorldPointUtil.UNDEFINED);
+		BankDetour.Route pin = BankDetour.Route.of(VARROCK, "map pin", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED);
 		assertEquals("Destination set by map pin", BankDetour.headerLine("map pin", null, null, false));
 		assertEquals("Bank stop, then the route set by map pin", BankDetour.headerLine("nearest bank", null, pin, false));
 		assertEquals("Bank and back, then the route set by map pin",
 			BankDetour.headerLine("nearest bank (and back)", null, pin, true));
 		assertEquals("Bank stop, then your route",
-			BankDetour.headerLine("nearest bank", null, BankDetour.Route.of(VARROCK, null, null, false, WorldPointUtil.UNDEFINED), false));
+			BankDetour.headerLine("nearest bank", null, BankDetour.Route.of(VARROCK, null, null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED), false));
 		assertEquals("a trip that resumes nothing reads as an ordinary destination",
 			"Destination set by nearest bank", BankDetour.headerLine("nearest bank", null, null, false));
 		assertNull(BankDetour.headerLine(null, null, null, false));
@@ -127,7 +127,7 @@ public class BankDetourTest
 		BankDetour detour = new BankDetour();
 		assertFalse("nothing set: a plain trip to the bank", detour.wouldResume(false));
 		assertTrue("a route under way resumes after the bank", detour.wouldResume(true));
-		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, false, WorldPointUtil.UNDEFINED)));
+		detour.begin(detour.replacing(BankDetour.Route.of(VARROCK, "map pin", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED)));
 		assertTrue("during a trip that saved a route, another bank click still adds a stop", detour.wouldResume(true));
 		detour.cancel();
 		detour.begin(detour.replacing(null));

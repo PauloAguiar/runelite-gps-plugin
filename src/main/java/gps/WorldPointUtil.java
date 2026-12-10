@@ -115,6 +115,13 @@ public class WorldPointUtil {
         return distanceBetween(previousPacked, currentPacked, 1);
     }
 
+    /** Distance to the closest tile on this plane. An empty set has no reachable target. */
+    static int nearestDistance(int origin, Set<Integer> targets) {
+        int best = Integer.MAX_VALUE;
+        for (int target : targets) best = Math.min(best, distanceBetween(origin, target));
+        return best;
+    }
+
     /**
      * Computes the 2D distance (ignoring plane) between two packed points using
      * Chebyshev metric (diagonal = 1).

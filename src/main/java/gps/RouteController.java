@@ -133,7 +133,7 @@ import static gps.AlternativeRoutesMode.*;
         if (!gearPlanningBusy || session.inFlight()) return;
         if (gearService == null) gearService = plugin.createRouteGenerator();
         gearService.generateGear(session.lastStart(), targets, exclusions.copy(), missingGearIncluded, session.limit(), session.costMultiple(),
-            plugin.isRoundTripWanted(), plugin.routeEndpointTolerance(), (rows, methods, locks, done) -> {
+            plugin.roundTripReturnTile(), plugin.routeEndpointTolerance(), (rows, methods, locks, done) -> {
                 if (!done) return;
                 plugin.getClientThread().invoke(() -> {
                     if (request != gearRequest) return;
@@ -241,13 +241,13 @@ import static gps.AlternativeRoutesMode.*;
         // immediately (the catalog stays) and the new ones stream in as they are found.
         int request = ++liveRequest;
         var liveMode = liveMode();
-        session.begin(start, ends, liveMode, plugin.isRoundTripWanted());
+        session.begin(start, ends, liveMode, plugin.roundTripReturnTile());
         // Snapshot the exclusions this generation runs with, so the panel can flag the route list as
         // stale once the user toggles methods afterwards (recalculation is manual via Refresh).
         exclusions.markGenerated();
         refreshGear();
         service.generate(start, ends, exclusions.live(), liveMode, session.limit(), session.costMultiple(),
-            plugin.isRoundTripWanted(), plugin.routeEndpointTolerance(), (rows, methods, locks, done) -> plugin.getClientThread().invoke(() -> {
+            plugin.roundTripReturnTile(), plugin.routeEndpointTolerance(), (rows, methods, locks, done) -> plugin.getClientThread().invoke(() -> {
                 if (request == liveRequest && service != null) onUpdate(rows, methods, locks, done);
             }));
     }
@@ -344,10 +344,10 @@ import static gps.AlternativeRoutesMode.*;
     /** Whether a catalog re-classification is pending. */
     boolean isCatalogDirty() { return catalogRefresh.isDirty(); }
 
-    /** Revalidate one-way routes, including explicit selections, when travel items change. */
+    /** Revalidate active routes, including explicit selections, when travel items change. */
     void refreshCatalogIfDue() {
         if (service == null || !catalogRefresh.isDirty()) return;
-        boolean updateRoute = plugin.hasPathTargets() && !plugin.isRoundTripWanted() && !exclusions.isStale();
+        boolean updateRoute = plugin.hasPathTargets() && !exclusions.isStale();
         if (!catalogRefresh.claim(plugin.getClient().getTickCount(), updateRoute || (panelVisible && plugin.panel() != null),
             session.inFlight(), GameState.LOGGED_IN.equals(plugin.getClient().getGameState()))) return;
         if (updateRoute) {

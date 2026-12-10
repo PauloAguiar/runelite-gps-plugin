@@ -3,7 +3,6 @@ package gps;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.coords.*;
@@ -36,7 +35,6 @@ final class PluginMessageCodec {
         final Set<Integer> targets;
         /** The attribution shown in the GPS header. */
         final String source;
-
     }
 
     static boolean isOurs(String namespace) {
@@ -59,21 +57,15 @@ final class PluginMessageCodec {
         Object objStart = data.get(KEY_START);
         Object objTarget = data.get(KEY_TARGET);
         if (objStart == null && objTarget == null) return null;
-        int start = objStart instanceof WorldPoint ? WorldPointUtil.packWorldPoint((WorldPoint) objStart)
-            : objStart instanceof Integer ? (Integer) objStart : WorldPointUtil.UNDEFINED;
+        int start = packed(objStart);
 
         Set<Integer> targets = new HashSet<>();
-        if (objTarget instanceof Set<?>) {
-            for (var member : (Set<?>) objTarget) {
-                int packed = packed(member);
-                if (packed == WorldPointUtil.UNDEFINED) return null;
-                targets.add(packed);
-            }
-        }
-        else if (objTarget instanceof Integer || objTarget instanceof WorldPoint) {
-            int packed = packed(objTarget);
-            if (packed == WorldPointUtil.UNDEFINED) return null;
-            targets.add(packed);
+        Collection<?> requested = objTarget instanceof Set<?> ? (Set<?>) objTarget
+            : objTarget instanceof Integer || objTarget instanceof WorldPoint ? List.of(objTarget) : List.of();
+        for (var target : requested) {
+            int tile = packed(target);
+            if (tile == WorldPointUtil.UNDEFINED) return null;
+            targets.add(tile);
         }
 
         Object objSource = data.get(KEY_SOURCE);

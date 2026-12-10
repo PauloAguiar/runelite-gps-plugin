@@ -658,6 +658,19 @@ import static gps.transport.TransportType.*;
         return false;
     }
 
+    /** First closest waypoint on this sailing leg, closer than the supplied distance. */
+    static int nearestWaypoint(int[] track, int player, int bestDistance) {
+        int closest = -1;
+        for (int i = 0; i < track.length; i++) {
+            int distance = distanceBetween(player, track[i]);
+            if (distance < bestDistance) {
+                closest = i;
+                bestDistance = distance;
+            }
+        }
+        return closest;
+    }
+
     /**
      * Indices of the REAL corners of a dense track: direction measured over a two-point
      * window on each side, so the integer stair-stepping of a densified straight chord

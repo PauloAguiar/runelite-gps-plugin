@@ -90,8 +90,8 @@ public class ChoiceStoreTest
 		Destinations.Entry bank = new Destinations.Entry("bank", "Varrock west bank", 12345);
 		Destinations.Entry home = new Destinations.Entry("favorite", "Home", 67890);
 		ChoiceStore store = store();
-		store.saveSearchHistory(List.of(bank));
-		store.saveFavorites(List.of(home, bank));
+		store.saveDestinations(ChoiceStore.CONFIG_KEY_SEARCH_HISTORY, List.of(bank));
+		store.saveDestinations(ChoiceStore.CONFIG_KEY_FAVORITES, List.of(home, bank));
 		ArgumentCaptor<String> history = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> favorites = ArgumentCaptor.forClass(String.class);
 		verify(configManager).setConfiguration(eq(GROUP), eq(ChoiceStore.CONFIG_KEY_SEARCH_HISTORY), history.capture());
@@ -99,8 +99,8 @@ public class ChoiceStoreTest
 
 		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_SEARCH_HISTORY)).thenReturn(history.getValue());
 		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_FAVORITES)).thenReturn(favorites.getValue());
-		assertSameEntries(List.of(bank), store.loadSearchHistory());
-		assertSameEntries(List.of(home, bank), store.loadFavorites());
+		assertSameEntries(List.of(bank), store.loadDestinations(ChoiceStore.CONFIG_KEY_SEARCH_HISTORY, SearchHistory.LIMIT));
+		assertSameEntries(List.of(home, bank), store.loadDestinations(ChoiceStore.CONFIG_KEY_FAVORITES, ChoiceStore.FAVORITES_LIMIT));
 	}
 
 	/** Entries carry no equals; compare what the codec carries. */

@@ -450,7 +450,7 @@ public interface ShortestPathConfig extends Config {
     default Keybind nearestBankHotkey() { return Keybind.NOT_SET; }
 
     @ConfigItem(keyName = "nearestBankAndBackHotkey", name = "Go to nearest bank and back", position = 84, section = sectionHotkeys,
-        description = "The panel's Bank (and back) button: the nearest bank and back, then resume the replaced route")
+        description = "Visit a bank, return to this tile and resume the previous destination.")
     default Keybind nearestBankAndBackHotkey() { return Keybind.NOT_SET; }
 
     @ConfigSection(name = "Debug Options", position = 85, closedByDefault = true, description = "Diagnostics")

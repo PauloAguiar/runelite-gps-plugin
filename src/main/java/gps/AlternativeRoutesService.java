@@ -106,12 +106,12 @@ import static gps.transport.TransportType.*;
      */
     public void generate(int start, Set<Integer> targets, Set<TeleportMethod> userExclusions,
         AlternativeRoutesMode mode, int maxRoutes, int costMultiple, boolean roundTrip, ResultListener listener) {
-        generate(start, targets, userExclusions, mode, maxRoutes, costMultiple, roundTrip, -1, listener);
+        generate(start, targets, userExclusions, mode, maxRoutes, costMultiple, roundTrip ? start : UNDEFINED, -1, listener);
     }
 
     /** With a tolerance, only confirmed owned trips may be recommended for navigation. */
     void generate(int start, Set<Integer> targets, Set<TeleportMethod> userExclusions,
-        AlternativeRoutesMode mode, int maxRoutes, int costMultiple, boolean roundTrip, int arrivalTolerance,
+        AlternativeRoutesMode mode, int maxRoutes, int costMultiple, int returnTile, int arrivalTolerance,
         ResultListener listener) {
         int gen = generation.incrementAndGet();
         Set<Integer> ends = Set.copyOf(targets);
@@ -122,7 +122,7 @@ import static gps.transport.TransportType.*;
             try {
                 if (gen != generation.get()) return;
                 int limit = Math.max(1, Math.min(maxRoutes, MAX_ROUTES_CAP));
-                Generation page = prepare(gen, start, ends, exclusions, mode, limit, costMultiple, roundTrip, live ? arrivalTolerance : -1, listener);
+                Generation page = prepare(gen, start, ends, exclusions, mode, limit, costMultiple, returnTile, live ? arrivalTolerance : -1, listener);
                 if (page != null && !page.stale()) {
                     if (!searchPage(page) || page.stale()) return;
                     if (offerHost && page.catalog.contains(HostedHouse.BOARD_ENTRY)) {
@@ -142,7 +142,7 @@ import static gps.transport.TransportType.*;
 
     /** Estimates with gear already packed. Always search owned gear before optional missing gear. */
     void generateGear(int start, Set<Integer> targets, Set<TeleportMethod> userExclusions, boolean includeMissing,
-        int maxRoutes, int costMultiple, boolean roundTrip, int tolerance, ResultListener listener) {
+        int maxRoutes, int costMultiple, int returnTile, int tolerance, ResultListener listener) {
         int gen = generation.incrementAndGet();
         Set<Integer> ends = Set.copyOf(targets);
         Set<TeleportMethod> exclusions = new HashSet<>(userExclusions);
@@ -155,7 +155,7 @@ import static gps.transport.TransportType.*;
                 for (var mode : List.of(AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.ALL_EVERYTHING)) {
                     if (gen != generation.get()) return;
                     if (!includeMissing && mode == AlternativeRoutesMode.ALL_EVERYTHING) break;
-                    var page = prepare(gen, start, ends, exclusions, mode, limit, costMultiple, roundTrip, -1, null);
+                    var page = prepare(gen, start, ends, exclusions, mode, limit, costMultiple, returnTile, -1, null);
                     if (page == null || !searchPage(page) || page.stale()) break;
                     finish(page);
                     if (owned == null) {
@@ -183,7 +183,7 @@ import static gps.transport.TransportType.*;
         planningConfig.rebuildAvailabilityWithExclusions(exclusions);
         var route = confirmedPath(g.gen, planningConfig, g.start, g.ends);
         if (route == null || !route.needsHost()) return null;
-        return g.roundTrip ? completeRoundTrip(g, route, Set.of(g.start), null) : route;
+        return g.roundTrip() ? completeRoundTrip(g, route, Set.of(g.returnTile), null) : route;
     }
 
     public void cancel() { generation.incrementAndGet(); }
@@ -327,9 +327,9 @@ import static gps.transport.TransportType.*;
      */
     private Generation prepare(int gen, int start, Set<Integer> targets,
         Set<TeleportMethod> userExclusions, AlternativeRoutesMode mode, int limit, int costMultiple,
-        boolean roundTrip, int arrivalTolerance, ResultListener listener) {
+        int returnTile, int arrivalTolerance, ResultListener listener) {
         Set<Integer> ends = new HashSet<>(targets);
-        var g = new Generation(gen, start, ends, userExclusions, mode, limit, costMultiple, roundTrip);
+        var g = new Generation(gen, start, ends, userExclusions, mode, limit, costMultiple, returnTile);
         g.arrivalTolerance = arrivalTolerance;
         g.updates = listener;
         g.rawTargets = new HashSet<>(targets);
@@ -339,7 +339,7 @@ import static gps.transport.TransportType.*;
         // state is resumable, and widening only ever appends costlier routes. The already-found routes
         // go out in the very first update, so the panel never blanks while the extra ones compute.
         Generation prior = resumeState;
-        g.resumed = canResume(start, g.rawTargets, userExclusions, mode, limit, costMultiple, roundTrip);
+        g.resumed = canResume(start, g.rawTargets, userExclusions, mode, limit, costMultiple, g.roundTrip());
 
         // Water targets: synthesize the final sea legs (board at a nearby mooring, sail
         // straight out) so a pin on the ocean is a real destination. Set for EVERY branch —
@@ -756,7 +756,7 @@ import static gps.transport.TransportType.*;
         List<RouteOption> routes = g.routes;
         GenTimer timer = g.timer;
         // Round-trip mode: give every one-way route its return leg and re-rank by combined cost.
-        if (g.roundTrip && !routes.isEmpty() && !g.stale()) {
+        if (g.roundTrip() && !routes.isEmpty() && !g.stale()) {
             List<RouteOption> merged = buildRoundTrips(g, routes);
             routes.clear();
             routes.addAll(merged);
@@ -783,7 +783,7 @@ import static gps.transport.TransportType.*;
         // Capture the chain state so a widened re-request ("+ more routes") can continue this
         // generation instead of starting over. Round trips merge return legs into the route list,
         // which the one-way chain state can't be rebuilt from — they always regenerate.
-        if (!g.stale() && !g.roundTrip) {
+        if (!g.stale() && !g.roundTrip()) {
             // Carry ONLY the shown routes' signatures forward — not the full seenSignatures, which
             // also holds combos the seed pass tried but couldn't fit (cost/slot). A resume that
             // inherited those burned signatures would reject them again when the wider limit COULD
@@ -899,7 +899,8 @@ import static gps.transport.TransportType.*;
         final AlternativeRoutesMode mode;
         final int limit;
         final int costMultiple;
-        final boolean roundTrip;
+        final int returnTile;
+        boolean roundTrip() { return returnTile != UNDEFINED; }
         ResultListener updates;
         int arrivalTolerance = -1;
         RouteOption host;
@@ -967,7 +968,7 @@ import static gps.transport.TransportType.*;
         }
 
         void publishOneWays() {
-            if (!roundTrip) publish(routes, false);
+            if (!roundTrip()) publish(routes, false);
         }
     }
 
@@ -1361,10 +1362,9 @@ import static gps.transport.TransportType.*;
      * bank tile, so the engine flips into the banked state immediately.
      */
     private List<RouteOption> buildRoundTrips(Generation g, List<RouteOption> oneWays) {
-        int start = g.start;
         Set<TeleportMethod> userExclusions = g.userExclusions;
         GenTimer timer = g.timer;
-        Set<Integer> home = Set.of(start);
+        Set<Integer> home = Set.of(g.returnTile);
         // Outbound alternatives left some methods excluded. Both the return search and its
         // distance estimate must see the same restored set of usable transports.
         long rebuildStart = System.nanoTime();
@@ -1400,7 +1400,7 @@ import static gps.transport.TransportType.*;
         if (!result.isReached() || result.getPathSteps().isEmpty()) return null;
         List<PathStep> path = result.getPathSteps();
         RoundTripItems complete = remaining == null ? null : new RoundTripItems(remaining);
-        if (complete != null) complete.spend(path, config.isItemsPacked());
+        if (complete != null && complete.spend(path, config.isItemsPacked()) != null) return null;
         List<PathStep> loop = new ArrayList<>(outward.getPath());
         int turn = loop.size() - 1;
         for (int i = 1; i < path.size(); i++) {
@@ -1478,10 +1478,7 @@ import static gps.transport.TransportType.*;
     }
 
     private static int remainingDistance(List<PathStep> path, Set<Integer> targets) {
-        int end = path.get(path.size() - 1).getPackedPosition();
-        int best = Integer.MAX_VALUE;
-        for (int target : targets) best = Math.min(best, distanceBetween(end, target));
-        return best;
+        return nearestDistance(path.get(path.size() - 1).getPackedPosition(), targets);
     }
 
     private void emit(int gen, ResultListener listener, List<RouteOption> routes,

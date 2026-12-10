@@ -70,7 +70,7 @@ public class HudRenderDumpTest
 		String[][] cases = {{"plain", null}, {"source", "Destination set by Slayer gear advisor"},
 			{"place", BankDetour.headerLine("search", "Dwarven Mine", null, false)},
 			{"detour", BankDetour.headerLine("nearest bank", null,
-				BankDetour.Route.of(java.util.Set.of(1), "map pin", null, false, WorldPointUtil.UNDEFINED), false)}};
+				BankDetour.Route.of(java.util.Set.of(1), "map pin", null, WorldPointUtil.UNDEFINED, false, WorldPointUtil.UNDEFINED), false)}};
 		for (String[] variant : cases)
 		{
 			Mockito.when(plugin.getDestinationLine()).thenReturn(variant[1]);

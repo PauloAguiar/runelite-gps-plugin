@@ -71,6 +71,24 @@ public class RoundTripConsumableTest
 	}
 
 	@Test
+	public void replanningPartwayToTheArenaKeepsTheOriginalCastleWarsTileAndRemainingCharge() throws Exception
+	{
+		when(bag.getItems()).thenReturn(items(RING_ONE));
+		for (var mode : List.of(OWNED_WITH_BANK, ALL_EVERYTHING))
+		{
+			List<RouteOption> rows = TestRoutePages.load(gps, VARROCK, Set.of(ARENA), Set.of(), mode, 3, CASTLE_WARS, 0, null);
+			assertFalse(rows.isEmpty());
+			for (var row : rows)
+			{
+				assertEquals(VARROCK, row.getPath().get(0).getPackedPosition());
+				assertEquals(ARENA, RouteVerdicts.arrivalTile(row));
+				assertEquals(CASTLE_WARS, row.getPath().get(row.getPath().size() - 1).getPackedPosition());
+				if (row.isUsableNow() || !mode.showsPlanningRoutes()) assertTrue(uses(row, "Ring of dueling") <= 1);
+			}
+		}
+	}
+
+	@Test
 	public void oneChargeCannotFundBothLegsButTheLoopStillComesHome() throws Exception
 	{
 		when(bag.getItems()).thenReturn(items(RING_ONE));

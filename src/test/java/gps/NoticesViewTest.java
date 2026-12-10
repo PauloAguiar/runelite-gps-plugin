@@ -94,9 +94,9 @@ public class NoticesViewTest
 	{
 		NoticesView.Status owned = NoticesView.status(false, false, false, false, true, false, false, false);
 		assertEquals(NoticesView.Kind.WARNING, owned.kind);
-		assertTrue(owned.text.contains("If I brought different gear"));
+		assertTrue(owned.text.contains("If already packed"));
 		NoticesView.Status all = NoticesView.status(false, false, false, false, true, false, false, true);
-		assertFalse(all.text.contains("If I brought different gear"));
+		assertFalse(all.text.contains("If already packed"));
 	}
 
 	@Test

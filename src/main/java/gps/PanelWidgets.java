@@ -293,10 +293,8 @@ final class PanelWidgets {
 
     /** A fixed-height spacer in the panel's background colour. */
     static Component verticalGap(int height) {
-        var gap = new JPanel();
-        gap.setBackground(DARK_GRAY_COLOR);
-        gap.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
-        gap.setPreferredSize(new Dimension(1, height));
+        var gap = (JComponent) Box.createVerticalStrut(height);
+        gap.setAlignmentX(Component.LEFT_ALIGNMENT);
         return gap;
     }
 
@@ -432,7 +430,7 @@ final class PanelWidgets {
     }
 
     static void listenToRow(Component component, MouseListener listener, boolean includeControls) {
-        if (!includeControls && component instanceof IconActionLabel) return;
+        if (!includeControls && (component instanceof IconActionLabel || component instanceof AbstractButton)) return;
         component.addMouseListener(listener);
         if (component instanceof Container) {
             for (var child : ((Container) component).getComponents()) listenToRow(child, listener, includeControls);

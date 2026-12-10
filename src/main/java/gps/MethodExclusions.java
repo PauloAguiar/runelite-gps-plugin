@@ -43,19 +43,14 @@ import lombok.RequiredArgsConstructor;
     }
 
     void excludeAll(Collection<TeleportMethod> methods) {
-        boolean changed = false;
-        if (methods != null) {
-            for (var method : methods) changed |= live.add(method);
-        }
-        if (changed) changed();
+        if (methods != null && live.addAll(methods)) changed();
     }
 
     void includeAll(Collection<TeleportMethod> methods) {
-        boolean changed = false;
-        if (methods != null) {
-            for (var method : methods) changed |= live.remove(method);
-        }
-        if (changed) changed();
+        if (methods == null) return;
+        boolean removed = false;
+        for (var method : methods) removed |= live.remove(method);
+        if (removed) changed();
     }
 
     void clear() {

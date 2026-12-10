@@ -19,6 +19,7 @@ import gps.transport.requirement.*;
 import static gps.WorldPointUtil.unpackWorldX;
 import static gps.WorldPointUtil.unpackWorldY;
 import static gps.transport.TransportType.*;
+import static gps.MethodAvailability.*;
 
 @SuppressWarnings("SameParameterValue") public class PathfinderConfig {
     public static final List<Integer> RUNE_POUCHES = Arrays.asList(ItemID.BH_RUNE_POUCH, ItemID.BH_RUNE_POUCH_TROUVER,
@@ -672,7 +673,7 @@ import static gps.transport.TransportType.*;
         avoidWilderness = override("avoidWilderness", config.avoidWilderness());
         usePoh = override("usePoh", config.usePoh());
         useSailing = override("useSailing", config.useSailing());
-        // Read before refreshTransports() below — passesStructuralGates() gates farmable spirit
+        // Read before refreshTransports() below — worldLock() gates farmable spirit
         // trees on it.
         spiritTreeSmartMode = override("spiritTreeSmartMode", config.spiritTreeSmartMode());
         leagueModeState.refresh(client);
@@ -832,11 +833,14 @@ import static gps.transport.TransportType.*;
         // Fairy ring staff/diary requirements are enforced later in hasRequiredItems() and classifyAvailability().
         int[] staves = BankPickupRequirements.fairyRingStaves(client);
         ringStaff = staves.length == 0 ? null : new TransportItems(new int[][]{null}, new int[][]{staves}, new int[][]{null}, new int[]{1});
-        transportTypeConfig.disableUnless(FAIRY_RING, varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) > 39);
+        var missingNetworkQuests = new EnumMap<TransportType, List<String>>(TransportType.class);
         for (TransportType type : TransportType.values()) {
-            Quest gate = TransportTypePresentation.gateQuestOf(type);
-            if (gate != null) transportTypeConfig.disableUnless(type, questFinished(gate));
+            Quest quest = TransportTypePresentation.gateQuestOf(type);
+            if (quest != null && !questFinished(quest)) missingNetworkQuests.put(type, new ArrayList<>(List.of(quest.getName())));
         }
+        if (varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
+            missingNetworkQuests.computeIfAbsent(FAIRY_RING, key -> new ArrayList<>()).add("Fairy Tale II (partial)");
+        for (var type : missingNetworkQuests.keySet()) transportTypeConfig.setEnabled(type, false);
 
         var withoutBank = new TransportAvailability.Builder(allTransports.length);
         var withBank = new TransportAvailability.Builder(allTransports.length);
@@ -853,7 +857,8 @@ import static gps.transport.TransportType.*;
         for (int index = 0; index < allTransports.length; index++) {
             Transport transport = allTransports[index];
             TransportType type = transport.getType();
-            if (HostedHouse.isRoute(transport) && (!hostsEligible || !hosted.allows(transport)
+            boolean guest = HostedHouse.isRoute(transport);
+            if (guest && (!hostsEligible || !hosted.allows(transport)
                 || (HostedHouse.garden(type) && !transportTypeConfig.isEnabled(type))
                 || (type == SPIRIT_TREE && !checkPlantedSpiritTrees(transport)))) continue;
             for (var quest : transport.getQuests())
@@ -876,23 +881,29 @@ import static gps.transport.TransportType.*;
             // why the player can (or can't) use it. Runs before the mode/possession/unlock filter below so
             // the catalog is the same full set in every mode; user exclusions are intentionally ignored
             // here (excluded methods still appear in the catalog, flagged separately).
-            if (catalog != null && TeleportMethod.isMethodType(type) && passesCatalogGates(transport)) {
+            boolean catalogEligible = passesCatalogGates(transport);
+            if (!guest && !catalogEligible) continue;
+            String worldLock = guest ? null : worldLock(transport);
+            if (catalog != null && TeleportMethod.isMethodType(type) && catalogEligible) {
                 // Keep the BEST status among the transports sharing a method identity, and the
                 // missing-unlock detail of that best transport (its requirements are the mildest).
                 TeleportMethod method = transport.method();
-                MethodAvailability status = classifyAvailability(transport);
+                String lock = worldLock;
+                if (!guest && typeSwitchedOff(type) && !boatTeleportLocked(transport))
+                    lock = type == TELEPORTATION_PORTAL_POH ? "lock.portalsOff" : "lock.type";
+                List<String> quests = missingNetworkQuests.getOrDefault(type, List.of());
+                MethodAvailability status = lock == null ? classifyAvailability(transport, quests) : LOCKED;
                 MethodAvailability prior = catalog.get(method);
                 if (prior == null || status.ordinal() < prior.ordinal()) {
                     catalog.put(method, status);
-                    String detail = availabilityDetail(transport, status);
+                    String detail = availabilityDetail(transport, status, lock, quests);
                     if (detail != null) catalogDetail.put(method, detail);
                     else catalogDetail.remove(method);
                 }
             }
 
             // The elite reward changes what is physically there, even in All.
-            if (lunarReturn && !characterCanUse(transport, false)) continue;
-            if (!useTransport(transport)) continue;
+            if (worldLock != null || (lunarReturn && characterLock(transport, false) != null) || !useTransport(transport)) continue;
 
             var items = transport.getItemRequirements();
             boolean absence = type == TRANSPORT && items != null && items.requiresAbsentItem();
@@ -929,24 +940,25 @@ import static gps.transport.TransportType.*;
      * player-facing name). Runs on the client thread during refresh, so live item names, skill
      * levels and quest states are readable.
      */
-    private String availabilityDetail(Transport transport, MethodAvailability status) {
+    private String availabilityDetail(Transport transport, MethodAvailability status, String lock, List<String> quests) {
         switch (status) {
             case MISSING_LEVEL:
                 return missingLevelsDetail(transport);
             case MISSING_QUEST:
-                return missingQuestsDetail(transport);
+                return missingQuestsDetail(transport, quests);
             case MISSING_ITEM:
             case IN_BANK: {
                 String items = itemRequirementNames(transport.getItemRequirements());
                 if (items == null) return null;
-                return (status == MethodAvailability.IN_BANK ? "In your bank: " : "Missing item: ") + items;
+                return (status == IN_BANK ? "In your bank: " : "Missing item: ") + items;
             }
             case LOCKED:
-                String structural = HostedHouse.isRoute(transport) ? null : structuralLockDetail(transport);
-                if (structural != null) return structural;
-                if (fossilLocked(transport)) return transport.getType() == MAGIC_MUSHTREE
-                    ? "Use this mushtree on Fossil Island to confirm the destination" : "Confirm the Fossil Island pendant teleport in game";
-                return chargeDetail(transport);
+                if (lock != null) return lock.equals("lock.type") ? String.format(TravelText.get(lock),
+                    TransportTypePresentation.travelOptionOf(transport.getType())) : TravelText.get(lock);
+                if (!HostedHouse.isRoute(transport) && !mountBuilt(transport)) return TravelText.get("lock.notBuilt");
+                if (fossilLocked(transport)) return TravelText.get(transport.getType() == MAGIC_MUSHTREE ? "lock.mushtree" : "lock.pendant");
+                String charge = chargeLock(transport);
+                return charge == null ? null : TravelText.get(charge);
             default:
                 return null;
         }
@@ -964,17 +976,9 @@ import static gps.transport.TransportType.*;
         return missing.isEmpty() ? null : "Requires " + String.join(", ", missing);
     }
 
-    private String missingQuestsDetail(Transport transport) {
-        List<String> missing = new ArrayList<>();
-        // The type-level network gates (see classifyAvailability) come first: they block the whole
-        // network even when the transport carries no quest requirement of its own.
-        Quest typeQuest = TransportTypePresentation.gateQuestOf(transport.getType());
-        if (typeQuest != null && !questFinished(typeQuest)) missing.add(typeQuest.getName());
-        if (FAIRY_RING.equals(transport.getType()) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
-            missing.add("Fairy Tale II (partial)");
-        for (var quest : transport.getQuests()) {
-            if (!questFinished(quest) && !missing.contains(quest.getName())) missing.add(quest.getName());
-        }
+    private String missingQuestsDetail(Transport transport, List<String> networkQuests) {
+        var missing = new LinkedHashSet<>(networkQuests);
+        for (var quest : transport.getQuests()) if (!questFinished(quest)) missing.add(quest.getName());
         return missing.isEmpty() ? null : "Requires quest: " + String.join(", ", missing);
     }
 
@@ -1018,45 +1022,25 @@ import static gps.transport.TransportType.*;
      * possession/unlock bypasses and of the (hidden) teleportation-item config setting. Checks the
      * character-unlock gates first (missing level/quest/unlock), then item possession, distinguishing
      * "in the bank" from "not owned at all". Assumes the caller has already limited the input to
-     * method-type transports that {@link #passesStructuralGates(Transport) structurally exist}.
+     * method-type transports that pass their world-state checks.
      */
-    private MethodAvailability classifyAvailability(Transport transport) {
+    private MethodAvailability classifyAvailability(Transport transport, List<String> networkQuests) {
         TransportType type = transport.getType();
-        // Rows never leave the catalog for a structural reason (house off, box tier, a
-        // planted tree not detected, no boat at a berth...): they stay, locked, with the
-        // rule named in the tooltip. Only the seasonal rules remove rows (passesCatalogGates).
-        boolean host = HostedHouse.isRoute(transport);
-        if (!host && !passesStructuralGates(transport)) return MethodAvailability.LOCKED;
-
-        // A travel option the user switched OFF: the method stays listed, locked, with the toggle
-        // named — otherwise the catalog shows it as usable while routing never picks it (field
-        // report 2026-08-23: the Civitas charter, crew member in reach, Charter ships off). The
-        // teleport-item/box "types" are governed by the teleportation-item setting, which this
-        // classification deliberately ignores (see the javadoc).
-        if (!host && typeSwitchedOff(type)) return MethodAvailability.LOCKED;
-
-        // Type-level unlock gates: these networks are gated by a quest at the transport-type level
-        // (via disableUnless above), not by per-transport requirements, so classify them explicitly.
-        Quest typeGate = TransportTypePresentation.gateQuestOf(type);
-        if (typeGate != null && !questFinished(typeGate)) return MethodAvailability.MISSING_QUEST;
-        if (FAIRY_RING.equals(type) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
-            return MethodAvailability.MISSING_QUEST;
-
+        if (!networkQuests.isEmpty()) return MISSING_QUEST;
         // A mount the player says isn't built: present in the catalog, locked.
-        if (!host && !mountBuilt(transport)) return MethodAvailability.LOCKED;
+        if (!HostedHouse.isRoute(transport) && !mountBuilt(transport)) return LOCKED;
         // Per-transport unlock gates.
-        if (!hasRequiredLevels(transport)) return MethodAvailability.MISSING_LEVEL;
-        if (!completedQuests(transport)) return MethodAvailability.MISSING_QUEST;
-        if (fossilLocked(transport) || varbitChecks(transport) || varPlayerChecks(transport)) return MethodAvailability.LOCKED;
+        MethodAvailability lock = characterLock(transport, false);
+        if (lock != null) return lock;
 
         // Fairy rings additionally need a Dramen/Lunar staff unless the Lumbridge Elite diary is complete
         // (mirrors hasRequiredItems' special case).
         if (FAIRY_RING.equals(type) && ringStaff != null) return classifyItems(ringStaff, 100);
         // Balloon flights payable from the log storage are available without carrying logs; a canoe
         // with an axe stored at the stations likewise.
-        if (usesStoredSupplies(transport)) return MethodAvailability.AVAILABLE;
+        if (usesStoredSupplies(transport)) return AVAILABLE;
         MethodAvailability items = classifyItems(transport.getItemRequirements(), farePercent(transport));
-        if (items == MethodAvailability.MISSING_ITEM && chargeDetail(transport) != null) return MethodAvailability.LOCKED;
+        if (items == MISSING_ITEM && chargeLock(transport) != null) return LOCKED;
         return items;
     }
 
@@ -1064,15 +1048,14 @@ import static gps.transport.TransportType.*;
         return CheckedCharges.tracked(id) && checkedCharges.getOrDefault(id, 0) <= 0;
     }
 
-    private String chargeDetail(Transport row) {
+    private String chargeLock(Transport row) {
         boolean whistle = row.getType() == QUETZAL_WHISTLE;
         if ((!whistle && !"Chronicle".equals(row.getDisplayInfo())) || row.getItemRequirements() == null) return null;
         var owned = itemSnapshot(ItemSource.BANK_WITHOUT_POUCH);
         for (int id : row.getItemRequirements().getRequirements().get(0).getItemIds()) {
             if (!owned.containsKey(id) || !chargeUnconfirmed(id)) continue;
-            if (checkedCharges.getOrDefault(id, -1) == 0) return whistle
-                ? "No whistle charges. Recharge at Soar Leader Pitri, then choose Check." : "No charges. Add teleport cards to your Chronicle.";
-            return whistle ? "Carry one whistle and choose Check to confirm its charges." : "Carry your Chronicle and choose Check charges.";
+            if (checkedCharges.getOrDefault(id, -1) == 0) return whistle ? "lock.emptyWhistle" : "lock.emptyChronicle";
+            return whistle ? "lock.checkWhistle" : "lock.checkChronicle";
         }
         return null;
     }
@@ -1102,9 +1085,9 @@ import static gps.transport.TransportType.*;
      * on the teleportation-item setting) so a banked item is reported the same way in every mode.
      */
     private MethodAvailability classifyItems(TransportItems items, int coinPercent) {
-        if (hasRequiredItems(items, ItemSource.CARRIED, coinPercent)) return MethodAvailability.AVAILABLE;
-        if (hasRequiredItems(items, ItemSource.BANK, coinPercent)) return MethodAvailability.IN_BANK;
-        return MethodAvailability.MISSING_ITEM;
+        if (hasRequiredItems(items, ItemSource.CARRIED, coinPercent)) return AVAILABLE;
+        if (hasRequiredItems(items, ItemSource.BANK, coinPercent)) return IN_BANK;
+        return MISSING_ITEM;
     }
 
     /**
@@ -1135,7 +1118,8 @@ import static gps.transport.TransportType.*;
             // identical results).
             extras = new ArrayList<>(extraTransports.size());
             for (var transport : extraTransports) {
-                if (useTransport(transport) && !excluded.contains(transport.method())) extras.add(transport);
+                if ((HostedHouse.isRoute(transport) || (passesCatalogGates(transport) && worldLock(transport) == null))
+                    && useTransport(transport) && !excluded.contains(transport.method())) extras.add(transport);
             }
         }
         transportAvailabilityWithoutBank = baseAvailabilityWithoutBank.filtered(excluded, extras);
@@ -1261,10 +1245,8 @@ import static gps.transport.TransportType.*;
         // Alternative-routes exclusion: the user switched this exact method off for the next search.
         if (!excludedMethods.isEmpty() && excludedMethods.contains(transport.method())) return false;
 
-        // Structural world rules (sailing, POH master switch, league regions, POH variants, planted
-        // spirit trees): apply in every mode, including the catalog pass and full planning mode.
-        if (HostedHouse.isRoute(transport)) return characterCanUse(transport, false);
-        if (!passesStructuralGates(transport)) return false;
+        // Host furniture comes from the guest visit, after the shared world gates have been checked.
+        if (HostedHouse.isRoute(transport)) return characterLock(transport, false) == null;
 
         TransportType type = transport.getType();
 
@@ -1299,21 +1281,17 @@ import static gps.transport.TransportType.*;
                     return false;
             return mountBuilt(transport);
         }
-        return mountBuilt(transport) && characterCanUse(transport, true);
+        return mountBuilt(transport) && characterLock(transport, true) == null;
     }
 
-    private boolean characterCanUse(Transport transport, boolean allowCooldownWait) {
-        return !fossilLocked(transport) && hasRequiredLevels(transport) && completedQuests(transport)
-            && !varbitChecks(transport) && (allowCooldownWait ? routingVarPlayersPass(transport) : !varPlayerChecks(transport));
+    private MethodAvailability characterLock(Transport transport, boolean allowCooldownWait) {
+        if (!hasRequiredLevels(transport)) return MISSING_LEVEL;
+        if (!completedQuests(transport)) return MISSING_QUEST;
+        if (fossilLocked(transport) || varbitChecks(transport)
+            || (allowCooldownWait ? !routingVarPlayersPass(transport) : varPlayerChecks(transport))) return LOCKED;
+        return null;
     }
 
-    /**
-     * Structural world rules a transport must satisfy regardless of the search mode: not teleporting off
-     * a sailing boat, the POH master switch, league region unlocks, POH-variant sub-settings, and planted
-     * spirit-tree availability. These depend on the state of the world, not on the player's possessions or
-     * character unlocks, so they gate the main path, the "All" planning modes, and the method catalog
-     * alike. Deliberately excludes the user's alt-routes exclusions (the catalog lists excluded methods).
-     */
     /**
      * The ONLY rules allowed to remove a method from the catalog: seasonal content off a
      * seasonal world, and league regions the player hasn't unlocked. Everything else a
@@ -1329,48 +1307,35 @@ import static gps.transport.TransportType.*;
         return type != TELEPORTATION_ITEM && type != TELEPORTATION_BOX && !transportTypeConfig.isEnabledInConfig(type);
     }
 
-    /** Why a structurally gated method is locked — the rule, in the words of the panel section that owns it. */
-    private String structuralLockDetail(Transport transport) {
+    /** The first world-state restriction on a personal route, shared by routing and its catalog explanation. */
+    private String worldLock(Transport transport) {
         TransportType type = transport.getType();
-        if (boatTeleportLocked(transport)) {
-            return !useSailing ? "Sailing is off (Travel options)"
-                : !boatSeen ? "No boat seen yet (Sailing section)" : "Your boat isn't moored at this port";
+        if (boatTeleportLocked(transport)) return !useSailing ? "lock.sailingOff" : !boatSeen ? "lock.noBoat" : "lock.boatElsewhere";
+        if (type == SAILING && !useSailing) return "lock.sailingOff";
+        if (type == TELEPORTATION_PORTAL_POH) {
+            // Until the first scan, nexus rows can rely on their own slot varbits.
+            if (isNexusRow(transport)) {
+                if (pohBuiltPortals != null && !pohNexus) return "lock.noNexus";
+            }
+            else {
+                if (pohBuiltPortals == null) return "lock.scanHouse";
+                Integer id = transport.objectId();
+                if (id == null || !pohBuiltPortals.contains(id)) return "lock.notBuilt";
+            }
         }
-        if (typeSwitchedOff(type)) {
-            return TELEPORTATION_PORTAL_POH.equals(type) ? "Teleport portals & nexus are off (House section)"
-                : TransportTypePresentation.travelOptionOf(type) + " are off (Travel options)";
-        }
-        String furniture = houseLock(transport);
-        if (furniture != null) return furniture;
-        if (!mountBuilt(transport)) return "Not built in your house (House section)";
-        if (type == SPIRIT_TREE && !checkPlantedSpiritTrees(transport))
-            return "Planted spirit tree not detected (Planted spirit trees section)";
-        return null;
-    }
-
-    /** House settings used both by the route graph and by the catalog's explanation. */
-    private String houseLock(Transport transport) {
-        TransportType type = transport.getType();
-        if (type == TELEPORTATION_PORTAL_POH && !pohPortalBuilt(transport))
-            return pohBuiltPortals == null ? "Scan your house to confirm its portals"
-                : isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
         if (PlayerOwnedHouse.touches(transport)) {
-            if (!usePoh) return "House is off (House section)";
-            if (type == FAIRY_RING && !usePohFairyRing) return "Fairy ring is off in the House section";
-            if (type == SPIRIT_TREE && !usePohSpiritTree) return "Spirit tree is off in the House section";
-            if (type == WILDERNESS_OBELISK && !usePohObelisk) return "Wilderness obelisk is off in the House section";
+            if (!usePoh) return "lock.houseOff";
+            if (type == FAIRY_RING && !usePohFairyRing) return "lock.ringOff";
+            if (type == SPIRIT_TREE && !usePohSpiritTree) return "lock.treeOff";
+            if (type == WILDERNESS_OBELISK && !usePohObelisk) return "lock.obeliskOff";
         }
-        if (type == TELEPORTATION_BOX && !checkJewelleryBoxTier(transport))
-            return PohMount.fromObject(transport.getObjectInfo()) != null ? "Mounted items are off (House section)" : "Not built at your jewellery box tier (House section)";
-        return null;
-    }
-
-    private boolean passesStructuralGates(Transport transport) {
-        TransportType type = transport.getType();
-        if (!passesCatalogGates(transport) || houseLock(transport) != null || (type == SAILING && !useSailing)) return false;
-        // Boat boarding can be planned hypothetically; a teleport to a berth needs the boat there in every mode.
-        if (boatTeleportLocked(transport)) return false;
-        return (type != SPIRIT_TREE && type != SEASONAL_TRANSPORTS) || checkPlantedSpiritTrees(transport);
+        if (type == TELEPORTATION_BOX) {
+            String object = transport.getObjectInfo();
+            if (PohMount.fromObject(object) != null) return usePohMountedItems ? null : "lock.mountsOff";
+            if (object == null || pohJewelleryBoxTier == null || !pohJewelleryBoxTier.supports(JewelleryBoxTier.required(object)))
+                return "lock.boxTier";
+        }
+        return (type == SPIRIT_TREE || type == SEASONAL_TRANSPORTS) && !checkPlantedSpiritTrees(transport) ? "lock.unplanted" : null;
     }
 
     private boolean boatTeleportLocked(Transport transport) {
@@ -1398,24 +1363,6 @@ import static gps.transport.TransportType.*;
 
     private static boolean usesTeleportItemSetting(TransportType type) {
         return type == TELEPORTATION_ITEM || type == SEASONAL_TRANSPORTS || type == QUETZAL_WHISTLE;
-    }
-
-    /**
-     * False for a mounted-item row (glory / Xeric's / digsite / mythical cape) whose House
-     * toggle says it isn't built; true for everything else. An unlock-class gate: the row
-     * keeps its catalog entry with a lock and the 'Everything' planning mode ignores it.
-     */
-    /**
-     * The house scan's verdict on a house portal row: a chamber portal is built when its object was
-     * seen, a nexus row needs the nexus seen (its teleports are the row's own varbits). Before the
-     * first scan a chamber holds three of some forty portals, so none is assumed; the nexus rows
-     * use their own slot varbits until a personal scan confirms the furniture.
-     */
-    private boolean pohPortalBuilt(Transport transport) {
-        if (pohBuiltPortals == null) return isNexusRow(transport);
-        if (isNexusRow(transport)) return pohNexus;
-        Integer id = transport.objectId();
-        return id != null && pohBuiltPortals.contains(id);
     }
 
     private static boolean isNexusRow(Transport transport) {
@@ -1447,22 +1394,6 @@ import static gps.transport.TransportType.*;
         return mount == null || builtMounts.contains(mount);
     }
 
-    /**
-     * Checks if a TELEPORTATION_BOX transport should be used based on POH settings.
-     * Handles jewellery box tiers and mounted items.
-     */
-    private boolean checkJewelleryBoxTier(Transport transport) {
-        String objectInfo = transport.getObjectInfo();
-        if (objectInfo == null) return false;
-
-        if (PohMount.fromObject(objectInfo) != null) return usePohMountedItems;
-
-        return pohJewelleryBoxTier != null && pohJewelleryBoxTier.supports(JewelleryBoxTier.required(objectInfo));
-    }
-
-    /**
-     * Checks if the player has all the required skill levels for the transport
-     */
     /**
      * Whether a stat change takes the skill across a level some transport asks for, compared with
      * the boosted level the last refresh read: only then does the usable set change. False before

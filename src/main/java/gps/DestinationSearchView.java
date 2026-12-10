@@ -28,7 +28,7 @@ import static gps.RouteIcons.Glyph.*;
  */
 final class DestinationSearchView extends JPanel {
     // The Bank quick button, restyled while a click would add a stop (see showBankStop).
-    private JButton bankButton;
+    private final JButton bankButton = subtleButton(new JButton());
     private boolean bankButtonAddsStop;
     private static final int MAX_DESTINATION_RESULTS = 12;
     // "x, y" or "x y", with an optional plane (0-3): x is 4 digits (the playable range is roughly
@@ -225,11 +225,7 @@ final class DestinationSearchView extends JPanel {
         });
     }
 
-    /**
-     * The nearest-X row: a compact "Find nearest" opener plus icon-only quick buttons for the most
-     * common targets (bank, bank-and-back); the full-width button pulled attention away from the
-     * search box above, the section's primary control.
-     */
+    /** A menu for all amenities and a shortcut for the ordinary bank trip. */
     private JPanel buildNearestRow() {
         var row = row(4);
         pad(row, 4, 0, 0, 0);
@@ -237,34 +233,34 @@ final class DestinationSearchView extends JPanel {
         JButton menuButton = subtleButton(new JButton("Find nearest…"));
         menuButton.setHorizontalAlignment(SwingConstants.CENTER);
         menuButton.setToolTipText(sidebarText("nearest"));
-        menuButton.addActionListener(e -> showNearestMenu(menuButton));
+        var menu = nearestMenu();
+        menuButton.setComponentPopupMenu(menu);
+        menuButton.addActionListener(e -> menu.show(menuButton, 0, menuButton.getHeight()));
         row.add(menuButton);
 
-        var quick = panel(new FlowLayout(FlowLayout.LEADING, 4, 0), DARK_GRAY_COLOR);
-        for (var option : Destinations.NEAREST_OPTIONS) {
-            if (!option.id.equals("bank") && !option.id.equals("bank_round_trip")) continue;
-            JButton button = subtleButton(new JButton(destinationIcon(option.id)));
-            button.setToolTipText("Nearest " + option.label.toLowerCase(Locale.ROOT));
-            button.addActionListener(e -> runNearestOption(option));
-            quick.add(button);
-            if (option.id.equals("bank")) bankButton = button;
-        }
-        row.add(quick, BorderLayout.EAST);
-
+        updateBankButton(false);
+        bankButton.addActionListener(e -> runNearestOption(Destinations.parseNearest("bank")));
+        row.add(bankButton, BorderLayout.EAST);
         return fullWidth(row);
     }
 
     /**
      * Shows on the Bank quick button whether a click adds a stop: with a route under way (or a bank
      * trip that will resume one) the route resumes after the bank, so the icon carries a "+" badge
-     * and the tooltip says so. Bank (and back) keeps its look: it returns to where you are anyway.
+     * and the tooltip says so.
      * Called on every render; restyles only on a change. EDT.
      */
     void showBankStop(boolean addsStop) {
-        if (bankButton == null || addsStop == bankButtonAddsStop) return;
+        if (addsStop == bankButtonAddsStop) return;
+        updateBankButton(addsStop);
+    }
+
+    private void updateBankButton(boolean addsStop) {
         bankButtonAddsStop = addsStop;
         bankButton.setIcon(bankButtonIcon(addsStop));
-        bankButton.setToolTipText(bankButtonTooltip(addsStop));
+        String label = bankButtonTooltip(addsStop);
+        bankButton.setToolTipText(label);
+        bankButton.getAccessibleContext().setAccessibleName(label);
     }
 
     static String bankButtonTooltip(boolean addsStop) {
@@ -277,7 +273,7 @@ final class DestinationSearchView extends JPanel {
         searchField.setText("");
     }
 
-    private void showNearestMenu(JComponent anchor) {
+    private JPopupMenu nearestMenu() {
         var menu = darkMenu();
         for (var option : Destinations.NEAREST_OPTIONS) {
             var item = new JMenuItem(option.label, destinationIcon(option.id));
@@ -286,15 +282,15 @@ final class DestinationSearchView extends JPanel {
             item.addActionListener(e -> runNearestOption(option));
             menu.add(item);
         }
-        menu.show(anchor, 0, anchor.getHeight());
+        return menu;
     }
 
     /** The cached name-search index; (re)built only once the transport data is available. */
     private List<Entry> index() {
-        List<Entry> cached = index;
-        if (cached != null) return cached;
-        List<Entry> built = Destinations.searchable(plugin.getTransports());
-        if (plugin.getTransports() != null) index = built;
+        if (index != null) return index;
+        var transports = plugin.getTransports();
+        List<Entry> built = Destinations.searchable(transports);
+        if (transports != null) index = built;
         return built;
     }
 
@@ -409,7 +405,11 @@ final class DestinationSearchView extends JPanel {
             favoritePositionInput.requestFocusInWindow();
             return;
         }
-        plugin.addFavoriteDestination(label, position);
+        if (!plugin.tryAddFavoriteDestination(label, position)) {
+            favoriteInputError(sidebarText("favoriteLimit", ChoiceStore.FAVORITES_LIMIT));
+            favoriteLabelInput.requestFocusInWindow();
+            return;
+        }
         favoriteEditor.setVisible(false);
         if (popup.isVisible()) renderResults();
     }

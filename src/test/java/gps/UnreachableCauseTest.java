@@ -106,7 +106,7 @@ public class UnreachableCauseTest
 	{
 		CountDownLatch latch = new CountDownLatch(1);
 		AtomicReference<List<RouteOption>> out = new AtomicReference<>();
-		service.generate(LUMBRIDGE, Set.of(target), Set.of(), mode, 10, 3, false, 0,
+		service.generate(LUMBRIDGE, Set.of(target), Set.of(), mode, 10, 3, WorldPointUtil.UNDEFINED, 0,
 			(routes, catalog, unavailable, done) ->
 			{
 				if (done)

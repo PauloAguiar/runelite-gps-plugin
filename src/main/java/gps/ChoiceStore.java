@@ -110,19 +110,11 @@ import static gps.AlternativeRoutesMode.*;
         }
     }
 
-    void saveSearchHistory(List<Destinations.Entry> history) {
-        put(CONFIG_KEY_SEARCH_HISTORY, SearchHistory.serialize(history));
+    void saveDestinations(String key, List<Destinations.Entry> entries) {
+        put(key, SearchHistory.serialize(entries));
     }
 
-    List<Destinations.Entry> loadSearchHistory() {
-        return SearchHistory.deserialize(get(CONFIG_KEY_SEARCH_HISTORY));
-    }
-
-    void saveFavorites(List<Destinations.Entry> favorites) {
-        put(CONFIG_KEY_FAVORITES, SearchHistory.serialize(favorites));
-    }
-
-    List<Destinations.Entry> loadFavorites() {
-        return SearchHistory.deserialize(get(CONFIG_KEY_FAVORITES), FAVORITES_LIMIT);
+    List<Destinations.Entry> loadDestinations(String key, int limit) {
+        return SearchHistory.deserialize(get(key), limit);
     }
 }

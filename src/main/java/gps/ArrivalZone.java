@@ -21,7 +21,6 @@ final class ArrivalZone {
         final int end;
         final int radius;
         final Set<Integer> zone;
-
     }
 
     private final Supplier<CollisionMap> map;
@@ -49,30 +48,15 @@ final class ArrivalZone {
      * within {@code seaReachedDistance} of it (the zone floods over walkable tiles and the ocean
      * is sealed, so a water pin's zone is empty and on-foot arrival can never fire at sea; a hull
      * is several tiles of entity and moors off the mark, hence the wider, configurable distance).
-     * Guards: a round trip only completes once its turnaround has been reached (the zone centres
-     * on home, so it would otherwise fire at departure); while a round trip is wanted but no
-     * round-trip route is displayed (regenerating) arrival is suspended rather than measured
-     * against the outbound fallback path; an unreachable one-way target never completes.
+     * The destination controller handles the outbound leg of a round trip separately.
      */
     static boolean arrived(int location, Set<Integer> zone, Set<Integer> targets, IntPredicate sailable,
-        int seaReachedDistance, RouteOption displayed, boolean roundTripWanted, int progress, boolean unreachable) {
-        boolean inZone = !zone.isEmpty() && zone.contains(location);
-        if (!inZone) {
-            for (int target : targets) {
-                if (sailable.test(target) && WorldPointUtil.distanceBetween(location, target) <= seaReachedDistance) {
-                    inZone = true;
-                    break;
-                }
-            }
-        }
-        if (!inZone) return false;
-        boolean roundTrip = displayed != null && displayed.isRoundTrip();
-        if (roundTripWanted && !roundTrip) return false;
-        if (roundTrip) {
-            int turnaround = displayed.getTurnaroundIndex();
-            return turnaround < 0 || progress >= turnaround - 2;
-        }
-        return !unreachable;
+        int seaReachedDistance, boolean unreachable) {
+        if (unreachable) return false;
+        if (zone.contains(location)) return true;
+        for (int target : targets)
+            if (sailable.test(target) && WorldPointUtil.distanceBetween(location, target) <= seaReachedDistance) return true;
+        return false;
     }
 
     /**

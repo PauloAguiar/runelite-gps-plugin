@@ -128,39 +128,22 @@ final class RouteDirections {
 
             Transport object = findObjectTransport(plugin, from, to);
             ClosedDoors.Door door = object == null ? ClosedDoors.doorBetween(from.getPackedPosition(), to.getPackedPosition()) : null;
-            if (object != null) {
-                // Any transport with menu-style object info becomes its own step: climbs
-                // ("Climb-up Staircase"), agility shortcuts ("Walk-across Log balance"),
-                // mapped doors ("Open Door" — flagged so the door progress gate applies), ...
-                flushWalk(steps, walk, legStart, i - 1);
-                walk = 0;
-                String text = objectText(object) + fareLabel(plugin.getPathfinderConfig().effectiveCoinFare(object));
-                boolean isDoor = isDoorway(object);
-                // Advisory note from the transport data ("fire arrow needed", "can fail") — the
-                // route is offered regardless; the player just gets told what to expect.
-                if (object.getNote() != null) text += " — " + object.getNote();
-                // Doors carry the door flag (closed-state gated); every other object transport
-                // (climbs, agility shortcuts, tunnels) is an obstacle the player must click to
-                // cross, so the path beyond it is blocked until used.
-                steps.add(new Step(text, i - 1, i, Math.max(1, object.getDuration()), isDoor ? StepKind.DOOR : StepKind.OBSTACLE));
-                legStart = i;
+            if (object == null && door == null) {
+                // Cap unknown connectors so their coordinate distance cannot inflate a walking leg.
+                walk += Math.min(distanceBetween(from.getPackedPosition(), to.getPackedPosition()), 10);
+                continue;
             }
-            else if (door != null) {
-                // A doorway splits the walking leg: walk up to the door, open it, walk on. Whether
-                // it will actually be closed is live scene state the world overlay handles; as a
-                // step it is a stable landmark either way. Billed at the same cost the search
-                // charged for the crossing, so the step total and the card ETA agree.
-                flushWalk(steps, walk, legStart, i - 1);
-                walk = 0;
+            flushWalk(steps, walk, legStart, i - 1);
+            walk = 0;
+            legStart = i;
+            if (object == null) {
                 steps.add(new Step("Open " + door.name, i - 1, i, ClosedDoors.COST_TICKS, StepKind.DOOR));
-                legStart = i;
             }
             else {
-                // Plain walking, or a small connector (shortcut, dungeon entrance). Cap the
-                // contribution so an unrecognised transport edge can never inflate the leg with its
-                // coordinate distance.
-                int distance = distanceBetween(from.getPackedPosition(), to.getPackedPosition());
-                walk += Math.min(distance, 10);
+                String text = objectText(object) + fareLabel(plugin.getPathfinderConfig().effectiveCoinFare(object));
+                if (object.getNote() != null) text += " — " + object.getNote();
+                StepKind kind = isDoorway(object) ? StepKind.DOOR : StepKind.OBSTACLE;
+                steps.add(new Step(text, i - 1, i, Math.max(1, object.getDuration()), kind));
             }
         }
         if (walk > 0) {
@@ -242,7 +225,7 @@ final class RouteDirections {
      * the arrow is absent (older data), the leg stays one step.
      */
     private static void addSailingSteps(List<Step> steps, TeleportMethod method, int duration, int i) {
-        String label = method.getDisplayInfo() == null ? "" : method.getDisplayInfo();
+        String label = Objects.toString(method.getDisplayInfo(), "");
         String trimmed = label.startsWith("Sailing: ") ? label.substring(9) : label;
         String origin;
         String destination;
@@ -276,15 +259,15 @@ final class RouteDirections {
     static String methodText(TeleportMethod method) {
         String info = method.getDisplayInfo();
         if (HostedHouse.ENTER.equals(info) || method.getType() == TELEPORTATION_PORTAL && info != null && info.startsWith(HostedHouse.LEAVE)) return info;
-        if (FAIRY_RING.equals(method.getType()) && method.getDisplayInfo() != null)
+        if (FAIRY_RING.equals(method.getType()) && info != null)
             // The mushroom renders via the JVM's system-font fallback (verified in-game on
             // Windows, monochrome); if other platforms report missing-glyph boxes, drop it.
-            return "🍄 Fairy ring to " + fairyRingLabel(method.getDisplayInfo());
+            return "🍄 Fairy ring to " + fairyRingLabel(info);
         // Network methods (balloons, minecarts, mountain guides, ...) phrase themselves as
         // "<Vehicle> to X" — their bare data label is a destination, so "Use Varrock" read as
         // nonsense. Everything else keeps "Use X".
         String routeLabel = method.routeLabel();
-        return routeLabel.equals(method.label()) ? "Use " + method.label() : routeLabel;
+        return routeLabel.equals(method.label()) ? "Use " + routeLabel : routeLabel;
     }
 
     private static String fairyRingLabel(String displayInfo) {
@@ -383,8 +366,8 @@ final class RouteDirections {
             for (int staffId : staves) {
                 for (var item : bank) {
                     if (item.getId() == staffId && item.getQuantity() > 0) {
-                        String name = plugin.getClient().getItemDefinition(staffId).getName();
-                        if (name != null && !name.isEmpty() && !"null".equals(name)) return name;
+                        String name = itemName(plugin, staffId);
+                        if (name != null) return name;
                     }
                 }
             }
@@ -427,14 +410,20 @@ final class RouteDirections {
                 return pickups.get(COINS) + " gp — " + label + " fare";
             List<String> names = new ArrayList<>();
             pickups.forEach((id, quantity) -> {
-                String name = plugin.getClient().getItemDefinition(id).getName();
-                if (name != null && !name.isEmpty() && !"null".equals(name))
-                    names.add(quantity > 1 ? name + " (" + quantity + ")" : name);
+                String name = itemName(plugin, id);
+                if (name != null) names.add(quantity > 1 ? name + " (" + quantity + ")" : name);
             });
             if (!names.isEmpty()) return String.join(", ", names) + " — " + label;
         }
         return null;
     }
+
+    private static String itemName(ShortestPathPlugin plugin, int id) {
+        String name = plugin.getClient().getItemDefinition(id).getName();
+        return name == null || name.isEmpty() || "null".equals(name) ? null : name;
+    }
+
+    static String formatTicks(double ticks) { return formatDuration((int) Math.ceil(ticks * SECONDS_PER_TICK)); }
 
     /** Seconds as "59s" or "1m 5s". */
     static String formatDuration(int seconds) {
@@ -454,10 +443,7 @@ final class RouteDirections {
      */
     static boolean isDoorway(Transport transport) {
         String text = objectText(transport);
-        int origin = transport.getOrigin();
-        int destination = transport.getDestination();
-        return text != null && text.startsWith("Open ") && unpackWorldPlane(origin) == unpackWorldPlane(destination)
-            && distanceBetween2D(origin, destination) <= 2;
+        return text != null && text.startsWith("Open ") && distanceBetween(transport.getOrigin(), transport.getDestination()) <= 2;
     }
 
     static String objectText(Transport transport) {

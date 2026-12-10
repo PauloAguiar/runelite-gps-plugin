@@ -18,35 +18,30 @@ final class EdgeTransports {
     static Set<Transport> forEdge(PathfinderConfig config, PathStep current, PathStep next) {
         if (current == null || next == null) return Set.of();
         boolean bankVisited = current.isBankVisited() || next.isBankVisited();
+        int origin = current.getPackedPosition();
         int landing = next.getPackedPosition();
         Set<Transport> stepTransports = new HashSet<>();
-        for (var transport : config.getTransportsPacked(bankVisited)
-            .getOrDefault(current.getPackedPosition(), TransportAvailability.EMPTY_TRANSPORTS)) {
-            if (transport.getDestination() == landing) stepTransports.add(transport);
-        }
-        for (var transport : config.getUsableTeleports(bankVisited)) {
-            if (transport.getDestination() == landing) stepTransports.add(transport);
-        }
+        collectLandings(config.getTransportsPacked(bankVisited).getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS), landing, stepTransports);
+        collectLandings(config.getUsableTeleports(bankVisited), landing, stepTransports);
         Set<TransportType> localTypes = EnumSet.noneOf(TransportType.class);
         for (var t : stepTransports) {
             if (t.getOrigin() != Transport.UNDEFINED_ORIGIN && t.getType() != null) localTypes.add(t.getType());
         }
-        int edgeDistance = WorldPointUtil.distanceBetween2D(current.getPackedPosition(), next.getPackedPosition());
-        boolean samePlane = WorldPointUtil.unpackWorldPlane(current.getPackedPosition())
-            == WorldPointUtil.unpackWorldPlane(next.getPackedPosition());
+        int edgeDistance = WorldPointUtil.distanceBetween2D(origin, landing);
+        boolean adjacent = WorldPointUtil.distanceBetween(origin, landing) <= 1;
         stepTransports.removeIf(t -> {
-            if (t.getOrigin() != Transport.UNDEFINED_ORIGIN || t.getType() == null) {
-                return false; // local transports stay
-            }
-            if (samePlane && edgeDistance <= 1) {
-                return true; // a walking step across a teleport's landing tile
-            }
+            if (t.getOrigin() != Transport.UNDEFINED_ORIGIN || t.getType() == null) return false;
+            if (adjacent) return true;
             TransportType sharedType = t.getType().sharesDestinationsWith();
             if (sharedType == null) return false;
             return localTypes.contains(sharedType)
                 || (sharedType.getRadiusThreshold() != null && edgeDistance <= sharedType.getRadiusThreshold());
         });
         return stepTransports;
+    }
+
+    private static void collectLandings(Transport[] rows, int landing, Set<Transport> matches) {
+        for (var row : rows) if (row.getDestination() == landing) matches.add(row);
     }
 
     /**
@@ -96,10 +91,9 @@ final class EdgeTransports {
     /** The route's method riding the edge between the two steps, or null when the edge is walking. */
     private static TeleportMethod methodOf(RouteOption route, PathStep current, PathStep next) {
         List<PathStep> path = route.getPath();
-        List<Integer> edges = route.getMethodEdgeIndexes();
-        for (int m = 0; m < edges.size() && m < route.getMethods().size(); m++) {
-            int edge = edges.get(m);
-            if (edge > 0 && edge < path.size() && path.get(edge).getPackedPosition() == next.getPackedPosition()
+        for (int m = 0; m < route.getMethods().size(); m++) {
+            int edge = route.methodEdgeAt(m);
+            if (edge >= 0 && path.get(edge).getPackedPosition() == next.getPackedPosition()
                 && path.get(edge - 1).getPackedPosition() == current.getPackedPosition())
                 return route.getMethods().get(m);
         }

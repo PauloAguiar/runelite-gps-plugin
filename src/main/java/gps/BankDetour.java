@@ -16,12 +16,14 @@ final class BankDetour {
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE) static final class Route {
         final Set<Integer> targets;
         final String source, placeName;
-        final boolean roundTrip;
+        Route next;
+        final int returnTile;
+        final boolean returning;
         final int marker;
 
         /** The route for a destination, or null when none is set. */
-        static Route of(Set<Integer> targets, String source, String placeName, boolean roundTrip, int marker) {
-            return targets == null || targets.isEmpty() ? null : new Route(Set.copyOf(targets), source, placeName, roundTrip, marker);
+        static Route of(Set<Integer> targets, String source, String placeName, int returnTile, boolean returning, int marker) {
+            return targets == null || targets.isEmpty() ? null : new Route(Set.copyOf(targets), source, placeName, returnTile, returning, marker);
         }
     }
 
@@ -56,6 +58,7 @@ final class BankDetour {
         if (pending != null) {
             String then = pending.placeName;
             if (then == null) then = pending.source == null ? "your route" : "the route set by " + pending.source;
+            if ("return to start".equals(source)) return "Back to your starting spot, then " + then;
             if (!isBankSource(source)) return "Stop at " + source + ", then " + then;
             if (placeName != null) return placeName + (roundTrip ? " and back, then " : ", then ") + then;
             return (roundTrip ? "Bank and back, then " : "Bank stop, then ") + then;

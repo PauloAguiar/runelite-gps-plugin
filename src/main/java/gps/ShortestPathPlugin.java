@@ -286,13 +286,16 @@ public class ShortestPathPlugin extends Plugin {
      * (see ArrivalZone). Standing on any of these tiles completes the journey; the debug overlay
      * renders exactly this set.
      */
-    public Set<Integer> getArrivalTiles() { return arrivalZone.tiles(getDisplayPath(), config.reachedDistance()); }
+    public Set<Integer> getArrivalTiles() {
+        int radius = config.reachedDistance();
+        return destination.isReturning() ? destination.returnArrivalTiles(radius) : arrivalZone.tiles(getDisplayPath(), radius);
+    }
 
     /** Whether the player has arrived (see ArrivalZone.arrived): the zone, or moored near a sea target. */
     private boolean hasArrived(int currentLocation) {
+        if (destination.isReturning()) return getArrivalTiles().contains(currentLocation);
         return ArrivalZone.arrived(currentLocation, getArrivalTiles(), destination.targets(), SailingSea::isSailable,
-            config.seaReachedDistance(), getDisplayedRoute(), destination.isRoundTrip(), displayedRouteProgress(),
-            isPathUnreachable());
+            config.seaReachedDistance(), isPathUnreachable());
     }
 
     /**
@@ -439,7 +442,7 @@ public class ShortestPathPlugin extends Plugin {
         // character's snapshots are restored at the next login.
         if (GameState.LOGIN_SCREEN.equals(event.getGameState()) && pathfinderConfig != null) {
             bankSnapshots.forget();
-            destination.cancelPacking();
+            destination.forgetCharacterTrip();
             spiritTrees.reset();
             fossilTravel.reset();
             pathfinderConfig.setFossilUnlocks(0);
@@ -504,7 +507,7 @@ public class ShortestPathPlugin extends Plugin {
             pohDetection.reset();
             spiritTrees.reset();
             bankSnapshots.forget();
-            destination.cancelPacking();
+            destination.forgetCharacterTrip();
             boatBannerService.reset();
             boolean loggedIn = client.getGameState() == GameState.LOGGED_IN;
             if (loggedIn) {
@@ -620,6 +623,7 @@ public class ShortestPathPlugin extends Plugin {
     private boolean trackJourneyAndArrival(Player localPlayer, int currentLocation) {
         // The journey clock starts on the first move or animation after arming (JourneyTracker).
         journey.tick(currentLocation, localPlayer.getAnimation() != -1, System.currentTimeMillis());
+        if (destination.isRoundTrip()) return destination.startReturnIfAtStop(currentLocation, getDisplayedRoute());
         if (!hasArrived(currentLocation)) return false;
         if (!destination.packingList().isEmpty()) return true; // Resume when the player finishes at the bank.
         long elapsed = journey.elapsedMillis(System.currentTimeMillis());
@@ -677,8 +681,7 @@ public class ShortestPathPlugin extends Plugin {
     private void syncBank(ItemContainer container) {
         if (bankSnapshots == null || !bankSnapshots.bankOpened(container, BankSnapshotService.isOpen(client))) return;
         refreshTravelOptions();
-        // An open bank may be the halfway point of an active round trip.
-        if (!destination.isRoundTrip()) recomputeAlternatives();
+        recomputeAlternatives();
     }
 
     @Subscribe public void onScriptPreFired(ScriptPreFired event) {
@@ -700,11 +703,10 @@ public class ShortestPathPlugin extends Plugin {
         }
         // Bank closed: one regeneration per bank session, so items withdrawn or deposited are
         // reflected in the method availability (and the catalog counts) — recomputing on every
-        // in-bank container change would run a generation per deposit. NOT during a round trip:
-        // banking mid-trip is the whole point, and regenerating would discard the way back.
+        // in-bank container change would run a generation per deposit.
         if (event.getGroupId() == InterfaceID.BANKMAIN) {
             if (!destination.packingList().isEmpty() && !bankSnapshots.needsOpenRead()) destination.arrived();
-            else if (bankSnapshots.isKnown() && !destination.isRoundTrip()) recomputeAlternatives();
+            else if (bankSnapshots.isKnown()) recomputeAlternatives();
             bankSnapshots.bankClosed();
         }
     }
@@ -951,7 +953,7 @@ public class ShortestPathPlugin extends Plugin {
         if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
     }
 
-    /** The panel's "Bank" and "Bank (and back)" quick buttons, and their hotkeys. */
+    /** Bank trips from the sidebar or their configured hotkeys. */
     public void goToNearestBank(boolean roundTrip) { destination.goToNearestBank(roundTrip, null); }
 
     /** Another plugin's new destination replaces a bank trip (see PluginMessageBridge). */
@@ -1160,8 +1162,7 @@ public class ShortestPathPlugin extends Plugin {
 
     private void refreshTravelNetwork() {
         pathfinderConfig.refresh();
-        if (destination.isRoundTrip()) routes.availabilityChanged();
-        else routes.recompute();
+        routes.recompute();
     }
 
     public boolean isPohScanned() { return pohDetection != null && pohDetection.isScanned(); }
@@ -1386,8 +1387,10 @@ public class ShortestPathPlugin extends Plugin {
 
     /** Saves a favourite position; a favourite with the same label is replaced. */
     public void addFavoriteDestination(String label, int packedPosition) {
-        searchMemory.addFavorite(label, packedPosition);
+        tryAddFavoriteDestination(label, packedPosition);
     }
+
+    boolean tryAddFavoriteDestination(String label, int packedPosition) { return searchMemory.addFavorite(label, packedPosition); }
 
     public void removeFavoriteDestination(Destinations.Entry favorite) { searchMemory.removeFavorite(favorite); }
 
@@ -1468,8 +1471,8 @@ public class ShortestPathPlugin extends Plugin {
 
     ShortestPathPanel panel() { return altPanel; }
 
-    /** Whether the current destination is a round trip (out and back), carried into every generation for it. */
-    boolean isRoundTripWanted() { return destination.isRoundTrip(); }
+    /** The original starting tile while on the outbound leg, or UNDEFINED for a one-way generation. */
+    int roundTripReturnTile() { return destination.returnTile(); }
 
     PohDetectionService pohDetection() { return pohDetection; }
 
