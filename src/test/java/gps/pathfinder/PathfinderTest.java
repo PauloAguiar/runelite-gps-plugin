@@ -102,6 +102,10 @@ public class PathfinderTest
 		setupEquipment(seal);
 		pathfinderConfig.refresh();
 		assertFalse(lunarInteraction(booth, true, 3843));
+		Pathfinder fallback = runPathfinder(booth, dock);
+		assertEquals(dock, lastTile(fallback));
+		assertTrue(usedTransportWithDisplayInfo(fallback, TransportType.SHIP, "Pirates' Cove"));
+		assertTrue(usedTransportWithDisplayInfo(fallback, TransportType.BOAT, "Rellekka"));
 		PathfinderConfig owned = pathfinderConfig;
 		pathfinderConfig = owned.copyForPlanning();
 		pathfinderConfig.refresh();
