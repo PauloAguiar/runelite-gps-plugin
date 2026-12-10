@@ -129,7 +129,7 @@ final class PanelWidgets {
     }
 
     /** Left-aligns a component and lets it stretch to the full width at its preferred height. */
-    static JComponent fullWidth(JComponent component) {
+    static <T extends JComponent> T fullWidth(T component) {
         component.setAlignmentX(Component.LEFT_ALIGNMENT);
         component.setMaximumSize(new Dimension(Integer.MAX_VALUE, component.getPreferredSize().height));
         return component;
@@ -244,7 +244,7 @@ final class PanelWidgets {
      * {@code headline} styles the title like the panel's top-level section headers (bold, brand
      * orange), used by the "Travel options" section that groups the others.
      */
-    static JPanel sectionShell(String title, String tooltip, boolean expanded, Runnable toggle,
+    static JPanel sectionShell(JLabel titleLabel, String tooltip, boolean expanded, Runnable toggle,
         String stateText, Color stateColor, boolean headline, Runnable afterToggle) {
         var section = new JPanel();
         section.setLayout(new BoxLayout(section, BoxLayout.Y_AXIS));
@@ -257,7 +257,6 @@ final class PanelWidgets {
         titleRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         titleRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         titleRow.add(control(new JLabel(expanded ? RouteIcons.CHEVRON_DOWN : RouteIcons.CHEVRON_RIGHT)), BorderLayout.WEST);
-        var titleLabel = new JLabel(title);
         if (headline) {
             titleLabel.setFont(FontManager.getRunescapeBoldFont());
             titleLabel.setForeground(ColorScheme.BRAND_ORANGE);

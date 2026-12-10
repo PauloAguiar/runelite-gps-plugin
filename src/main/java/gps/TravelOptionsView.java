@@ -99,7 +99,7 @@ final class TravelOptionsView extends JPanel {
 
     private JPanel section() {
         List<TeleportMethod> methods = catalog.catalog();
-        JPanel section = sectionShell("Travel options",
+        JPanel section = sectionShell(new JLabel("Travel options"),
             "Everything routing may use: your house, wilderness policy, bank, balloons and the travel methods",
             expanded, this::toggle,
             methods.isEmpty() ? "" : catalog.enabledCount() + "/" + methods.size(),

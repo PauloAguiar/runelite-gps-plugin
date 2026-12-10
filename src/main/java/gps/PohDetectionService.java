@@ -1,5 +1,6 @@
 package gps;
 
+import com.google.common.collect.ImmutableListMultimap;
 import java.util.*;
 import java.util.function.*;
 import lombok.Getter;
@@ -131,23 +132,23 @@ import net.runelite.client.config.*;
 
     PohScanner.Detected detected() { return detected; }
 
-    /** The furniture the last scan recognised, as display names (empty until scanned). */
-    List<String> detectedNames() {
+    /** Exact detected names grouped by their furniture sprite, in the same order as the scan list. */
+    ImmutableListMultimap<String, String> furnitureGroups() {
         PohScanner.Detected found = detected;
-        if (found == null) return List.of();
-        List<String> names = new ArrayList<>();
-        if (found.jewelleryBox != JewelleryBoxTier.NONE) names.add(found.jewelleryBox + " jewellery box");
-        if (found.fairyRing) names.add("Fairy ring");
-        if (found.spiritTree) names.add("Spirit tree");
-        if (found.obelisk) names.add("Obelisk");
-        for (PohMount mount : found.mounts) names.add(mount.label);
-        List<String> portals = new ArrayList<>();
-        for (int id : found.portals) portals.add(portalNames.get().getOrDefault(id, "Portal " + id));
-        Collections.sort(portals);
-        names.addAll(portals);
-        if (found.nexus) names.add("Portal nexus");
-        return names;
+        if (found == null) return ImmutableListMultimap.of();
+        var groups = ImmutableListMultimap.<String, String>builder();
+        if (found.jewelleryBox != JewelleryBoxTier.NONE) groups.put("jewellery_box", found.jewelleryBox + " jewellery box");
+        if (found.fairyRing) groups.put("fairy_ring", "Fairy ring");
+        if (found.spiritTree) groups.put("spirit_tree", "Spirit tree");
+        if (found.obelisk) groups.put("obelisk", "Obelisk");
+        for (PohMount mount : found.mounts) groups.put("mounted_glory", mount.label);
+        found.portals.stream().map(id -> portalNames.get().getOrDefault(id, "Portal " + id)).sorted()
+            .forEach(name -> groups.put("portal_chamber", name));
+        if (found.nexus) groups.put("portal_chamber", "Portal nexus");
+        return groups.build();
     }
+
+    List<String> detectedNames() { return furnitureGroups().values().asList(); }
 
     /** The portal chamber portals the last scan saw, by object id (empty until scanned). */
     Set<Integer> builtPortals() {

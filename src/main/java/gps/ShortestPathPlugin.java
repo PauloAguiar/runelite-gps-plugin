@@ -1,5 +1,6 @@
 package gps;
 
+import com.google.common.collect.ImmutableListMultimap;
 import com.google.gson.*;
 import com.google.inject.*;
 import gps.leagues.*;
@@ -1155,6 +1156,10 @@ public class ShortestPathPlugin extends Plugin {
     boolean hasConfirmedHouse() { return pohDetection != null && pohDetection.isConfirmed(); }
 
     String houseRescanMessage() { return pohDetection == null ? null : pohDetection.rescanMessage(); }
+
+    ImmutableListMultimap<String, String> detectedFurnitureGroups() {
+        return pohDetection == null ? ImmutableListMultimap.of() : pohDetection.furnitureGroups();
+    }
 
     /** The furniture the last house scan recognised, as display names (empty until scanned). */
     public List<String> getDetectedPohFurniture() {

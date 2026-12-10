@@ -1,9 +1,11 @@
 package gps;
 
+import com.google.common.collect.ImmutableListMultimap;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.nio.charset.StandardCharsets;
@@ -21,7 +23,8 @@ import java.util.regex.Pattern;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
+import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -39,6 +42,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -126,7 +130,7 @@ public class ConfigSectionsViewTest
 			String preview = TestConfigKeys.item("pohSmartDetect").name();
 			assertNotNull(label(house, "Rimmington"));
 			assertNull(button(house, preview));
-			assertNull(find(house, JComboBox.class, box -> true));
+			assertNull(button(house, "Ornate"));
 			assertEquals("One house icon on the compact panel", 1, houseIconCount(house));
 			assertNotNull(label(house, "House not scanned yet"));
 			assertNotNull(label(house, "exit portal"));
@@ -155,6 +159,8 @@ public class ConfigSectionsViewTest
 			when(plugin.getGpsConfig()).thenReturn(houseOff);
 			house = view.sections().get(0);
 			assertFalse(button(house, TestConfigKeys.item("useTeleportationPortalsPoh").name()).isEnabled());
+			assertTrue(button(house, "None").isSelected());
+			for (JewelleryBoxTier value : JewelleryBoxTier.values()) assertFalse(button(house, value.toString()).isEnabled());
 			assertTrue("Disabling house routes still allows a rescan", button(house, "Rescan my house").isEnabled());
 		});
 	}
@@ -173,15 +179,35 @@ public class ConfigSectionsViewTest
 			press(label(house, "Route settings").getParent());
 			house = view.sections().get(0);
 			Container mounts = label(house, "Mounted teleports").getParent();
-			assertNotNull(label(mounts, "0 of 4"));
+			assertNotNull(label(mounts, "0/4"));
 			assertNull(button(house, glory));
-			JComboBox<?> box = find(house, JComboBox.class, b -> b.getSelectedItem() == JewelleryBoxTier.ORNATE);
-			assertNotNull(box);
-			house.setSize(200, house.getPreferredSize().height);
-			layoutTree(house);
-			assertTrue("The full tier fits alongside the drop-down arrow", box.getWidth() >= box.getPreferredSize().width);
-			box.setSelectedItem(JewelleryBoxTier.FANCY);
-			verify(plugin).setPanelConfig("pohJewelleryBoxTier", JewelleryBoxTier.FANCY);
+			AbstractButton ornate = button(house, "Ornate");
+			assertTrue(ornate.isSelected());
+			verify(plugin, never()).setPanelConfig(eq("pohJewelleryBoxTier"), any());
+			Container tiers = ornate.getParent();
+			tiers.setSize(177, tiers.getPreferredSize().height);
+			tiers.doLayout();
+			for (JewelleryBoxTier value : JewelleryBoxTier.values())
+			{
+				AbstractButton choice = button(tiers, value.toString());
+				assertTrue(choice instanceof JToggleButton);
+				int available = choice.getWidth() - choice.getInsets().left - choice.getInsets().right;
+				assertTrue(value + " only fits " + available + " pixels",
+					available >= choice.getFontMetrics(choice.getFont()).stringWidth(choice.getText()));
+				assertTrue(choice.isFocusable() && choice.isFocusPainted());
+				assertTrue(choice.getAccessibleContext().getAccessibleName().contains(value.toString()));
+				for (String key : List.of("pressed SPACE", "released SPACE"))
+				{
+					var action = choice.getActionMap().get(choice.getInputMap().get(KeyStroke.getKeyStroke(key)));
+					assertNotNull(key, action);
+					action.actionPerformed(new ActionEvent(choice, ActionEvent.ACTION_PERFORMED, key));
+				}
+				verify(plugin).setPanelConfig("pohJewelleryBoxTier", value);
+				for (Component component : tiers.getComponents())
+				{
+					assertEquals(component == choice, ((AbstractButton) component).isSelected());
+				}
+			}
 			press(mounts);
 			house = view.sections().get(0);
 			for (PohMount mount : PohMount.values())
@@ -193,7 +219,7 @@ public class ConfigSectionsViewTest
 			}
 			when(plugin.configValue(PohMount.GLORY.key, Boolean.class)).thenReturn(true);
 			house = view.sections().get(0);
-			assertNotNull(label(label(house, "Mounted teleports").getParent(), "1 of 4"));
+			assertNotNull(label(label(house, "Mounted teleports").getParent(), "1/4"));
 			view.collapse();
 			press(view.sections().get(0).getComponent(0));
 			assertNull(button(view.sections().get(0), glory));
@@ -208,6 +234,7 @@ public class ConfigSectionsViewTest
 		when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
 		when(plugin.getHouseLocationName()).thenReturn("Rimmington");
 		when(plugin.nexusDestinations()).thenReturn(null);
+		when(plugin.detectedFurnitureGroups()).thenReturn(ImmutableListMultimap.of());
 		when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
 		return plugin;
 	}
@@ -242,7 +269,8 @@ public class ConfigSectionsViewTest
 			ShortestPathPlugin plugin = housePlugin();
 			when(plugin.hasConfirmedHouse()).thenReturn(true);
 			when(plugin.isPohScanned()).thenReturn(true);
-			when(plugin.getDetectedPohFurniture()).thenReturn(List.of("Ornate jewellery box", "Kharyrll Portal"));
+			var furnitureIcons = ImmutableListMultimap.of("jewellery_box", "Ornate jewellery box", "portal_chamber", "Kharyrll Portal");
+			when(plugin.detectedFurnitureGroups()).thenReturn(furnitureIcons);
 			List<String> installed = List.of("Kourend Castle", "Lumbridge", "Marim", "Ape Atoll Dungeon", "Annakarl",
 				"Varrock", "Falador", "Camelot", "Ardougne", "Arceuus Library", "Draynor Manor", "Waterbirth Island");
 			when(plugin.nexusDestinations()).thenReturn(installed);
@@ -256,6 +284,13 @@ public class ConfigSectionsViewTest
 			assertNull(label(house, "Grand Exchange"));
 			Container furniture = label(house, "Last house scan").getParent();
 			assertNotNull(label(furniture, "2 found"));
+			for (String name : furnitureIcons.values())
+			{
+				JLabel sprite = find(house, JLabel.class, l -> name.equals(l.getToolTipText()));
+				assertNotNull(sprite);
+				assertNotNull(sprite.getIcon());
+				assertEquals(name, sprite.getAccessibleContext().getAccessibleName());
+			}
 			press(furniture);
 			house = view.sections().get(0);
 			assertNotNull(label(house, "Ornate jewellery box"));
@@ -285,7 +320,7 @@ public class ConfigSectionsViewTest
 	}
 
 	@Test
-	public void routeSettingsExplainWhichFurnitureChoicesWouldBeReplaced() throws Exception
+	public void routeSettingsNameManualEditsWithoutRepeatingScanInstructions() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() ->
 		{
@@ -301,7 +336,7 @@ public class ConfigSectionsViewTest
 			press(settings);
 			house = view.sections().get(0);
 			assertNotNull(label(house, "Jewellery box, Digsite pendant"));
-			assertNotNull(label(house, "Rescanning replaces"));
+			assertNull(label(house, "replaces"));
 		});
 	}
 

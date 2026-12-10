@@ -175,7 +175,7 @@ public interface ShortestPathConfig extends Config {
         description = "Built in your house (75 Construction, 83 Farming)")
     default boolean usePohSpiritTree() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "useTeleportationPortalsPoh", name = "Teleport portals & nexus",
+    @ConfigItem(hidden = true, keyName = "useTeleportationPortalsPoh", name = "Portals & nexus",
         description = "Portal chamber and portal nexus destinations in your house")
     default boolean useTeleportationPortalsPoh() { return true; }
 

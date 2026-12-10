@@ -145,6 +145,24 @@ public class PohDetectionServiceTest
 	}
 
 	@Test
+	public void confirmedFurnitureSharesCategoryIconsWithoutLosingIndividualNames()
+	{
+		PohDetectionService service = service();
+		when(configManager.getRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE))
+			.thenReturn("ORNATE,fairyRing,spiritTree,obelisk,mount:GLORY,mount:DIGSITE,portal:13616,portal:60790,nexus,confirmed");
+		assertTrue(service.furnitureGroups().isEmpty());
+		service.restore();
+		var groups = service.furnitureGroups();
+		assertEquals(List.of("jewellery_box", "fairy_ring", "spirit_tree", "obelisk", "mounted_glory", "portal_chamber"),
+			List.copyOf(groups.keySet()));
+		assertEquals(List.of("Ornate jewellery box"), groups.get("jewellery_box"));
+		assertEquals(List.of("Mounted amulet of glory", "Mounted digsite pendant"), groups.get("mounted_glory"));
+		assertEquals(List.of("Lumbridge Portal", "Trollheim Portal", "Portal nexus"), groups.get("portal_chamber"));
+		service.reset();
+		assertTrue(service.furnitureGroups().isEmpty());
+	}
+
+	@Test
 	public void panelReportsExplicitChoicesBeforeScanningAndDifferencesAfterwards() throws ReflectiveOperationException
 	{
 		PohDetectionService service = service();

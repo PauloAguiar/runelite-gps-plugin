@@ -193,7 +193,7 @@ final class MethodCatalogView {
         }
         // Same collapsible shell as the other Travel options sub-sections; the enabled count is
         // the state text.
-        JPanel section = sectionShell("Travel methods", enabled + " enabled (usable and included) · " + usable + " usable in this mode · "
+        JPanel section = sectionShell(new JLabel("Travel methods"), enabled + " enabled (usable and included) · " + usable + " usable in this mode · "
                 + included + " included in searches · " + catalog.size() + " total",
             expanded, () -> expanded = !expanded,
             enabled + "/" + catalog.size(), ColorScheme.LIGHT_GRAY_COLOR, false, rebuild);
