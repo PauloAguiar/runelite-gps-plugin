@@ -150,22 +150,32 @@ public class RouteListViewTest
 	}
 
 	@Test
-	public void otherRoutesShowElapsedTimesInOrderWhenTheSearchUsedPreferences() throws Exception
+	public void otherRoutesExpandInTimeOrderBeforeThePackingTip() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			var plugin = mock(ShortestPathPlugin.class);
-			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			var primary = costing(10);
 			var slower = costing(100);
 			var quicker = costing(70);
+			for (var route : List.of(primary, slower, quicker)) route.markUsableNow();
+			var packed = costing(5);
+			packed.markOncePacked();
 			var view = new RouteListView(plugin, (parent, method) -> { });
-			view.show(List.of(primary, slower, quicker), primary, false, true, Map.of());
-			visibleButton(view, "Other routes from here (2)").doClick(0);
+			view.show(List.of(primary, packed, slower, quicker), primary, false, true, Map.of());
 			var labels = new ArrayList<String>();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("Faster if packed"));
+			assertFalse(labels.contains("21s"));
+			assertFalse(labels.contains("30s"));
+			visibleButton(view, "Other routes from here (2)").doClick(0);
+			labels.clear();
 			collectLabels(view, labels);
 			assertTrue(labels.contains("21s"));
 			assertTrue(labels.indexOf("30s") > labels.indexOf("21s"));
+			assertTrue("Usable alternatives precede the packing tip", labels.indexOf("Faster if packed") > labels.indexOf("30s"));
 		});
 	}
 

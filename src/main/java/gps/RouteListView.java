@@ -93,7 +93,7 @@ final class RouteListView extends JPanel {
                 : route.fromHere(mode) ? "Other routes from here" : route.isOncePacked() ? "Once packed" : "Planning only";
             sections.put(section, group);
         }
-        for (String name : List.of(primaryTitle, "Faster if packed", "Other routes from here", "Once packed", "Planning only")) {
+        for (String name : List.of(primaryTitle, "Other routes from here", "Faster if packed", "Once packed", "Planning only")) {
             var members = sections.get(name);
             if (members.isEmpty()) continue;
             JPanel body = listPanel;
