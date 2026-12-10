@@ -55,7 +55,6 @@ Destinations and search index	gps/Destination.java
 Destinations and search index	gps/DestinationRequirements.java
 Destinations and search index	gps/DestinationController.java
 Destinations and search index	gps/SearchMatcher.java
-Destinations and search index	gps/SearchAliases.java
 Destinations and search index	gps/SearchHistory.java
 Destinations and search index	gps/SearchMemory.java
 Destinations and search index	gps/BankDetour.java
@@ -77,7 +76,6 @@ Alternative routes engine	gps/PendingTask.java
 Directions and in-game overlays	gps/RouteDirectionsOverlay.java
 Directions and in-game overlays	gps/PathTileOverlay.java
 Directions and in-game overlays	gps/PathMapOverlay.java
-Directions and in-game overlays	gps/PathMapTooltipOverlay.java
 Directions and in-game overlays	gps/PathMinimapOverlay.java
 Directions and in-game overlays	gps/MinimapClip.java
 Directions and in-game overlays	gps/WorldMapProjection.java

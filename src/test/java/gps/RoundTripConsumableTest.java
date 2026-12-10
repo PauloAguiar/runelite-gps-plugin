@@ -192,7 +192,7 @@ public class RoundTripConsumableTest
 		when(types.getIntValue(1)).thenReturn(563);
 		when(client.getVarbitValue(PathfinderConfig.RUNE_POUCH_RUNE_VARBITS[0])).thenReturn(1);
 		when(client.getVarbitValue(PathfinderConfig.RUNE_POUCH_AMOUNT_VARBITS[0])).thenReturn(2);
-		RoundTripItems items = new RoundTripItems(client, new Item[]{new Item(pouch, 1), new Item(11998, 1)});
+		RoundTripItems items = new RoundTripItems(client, new Item[]{new Item(pouch, 1), new Item(11998, 1)}, Map.of(), 100, Map.of());
 		PathStep spell = cast("AIR_RUNE=3&&FIRE_RUNE=1&&LAW_RUNE=1");
 		assertFalse(items.available(spell.getTransport(), false));
 		assertNull(items.spend(List.of(spell, spell), true));
@@ -210,6 +210,72 @@ public class RoundTripConsumableTest
 	private static long castCount(RouteOption route)
 	{
 		return route.getMethods().stream().filter(m -> m.getType() == TransportType.TELEPORTATION_SPELL).count();
+	}
+
+	@Test
+	public void eachShipCrossingSpendsItsFare() throws Exception
+	{
+		TypeOverrides.only(TransportType.SHIP);
+		int sarim = WorldPointUtil.packWorldPoint(3029, 3217, 0);
+		int musa = WorldPointUtil.packWorldPoint(2956, 3146, 0);
+		when(bag.getItems()).thenReturn(new Item[]{new Item(995, 30)});
+		assertTrue("Only the outward crossing is funded", planLoops(sarim, musa, OWNED_INVENTORY).isEmpty());
+		when(bag.getItems()).thenReturn(new Item[]{new Item(995, 60)});
+		var route = loops(sarim, musa, OWNED_INVENTORY).get(0);
+		assertEquals(60, route.getPath().stream().mapToInt(step -> live.effectiveCoinFare(step.getTransport())).sum());
+	}
+
+	@Test
+	public void discountedCharterUsesTheCarriedCoinsAndWithdrawsTheDifference()
+	{
+		var row = new Transport.TransportBuilder().type(TransportType.CHARTER_SHIP).itemRequirements("COINS=400")
+			.destination(ARENA).displayInfo("Musa Point").build();
+		var atBank = new PathStep(ARENA, true, 0, false, row);
+		when(bag.getItems()).thenReturn(new Item[]{new Item(995, 150)});
+		var supplies = new RoundTripItems(client, new Item[]{new Item(995, 50)}, Map.of(), 25, Map.of());
+		assertNull(supplies.spend(List.of(atBank.withState(false, 0))));
+		assertFalse(supplies.available(row, false));
+		assertTrue(supplies.available(row, true));
+		assertNull(supplies.spend(List.of(atBank)));
+		assertEquals(Map.of(995, 50), supplies.pickups());
+		assertFalse(supplies.available(row, true));
+	}
+
+	@Test
+	public void taverleyAndEntranaSpendOneRegularLogPerFlight() throws Exception
+	{
+		TypeOverrides.only(TransportType.HOT_AIR_BALLOON);
+		when(client.getVarbitValue(2867)).thenReturn(2);
+		when(client.getVarbitValue(2868)).thenReturn(2);
+		int taverley = WorldPointUtil.packWorldPoint(2941, 3420, 0);
+		int entrana = WorldPointUtil.packWorldPoint(2808, 3354, 0);
+		int logs = net.runelite.api.gameval.ItemID.LOGS;
+		when(bag.getItems()).thenReturn(items(logs));
+		live.setBalloonStoredLogs(Map.of(1519, 10)); // willow logs pay for Varrock
+		for (var route : planLoops(taverley, entrana, OWNED_INVENTORY))
+			assertTrue(route.getMethods().size() <= 1);
+		live.setBalloonStoredLogs(Map.of(logs, 1));
+		var first = loops(taverley, entrana, OWNED_INVENTORY).get(0);
+		assertEquals(2, first.getMethods().size());
+		assertFalse(first.isViaBank());
+	}
+
+	@Test
+	public void balloonBankPickupIsOnlyTheShortfallAfterStoredAndCarriedLogs()
+	{
+		int logs = net.runelite.api.gameval.ItemID.LOGS;
+		when(bag.getItems()).thenReturn(items(logs));
+		var supplies = new RoundTripItems(client, items(logs), Map.of(), 100, Map.of(logs, 2));
+		var flight = new Transport.TransportBuilder().type(TransportType.HOT_AIR_BALLOON).destination(ARENA)
+			.itemRequirements("LOGS=1").build();
+		var step = new PathStep(ARENA, false, 1, false, flight);
+		assertNull(supplies.spend(Collections.nCopies(3, step)));
+		assertTrue(supplies.pickups().isEmpty());
+		assertFalse(supplies.available(flight, false));
+		assertTrue(supplies.available(flight, true));
+		assertNull(supplies.spend(List.of(step.withState(true, 2))));
+		assertEquals(Map.of(logs, 1), supplies.pickups());
+		assertFalse(supplies.available(flight, true));
 	}
 
 	@Test
@@ -279,7 +345,7 @@ public class RoundTripConsumableTest
 				.filter(row -> label.equals(row.getDisplayInfo())).findFirst().orElse(null);
 			assertEquals("Route for " + count + " scrolls", count > 0, watson != null);
 			if (watson != null) {
-				RoundTripItems supply = new RoundTripItems(client, null);
+				RoundTripItems supply = new RoundTripItems(client, null, Map.of(), 100, Map.of());
 				PathStep step = new PathStep(watson.getDestination(), false, 4, false, watson);
 				assertNull(supply.spend(Collections.nCopies(count, step)));
 				assertFalse(supply.available(watson, false));
@@ -326,7 +392,7 @@ public class RoundTripConsumableTest
 				.anyMatch(row -> "Quetzal whistle: Cam Torum".equals(row.getDisplayInfo())));
 			assertEquals(count > 0 ? MethodAvailability.AVAILABLE : MethodAvailability.LOCKED,
 				routes.getMethodAvailability().get(whistle.method()));
-			RoundTripItems supply = new RoundTripItems(client, items(HG_QUETZALWHISTLE_BASIC), checked);
+			RoundTripItems supply = new RoundTripItems(client, items(HG_QUETZALWHISTLE_BASIC), checked, 100, Map.of());
 			for (int use = 0; use < count; use++) assertNull(supply.spend(List.of(step)));
 			assertFalse(supply.available(whistle, true));
 		}
@@ -433,12 +499,17 @@ public class RoundTripConsumableTest
 
 	private List<RouteOption> loops(int start, int destination, AlternativeRoutesMode mode) throws Exception
 	{
+		List<RouteOption> routes = planLoops(start, destination, mode);
+		assertFalse(routes.isEmpty());
+		return routes;
+	}
+
+	private List<RouteOption> planLoops(int start, int destination, AlternativeRoutesMode mode) throws Exception
+	{
 		CompletableFuture<List<RouteOption>> done = new CompletableFuture<>();
 		gps.generate(start, Set.of(destination), Set.of(), mode, 5, 3, true, 0, (routes, catalog, unavailable, finished) -> {
 			if (finished) done.complete(routes);
 		});
-		List<RouteOption> routes = done.get(60, TimeUnit.SECONDS);
-		assertFalse(routes.isEmpty());
-		return routes;
+		return done.get(60, TimeUnit.SECONDS);
 	}
 }

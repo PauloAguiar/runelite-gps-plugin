@@ -324,10 +324,14 @@ public final class BankPickupRequirements {
         return -1;
     }
 
-    /** Debit one cast, keeping reusable gear. A null receipt only checks affordability. */
-    public boolean cast(Transport row, boolean allowBank, Map<Integer, Integer> receipt) {
+    public boolean canPay(int fare, boolean allowBank) {
+        return (long) playerHas.getOrDefault(ItemID.COINS, 0) + (allowBank ? bankHas.getOrDefault(ItemID.COINS, 0) : 0) >= fare;
+    }
+
+    /** Debit one spell or fare, keeping reusable gear. A null receipt only checks affordability. */
+    public boolean spend(Transport row, boolean allowBank, int coinPercent, Map<Integer, Integer> receipt) {
         Map<Integer, Integer> spent = receipt == null ? null : new LinkedHashMap<>();
-        Map<Integer, Integer> needed = pickupsFor(row, 100, spent);
+        Map<Integer, Integer> needed = pickupsFor(row, coinPercent, spent);
         if (needed == null || (!allowBank && !needed.isEmpty())) return false;
         if (receipt != null) {
             needed.forEach((id, qty) -> {

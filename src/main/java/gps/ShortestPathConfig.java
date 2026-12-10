@@ -8,7 +8,6 @@ public interface ShortestPathConfig extends Config {
     String METHOD_COST_DESCRIPTION = "Run-tile cost added when a route uses ";
     String METHOD_COST_HELP = "Adjust the cost per use in run tiles. Two tiles equal one tick. "
         + "Zero uses travel time alone. Positive values discourage this method and negative values favour it.";
-    String BALLOON_LOG_COUNT = "Number of these logs in balloon station storage, reported in chat.";
 
     @ConfigSection(name = "Settings", position = 0, description = "Pathfinding options")
     String sectionSettings = "sectionSettings";
@@ -55,8 +54,8 @@ public interface ShortestPathConfig extends Config {
         description = "Use planted trees confirmed by the Travel menu. Turn off to assume all are grown.")
     default boolean spiritTreeSmartMode() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Preview furniture on visits",
-        description = "Preview teleport furniture before your first saved scan. Turn this off to use earlier manual choices.")
+    @ConfigItem(hidden = true, keyName = "pohSmartDetect", name = "Automatically scan my house",
+        description = "Update detected furniture when you visit your house. Choose Scan my house to replace all furniture choices.")
     default boolean pohSmartDetect() { return true; }
 
     @ConfigItem(hidden = true, keyName = "hideWarningBanners", name = "Hide panel warning banners",
@@ -79,38 +78,14 @@ public interface ShortestPathConfig extends Config {
         description = "Route through the nearest bank to withdraw teleport items.")
     default boolean includeBankPath() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "balloonStoredLogs", name = "Balloon stored logs",
-        description = BALLOON_LOG_COUNT)
-    default int balloonStoredLogs() { return 0; }
-
-    @ConfigItem(hidden = true, keyName = "balloonStoredOakLogs", name = "Balloon stored oak logs",
-        description = BALLOON_LOG_COUNT)
-    default int balloonStoredOakLogs() { return 0; }
-
-    @ConfigItem(hidden = true, keyName = "balloonStoredWillowLogs", name = "Balloon stored willow logs",
-        description = BALLOON_LOG_COUNT)
-    default int balloonStoredWillowLogs() { return 0; }
-
-    @ConfigItem(hidden = true, keyName = "balloonStoredYewLogs", name = "Balloon stored yew logs",
-        description = BALLOON_LOG_COUNT)
-    default int balloonStoredYewLogs() { return 0; }
-
-    @ConfigItem(hidden = true, keyName = "balloonStoredMagicLogs", name = "Balloon stored magic logs",
-        description = BALLOON_LOG_COUNT)
-    default int balloonStoredMagicLogs() { return 0; }
-
     @ConfigItem(hidden = true, keyName = "balloonSmartMode", name = "Smart Log storage",
-        description = "Use the station log balance reported in chat. With tracking off, carry the log.")
+        description = "Use logs in station storage for balloon routes. Turn off to require a carried log.")
     default boolean balloonSmartMode() { return true; }
 
     @Range(max = 100)
     @ConfigItem(hidden = true, keyName = "balloonLogWarningThreshold", name = "Warn below",
         description = "Warn when an unlocked route's Log storage falls below this many logs; 0 never warns")
     default int balloonLogWarningThreshold() { return 10; }
-
-    @ConfigItem(hidden = true, keyName = "balloonStorageSynced", name = "Balloon storage synced",
-        description = "GPS has read the log storage report.")
-    default boolean balloonStorageSynced() { return false; }
 
     @ConfigItem(hidden = true, keyName = "currencyThreshold", name = "Currency threshold",
         description = "Most coins, trading sticks, ecto-tokens or warrior guild tokens one transport may cost")

@@ -41,7 +41,7 @@ public class ShortestPathPanel extends PluginPanel {
         header = new PanelHeaderView(plugin);
         travelOptions = new TravelOptionsView(plugin, this::refreshConfigSections);
         destinationSearch = new DestinationSearchView(plugin);
-        notices = new NoticesView(plugin, this::render, travelOptions::balloonLowBanner);
+        notices = new NoticesView(plugin, this::render);
         routeList = new RouteListView(plugin, travelOptions::showPriorityMenu);
 
         var top = new ScrollableBox(new BorderLayout());
@@ -135,10 +135,16 @@ public class ShortestPathPanel extends PluginPanel {
     /**
      * Rebuilds the configuration sections after one of their mirrored config keys changed outside
      * the panel (the RuneLite config UI, or the balloon chat parser updating stored log counts).
-     * A full render follows so the notices strip (the Log storage low banner) tracks the change too.
+     * A full render follows so the notices strip (the first-visit hint) tracks the change too.
      */
     public void refreshConfigSections() {
         refreshCatalog();
+        render();
+    }
+
+    void profileChanged() {
+        destinationSearch.hidePopup();
+        travelOptions.openPanel();
         render();
     }
 

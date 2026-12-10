@@ -2,6 +2,7 @@ package gps;
 
 import net.runelite.api.Client;
 import net.runelite.api.gameval.InterfaceID.*;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 
 /** Resolve the active transport against the destination text actually drawn by the opened menu. */
@@ -32,8 +33,14 @@ final class NetworkMenuRows {
         }
     }
 
-    /** The same enabled row the highlighter sees is evidence of a personal house entry. */
-    static boolean ownTreeSelected(Client client, int component, Widget clicked) {
+    static boolean ownHouseSelected(Client client, int component, Widget clicked) {
+        if (component == PohOptions.BUILD_MODE_OFF)
+            return clicked != null && !clicked.isHidden() && client.getVarbitValue(VarbitID.POH_BUILDING_MODE) == 1
+                && PlayerOwnedHouse.isHouseScene(client.getTopLevelWorldView());
+        // The three fairy ring dials run ADCB, ILKJ, PSRQ. Only confirming DIQ travels home.
+        if (component == Fairyrings.CONFIRM)
+            return clicked != null && !clicked.isHidden() && client.getVarbitValue(VarbitID.FAIRYRING_1) == 1
+                && client.getVarbitValue(VarbitID.FAIRYRING_2) == 0 && client.getVarbitValue(VarbitID.FAIRYRING_3) == 3;
         return clicked != null && (component == Menu.LJ_LAYER1 || component == MenuNew.TEXT)
             && clicked == spiritRow(client, "Your house");
     }

@@ -121,6 +121,7 @@ import net.runelite.client.config.*;
     /** Loads the persisted tiers and biases (plugin start). */
     void load() {
         ConfigManager manager = configManager.get();
+        priorities.clear();
         try {
             String json = manager.getConfiguration(configGroup, CONFIG_KEY_PRIORITIES);
             if (json != null && !json.isEmpty()) {

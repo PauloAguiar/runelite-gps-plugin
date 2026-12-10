@@ -5,7 +5,6 @@ import gps.RouteIcons.Glyph;
 import java.awt.*;
 import java.util.*;
 import java.util.List;
-import java.util.function.*;
 import javax.swing.*;
 import javax.swing.border.*;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +17,7 @@ import static gps.PanelWidgets.*;
  * The notices strip below the header (panel series P5, out of the panel class). Banners are for
  * NOTICES only: the status banner (unreachable, nothing found, arrived, no destination; routine
  * result state lives in the routes header instead) and the warnings (Quest Helper not routing
- * through GPS, Shortest Path also enabled, stale exclusions, low balloon logs, the sync hints),
+ * through GPS, Shortest Path also enabled, stale exclusions, the sync hints),
  * grouped behind a compact "N warnings" row that hides and shows them. With no notices at all,
  * the common "routes found" case, the strip collapses entirely.
  */
@@ -45,19 +44,9 @@ final class NoticesView extends JPanel {
     }
 
     static JPanel warning(String key, Runnable action) {
-        return warning(key, action, null);
-    }
-
-    static JPanel warning(String key, Runnable action, JComponent details) {
         String[] row = TEXT.get(key);
         JPanel panel = banner(Glyph.BANNER_WARNING.icon, row[1], row[2], BANNER_WARN_ACCENT);
-        if (action != null) {
-            var footer = new JPanel(new BorderLayout(0, 3));
-            footer.setOpaque(false);
-            if (details != null) footer.add(details, BorderLayout.NORTH);
-            footer.add(actionButton(row[3], action), BorderLayout.SOUTH);
-            panel.add(footer, BorderLayout.SOUTH);
-        }
+        if (action != null) panel.add(actionButton(row[3], action), BorderLayout.SOUTH);
         return fullWidth(panel);
     }
 
@@ -83,17 +72,14 @@ final class NoticesView extends JPanel {
     private final ShortestPathPlugin plugin;
     // A full re-render after the warnings toggle (it is a config change the whole panel reflects).
     private final Runnable rerender;
-    // The Log-storage-low banner is built by the balloon section, which knows the item icons.
-    private final Function<List<String>, JPanel> balloonLowBanner;
     // Set by the plugin the instant it clears the target on arrival, so the status shows an arrival
     // banner rather than "No destination set". Cleared when a new destination is set.
     private boolean showingArrival;
     private boolean arrivalImmediate;
 
-    NoticesView(ShortestPathPlugin plugin, Runnable rerender, Function<List<String>, JPanel> balloonLowBanner) {
+    NoticesView(ShortestPathPlugin plugin, Runnable rerender) {
         this.plugin = plugin;
         this.rerender = rerender;
-        this.balloonLowBanner = balloonLowBanner;
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(ColorScheme.DARK_GRAY_COLOR);
         setBorder(new EmptyBorder(4, 0, 6, 0));
@@ -156,9 +142,6 @@ final class NoticesView extends JPanel {
         }
         if (plugin.isShortestPathConflict()) warnings.add(warning("conflict", null));
         if (!calculating && hasTarget && plugin.isRouteListStale()) warnings.add(warning("refresh", plugin::recomputeAlternatives));
-        // Log storage running low at the balloon stations (smart mode, synced, unlocked routes only).
-        List<String> lowLogs = plugin.getBalloonLowLogTypes();
-        if (!lowLogs.isEmpty()) warnings.add(balloonLowBanner.apply(lowLogs));
         ShortestPathConfig cfg = plugin.getGpsConfig();
         var visit = plugin.hostedHouseVisit();
         if ((visit == null || visit.kind() == HostedHouseVisit.Kind.OWN || visit.kind() == HostedHouseVisit.Kind.OUTSIDE)
@@ -167,7 +150,7 @@ final class NoticesView extends JPanel {
                 : warning("house", plugin::routeToHousePortal));
         if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced())
             warnings.add(warning("trees", plugin::routeToSpiritTree));
-        if (cfg.useHotAirBalloons() && cfg.balloonSmartMode() && !cfg.balloonStorageSynced())
+        if (cfg.useHotAirBalloons() && cfg.balloonSmartMode() && !plugin.visitedBalloonStation())
             warnings.add(warning("balloon", plugin::routeToBalloon));
         if (!warnings.isEmpty()) {
             boolean hidden = cfg.hideWarningBanners();

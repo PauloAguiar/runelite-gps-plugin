@@ -10,6 +10,7 @@ import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
@@ -21,8 +22,8 @@ import net.runelite.api.gameval.VarbitID;
 import org.junit.Test;
 import org.mockito.Mockito;
 
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 /**
  * Andras rows players from Port Phasmatys to Slepe for 10,000 coins, or for free once the one-off
@@ -40,19 +41,19 @@ public class AndrasBoatTest
 	@Test
 	public void toSlepeCostsTenThousandUnlessTheFeeWasPaid()
 	{
-		assertTrue("the fare on you", rows(ECTO_DOCK, SLEPE_DOCK, FARE, 0));
-		assertFalse("no coins, no fee paid", rows(ECTO_DOCK, SLEPE_DOCK, NOTHING, 0));
-		assertTrue("the fee paid: free", rows(ECTO_DOCK, SLEPE_DOCK, NOTHING, 1));
+		assertEquals("Boat to Slepe — 10000 gp fare", boatDirection(ECTO_DOCK, SLEPE_DOCK, FARE, 0));
+		assertNull("no coins, no fee paid", boatDirection(ECTO_DOCK, SLEPE_DOCK, NOTHING, 0));
+		assertEquals("Boat to Slepe", boatDirection(ECTO_DOCK, SLEPE_DOCK, NOTHING, 1));
+		assertEquals("Boat to Slepe", boatDirection(ECTO_DOCK, SLEPE_DOCK, FARE, 1));
 	}
 
 	@Test
 	public void backToPortPhasmatysIsFree()
 	{
-		assertTrue(rows(SLEPE_DOCK, ECTO_DOCK, NOTHING, 0));
+		assertEquals("Boat to Port Phasmatys", boatDirection(SLEPE_DOCK, ECTO_DOCK, NOTHING, 0));
 	}
 
-	/** Whether the owned-mode route between the docks is Andras's boat, with the given coins and fee state. */
-	private static boolean rows(int from, int to, Item[] carried, int feePaid)
+	private static String boatDirection(int from, int to, Item[] carried, int feePaid)
 	{
 		final Thread clientThread = Thread.currentThread();
 		ItemContainer inventory = Mockito.mock(ItemContainer.class);
@@ -102,14 +103,16 @@ public class AndrasBoatTest
 		List<PathStep> path = pathfinder.getPath();
 		for (int i = 1; i < path.size(); i++)
 		{
-			for (Transport transport : EdgeTransports.forEdge(owned, path.get(i - 1), path.get(i)))
+			Transport transport = path.get(i).getTransport();
+			if (transport != null && transport.getType() == TransportType.BOAT)
 			{
-				if (TransportType.BOAT.equals(transport.getType()))
-				{
-					return true;
-				}
+				var route = new RouteOption(path.subList(i - 1, i + 1), List.of(transport.method()),
+					List.of(1), List.of(transport.getDuration()), 0, 0, true, Set.of(), List.of(0), 0);
+				var plugin = Mockito.mock(ShortestPathPlugin.class);
+				Mockito.when(plugin.getPathfinderConfig()).thenReturn(owned);
+				return RouteDirections.build(plugin, route).get(0).getText();
 			}
 		}
-		return false;
+		return null;
 	}
 }

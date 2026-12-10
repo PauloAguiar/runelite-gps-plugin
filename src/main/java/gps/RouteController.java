@@ -67,19 +67,19 @@ import net.runelite.api.*;
 
     /** Panel (EDT) entry point: routing state is client-thread owned, so hop over (invoke runs inline when already there). */
     void setMode(AlternativeRoutesMode newMode) {
-        plugin.getClientThread().invoke(() -> changeMode(newMode, true));
+        plugin.getClientThread().invoke(() -> {
+            if (newMode == null || mode == newMode) return;
+            if (newMode == AlternativeRoutesMode.OWNED_INVENTORY) choices.saveBankMode(mode);
+            choices.saveRoutesMode(newMode);
+            applyMode(newMode);
+        });
     }
 
-    void restoreMode() { changeMode(savedMode(), false); }
+    void restoreMode() { applyMode(savedMode()); }
 
     private AlternativeRoutesMode savedMode() { return Objects.requireNonNullElse(choices.loadRoutesMode(), DEFAULT_MODE); }
 
-    private void changeMode(AlternativeRoutesMode newMode, boolean save) {
-        if (newMode == null || mode == newMode) return;
-        if (save) {
-            if (newMode == AlternativeRoutesMode.OWNED_INVENTORY) choices.saveBankMode(mode);
-            choices.saveRoutesMode(newMode);
-        }
+    private void applyMode(AlternativeRoutesMode newMode) {
         mode = newMode;
         trigger(session.lastStart(), session.lastTargetsCopy());
     }
@@ -237,8 +237,8 @@ import net.runelite.api.*;
         return catalogRefresh.noteItems(pathfinderConfig.getRoutingItemDependencies().fingerprint(inventory, equipment));
     }
 
-    /** A spellbook switch: which spell rows apply, and whether a swap is asked for, follow the book showing. */
-    void spellbookChanged() { catalogRefresh.markDirty(); }
+    /** Recheck travel methods after a supply, unlock or spellbook change. Preserve a round trip's return point. */
+    void availabilityChanged() { catalogRefresh.markDirty(); }
 
     /** Whether a catalog re-classification is pending. */
     boolean isCatalogDirty() { return catalogRefresh.isDirty(); }

@@ -29,7 +29,10 @@ import lombok.RequiredArgsConstructor;
 
     boolean isEmpty() { return live.isEmpty(); }
 
-    void load() { live.addAll(store.loadExclusions()); }
+    void load() {
+        live.clear();
+        live.addAll(store.loadExclusions());
+    }
 
     void exclude(TeleportMethod method) {
         if (method != null && live.add(method)) changed();

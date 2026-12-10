@@ -112,7 +112,7 @@ final class RouteDirections {
                     // Draynor Village" over "Use Amulet of glory(4)", not "Use" twice.
                     if (text.startsWith("Use ") && callouts.stream().anyMatch(line -> line.startsWith("Use ")))
                         text = text.substring(4);
-                    steps.add(new Step(text + fareText(plugin, from, to), i - 1, i, duration, StepKind.TRANSPORT, callouts));
+                    steps.add(new Step(text + fareText(plugin.getPathfinderConfig(), from, to), i - 1, i, duration, StepKind.TRANSPORT, callouts));
                 }
                 nextMethod++;
                 legStart = i;
@@ -209,12 +209,12 @@ final class RouteDirections {
      * real cost the player must carry, and the card's item chips don't say WHICH step
      * spends it.
      */
-    private static String fareText(ShortestPathPlugin plugin, PathStep from, PathStep to) {
+    private static String fareText(PathfinderConfig config, PathStep from, PathStep to) {
+        if (to.getTransport() != null) return fareLabel(config.effectiveCoinFare(to.getTransport()));
         int fare = Integer.MAX_VALUE;
-        // UNFILTERED edge rows: the route already committed to this edge, and the
-        // availability-filtered sets drop a row whose fare is banked (capture 205518).
-        for (var transport : plugin.getPathfinderConfig().transportsOnEdge(from.getPackedPosition(), to.getPackedPosition())) {
-            int coins = plugin.getPathfinderConfig().effectiveCoinFare(transport);
+        // Older paths lack the chosen row. Include banked fares in the coordinate fallback.
+        for (var transport : config.transportsOnEdge(from.getPackedPosition(), to.getPackedPosition())) {
+            int coins = config.effectiveCoinFare(transport);
             if (coins > 0) fare = Math.min(fare, coins);
         }
         return fare == Integer.MAX_VALUE ? "" : fareLabel(fare);
@@ -350,6 +350,7 @@ final class RouteDirections {
         });
         // Connectors first: they are the ones nobody would otherwise know about.
         for (var connector : route.getBankTransports()) {
+            if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(connector)) continue;
             String label = objectText(connector);
             String line = pickupLine(plugin, List.of(connector), label == null ? "the way" : label);
             if (line != null && !details.contains(line)) details.add(line);
@@ -447,18 +448,15 @@ final class RouteDirections {
                 (a, b) -> EdgeTransports.forRouteEdge(plugin.getPathfinderConfig(), route, a, b),
                 Set.of(path.get(pathIndex).getPackedPosition()), path, pathIndex).phrases;
             if (!items.isEmpty())
-                return "Withdraw " + String.join(", ", items) + " for: " + joinLabels(route.getBankMethods());
+                return "Withdraw " + String.join(", ", items) + " for: " + TeleportMethod.joinLabels(route.getBankMethods());
         }
-        return "Withdraw item for: " + joinLabels(route.getBankMethods());
+        return "Withdraw item for: " + TeleportMethod.joinLabels(route.getBankMethods());
     }
 
-    private static String joinLabels(Set<TeleportMethod> methods) {
-        var sb = new StringBuilder();
-        for (var method : methods) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(method.label());
-        }
-        return sb.toString();
+    /** Seconds as "59s" or "1m 5s". */
+    static String formatDuration(int seconds) {
+        if (seconds < 60) return seconds + "s";
+        return (seconds / 60) + "m " + (seconds % 60) + "s";
     }
 
     /**

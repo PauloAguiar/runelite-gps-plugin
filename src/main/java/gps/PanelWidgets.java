@@ -347,18 +347,12 @@ final class PanelWidgets {
 
     /** Rest and hover use the same arrow count for each priority. */
     static ImageIcon priorityIcon(MethodPriority tier, boolean hover) {
-        ImageIcon[] up = hover ? PRIORITY_UP_HOVER_ICONS : PRIORITY_UP_ICONS;
-        ImageIcon[] down = hover ? PRIORITY_DOWN_HOVER_ICONS : PRIORITY_DOWN_ICONS;
-        switch (tier) {
-            case PREFER_1: return up[0];
-            case PREFER_2: return up[1];
-            case PREFER_3: return up[2];
-            case AVOID_1: return down[0];
-            case AVOID_2: return down[1];
-            case AVOID_3: return down[2];
-            case EXCLUDED: return hover ? CROSS_HOVER.icon : CROSS.icon;
-            default: return hover ? PRIORITY_NEUTRAL_HOVER.icon : PRIORITY_NEUTRAL.icon;
-        }
+        if (tier == MethodPriority.EXCLUDED) return hover ? CROSS_HOVER.icon : CROSS.icon;
+        if (tier == MethodPriority.NORMAL) return hover ? PRIORITY_NEUTRAL_HOVER.icon : PRIORITY_NEUTRAL.icon;
+        // The menu orders three preferred and three avoided tiers on either side of Normal.
+        int level = tier.ordinal() - MethodPriority.NORMAL.ordinal();
+        if (level < 0) return (hover ? PRIORITY_UP_HOVER_ICONS : PRIORITY_UP_ICONS)[-level - 1];
+        return (hover ? PRIORITY_DOWN_HOVER_ICONS : PRIORITY_DOWN_ICONS)[level - 1];
     }
 
     static String priorityTooltip(String label, MethodPriority tier) {
@@ -378,18 +372,6 @@ final class PanelWidgets {
         int plane = WorldPointUtil.unpackWorldPlane(destination);
         return "<b>" + escapeHtml(method.category()) + "</b><br>" + escapeHtml(method.label()) + "<br>"
             + "Arrives at " + x + ", " + y + (plane > 0 ? " (plane " + plane + ")" : "");
-    }
-
-    /** Human list of method labels: "Fairy ring", or "Fairy ring and Cowbell amulet". */
-    static String joinLabels(Set<TeleportMethod> methods) {
-        var joined = new StringBuilder();
-        int i = 0;
-        for (var method : methods) {
-            if (i > 0) joined.append(i == methods.size() - 1 ? " and " : ", ");
-            joined.append(method.label());
-            i++;
-        }
-        return joined.toString();
     }
 
     /**

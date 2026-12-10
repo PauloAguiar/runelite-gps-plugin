@@ -13,6 +13,17 @@ public class HostedHouseVisitTest {
 	private final HostedHouseVisit visit = new HostedHouseVisit();
 	private final PohScanner.Detected ornate = PohScanner.detect(Set.of(ObjectID.POH_JEWELLERY_BOX_3, ObjectID.POH_NEXUS_PORTAL_1), Set.of());
 
+	@Test public void cancellingAnOwnEntryCannotIdentifyTheNextHouse() {
+		visit.clicked(-1, -1, -1, "Cast", "<col=00FF00>Teleport\u00a0to House</col>", 1, true, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 2);
+		assertEquals(HostedHouseVisit.Kind.OWN, visit.kind());
+		visit.leave();
+		visit.expect(HostedHouseVisit.Kind.OWN, 5);
+		visit.clicked(-1, -1, -1, "Walk here", "", 6, true, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 7);
+		assertEquals(HostedHouseVisit.Kind.UNKNOWN, visit.kind());
+	}
+
 	@Test public void unrelatedOrDistantPortalsCannotConfirmOrSeedOwnership() {
 		int rim = WorldPointUtil.packWorldPoint(2953, 3224, 0);
 		int tav = WorldPointUtil.packWorldPoint(2893, 3465, 0);
@@ -132,6 +143,23 @@ public class HostedHouseVisitTest {
 		assertFalse(visit.nexusRead());
 		assertTrue(visit.useThisHost());
 		visit.menu(Set.of(10), List.of("Falador"));
+		assertTrue(visit.slots().isEmpty());
+	}
+
+	@Test public void aGuestCanOpenTheNexusBeforeTheArrivalScanFinishes() {
+		visit.locate(true, true, false, 1);
+		visit.startScan();
+		visit.menu(Set.of(5), List.of("Varrock"));
+		for (int tick = 0; tick < 3; tick++) visit.sample(ornate);
+		assertTrue(visit.nexusRead());
+		assertEquals(Set.of(5), visit.slots());
+		visit.leave();
+		visit.locate(true, true, false, 5);
+		visit.startScan();
+		visit.menu(Set.of(5), List.of("Varrock"));
+		var bare = PohScanner.detect(Set.of(), Set.of());
+		for (int tick = 0; tick < 3; tick++) visit.sample(bare);
+		assertFalse(visit.nexusRead());
 		assertTrue(visit.slots().isEmpty());
 	}
 

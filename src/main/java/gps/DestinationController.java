@@ -85,7 +85,7 @@ import net.runelite.api.*;
         // After setTargets: it resets the round-trip flag for ordinary destinations.
         roundTrip = resume.roundTrip;
         if (resume.roundTrip) routes.recompute();
-        plugin.getClient().addChatMessage(ChatMessageType.GAMEMESSAGE, "", "GPS: bank reached, resuming your previous route.", null);
+        plugin.getClient().addChatMessage(ChatMessageType.GAMEMESSAGE, "", "GPS: resuming your previous route.", null);
     }
 
     /** Another plugin's new destination replaces a bank trip like any other change. */

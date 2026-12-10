@@ -146,11 +146,18 @@ public class RouteControllerTest
 	}
 
 	@Test
-	public void aSpellbookSwitchDirtiesTheCatalog()
+	public void aTravelSupplyChangePreservesTheRoundTripReturnPoint()
 	{
-		// Which spell rows apply (and whether a Spellbook Swap is asked for) follows the book showing.
-		controller.spellbookChanged();
+		Client client = org.mockito.Mockito.mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.isRoundTripWanted()).thenReturn(true);
+		controller.start(service);
+		controller.availabilityChanged();
+		controller.refreshCatalogIfDue();
 		assertTrue(controller.isCatalogDirty());
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), anyInt(), any());
 	}
 
 	@Test

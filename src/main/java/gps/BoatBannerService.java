@@ -9,12 +9,8 @@ import net.runelite.api.gameval.*;
 import net.runelite.client.config.*;
 
 /**
- * The panel's boat banner (plan step L7, out of the plugin class): the owned boats as
- * {name, port label, hull} rows, read from the sailing varbits once they are seen this session
- * and restored from the character's profile before that. Routing does NOT read this;
- * PathfinderConfig reads the boat varbits itself at refresh. Berth changes arrive as varbit
- * bursts (login sync, docking), so a change only marks the banner dirty and the next game tick
- * rebuilds it at most once. Written on the client thread, read from the Swing thread.
+ * The character's boats and berths. Use saved rows until the first logged-in members' tick.
+ * Later docking or naming updates can change several varbits in one tick.
  */
 @RequiredArgsConstructor final class BoatBannerService {
     /** RSProfile-scoped: owned boats' last seen berths, "name|port|hull" rows joined by ';'. */
@@ -29,7 +25,7 @@ import net.runelite.client.config.*;
     /** The rows; null when never collected for this character. */
     private volatile List<String[]> banner;
     private volatile boolean live;
-    private volatile boolean dirty;
+    private boolean dirty = true;
 
     /** Whether a varbit change concerns a boat's ownership, berth, name or hull. */
     boolean tracks(int varbitId) { return BoatSlot.TRACKED.contains(varbitId); }
@@ -37,19 +33,11 @@ import net.runelite.client.config.*;
     /** A tracked varbit changed: rebuild on the next tick (one rebuild per burst). */
     void markDirty() { dirty = true; }
 
-    /** Client thread, once per game tick. */
-    void onTick() {
-        if (dirty) {
-            dirty = false;
-            refresh();
-        }
-    }
-
     /** Logged out: the next character starts from its own snapshot. */
     void reset() {
         banner = null;
         live = false;
-        dirty = false;
+        dirty = true;
     }
 
     /** Owned boats as {name, port label, hull} rows; null when never collected for this character. */
@@ -58,9 +46,16 @@ import net.runelite.client.config.*;
     /** Whether the banner reflects this session's live varbits rather than a restored snapshot. */
     boolean isLive() { return live; }
 
-    /** Client thread: re-read every boat's ownership, berth, name and hull, persist, and notify. */
-    void refresh() {
-        if (!GameState.LOGGED_IN.equals(client.getGameState())) return;
+    void onTick() {
+        if (!dirty || client.getGameState() != GameState.LOGGED_IN || configManager.getRSProfileKey() == null) return;
+        dirty = false;
+        if (!client.getWorldType().contains(WorldType.MEMBERS)) {
+            if (live) {
+                live = false;
+                changed();
+            }
+            return;
+        }
         List<String[]> rows = new ArrayList<>();
         for (BoatSlot slot : BoatSlot.ALL) {
             if (!slot.owned(client)) continue;

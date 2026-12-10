@@ -12,13 +12,8 @@ import static net.runelite.api.gameval.VarPlayerID.*;
 import net.runelite.client.config.*;
 
 /**
- * Passive visits preview furniture until the character confirms their own house. An explicit rescan
- * replaces the snapshot and reconciles the character's furniture settings. Being inside a house is judged by two
- * independent signals (single-signal attempts failed in the field): the instance's template
- * regions are house regions, or recognised house furniture spawned in this scene. The scan
- * repeats each tick until something is found (the scene can still be populating on the entry
- * tick), capped so a bare house does not rescan forever; leaving the house or leaving building
- * mode re-arms it. The result persists per character so the next session starts scanned.
+ * Tracks furniture in an identified personal house. An explicit rescan replaces furniture choices.
+ * Incomplete observations may preview furniture while the character is waiting for a stable scan.
  */
 @Slf4j @RequiredArgsConstructor final class PohDetectionService {
     /** RSProfile-scoped: the last scan's furniture (see PohScanner.encode); present = scanned. */
@@ -78,11 +73,12 @@ import net.runelite.client.config.*;
     private String lastChunksLogged;
     // Tracks building mode so leaving it re-arms the scan.
     private boolean building;
-    @Getter private volatile boolean rescanPending;
     @Getter private volatile boolean confirmed;
     @Getter private boolean confirmedHere;
     private volatile String rescanMessage;
-    private StableScan rescan;
+    private volatile StableScan rescan;
+    private volatile boolean automatic;
+    private boolean attemptedThisVisit;
 
     /** A replacement snapshot needs consecutive matching observations. A missing room breaks the streak. */
     static final class StableScan {
@@ -101,7 +97,10 @@ import net.runelite.client.config.*;
     private boolean refreshPending;
 
     /** Request a replacement scan; the next ticks must see a stable house scene. */
-    boolean requestRescan() {
+    boolean requestRescan() { return requestRescan(false); }
+
+    private boolean requestRescan(boolean auto) {
+        automatic = auto;
         Scene current = scene.get();
         if (!current.isHouse() || buildingMode.getAsBoolean()) {
             finishRescan("outside");
@@ -113,18 +112,25 @@ import net.runelite.client.config.*;
         }
         rescan = new StableScan();
         rescanMessage = null;
-        rescanPending = true;
+        attemptedThisVisit = true;
         spawned.clear();
         return true;
     }
+
+    void observeOwnVisit() {
+        if (!smartDetect.getAsBoolean() || buildingMode.getAsBoolean()) attemptedThisVisit = false;
+        else if (!attemptedThisVisit && rescan == null) requestRescan(true);
+    }
+
+    boolean isRescanPending() { return rescan != null && (!automatic || !confirmed); }
 
     String rescanMessage() { return rescanMessage; }
 
     void settingsChanged() { refreshPending = true; }
 
     private void finishRescan(String status) {
-        rescanPending = false;
         rescan = null;
+        if (automatic && confirmed) return;
         rescanMessage = status == null ? null : TravelText.get("scan." + status);
         refreshPending = true;
     }
@@ -176,9 +182,10 @@ import net.runelite.client.config.*;
     /** A scene rebuild: the spawn evidence belonged to the old scene; the chunk-dump log re-arms. */
     void onSceneLoading() {
         confirmedHere = false;
+        attemptedThisVisit = false;
         spawned.clear();
         chunksLogged = false;
-        if (rescanPending) finishRescan("changed");
+        if (rescan != null) finishRescan("changed");
     }
 
     /** Logged out: the next character starts from its own snapshot. */
@@ -186,6 +193,7 @@ import net.runelite.client.config.*;
         detected = null;
         confirmed = false;
         confirmedHere = false;
+        attemptedThisVisit = false;
         spawned.clear();
         chunksLogged = false;
         finishRescan(null);
@@ -229,12 +237,12 @@ import net.runelite.client.config.*;
     }
 
     private void scanHouse() {
-        if (confirmed && !rescanPending) return;
+        if (confirmed && rescan == null) return;
         Scene current = scene.get();
         boolean sceneIsHouse = current.isHouse();
         boolean inside = sceneIsHouse || !spawned.isEmpty();
         if (!inside) {
-            if (rescanPending) finishRescan("left");
+            if (rescan != null) finishRescan("left");
             // Diagnosability: when an instance is judged not-a-house, log its template chunks once
             // per scene, so a missed house shows in the client log; a large instanced area rebuilds
             // the scene every few dozen tiles, so the same summary is not repeated.
@@ -256,7 +264,11 @@ import net.runelite.client.config.*;
             rearmVisit();
         }
         building = buildingNow;
-        if (rescanPending) {
+        if (rescan != null) {
+            if (automatic && !smartDetect.getAsBoolean()) {
+                finishRescan(null);
+                return;
+            }
             if (!sceneIsHouse || buildingNow) {
                 finishRescan("outside");
                 return;
@@ -302,18 +314,26 @@ import net.runelite.client.config.*;
     }
 
     private void scanResult(PohScanner.Detected found, boolean replaceDeclarations) {
+        PohScanner.Detected previous = confirmed ? detected : null;
         PohScanner.Detected snapshot = replaceDeclarations || detected == null ? found : detected.including(found);
         boolean changed = !snapshot.equals(detected);
         detected = snapshot;
-        if (!changed && !replaceDeclarations) {
-            return; // nothing new this scan: do not churn the config or the panel
-        }
+        if (replaceDeclarations) confirmedHere = true;
+        if (!changed && (!replaceDeclarations || automatic && confirmed)) return;
         if (replaceDeclarations) {
-            // Pin every setting for this character, even when it matches a legacy manual choice.
-            found.forEachSetting(declarations);
+            Map<String, Object> before = new HashMap<>();
+            if (automatic && previous != null) previous.forEachSetting(before::put);
+            found.forEachSetting((key, value) -> {
+                if (automatic) {
+                    Object prior = before.get(key);
+                    if (value.equals(prior)) return;
+                    Object configured = configManager.getRSProfileConfiguration(configGroup, key, value.getClass());
+                    if (configured != null && !configured.equals(prior)) return;
+                }
+                declarations.set(key, value);
+            });
             configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE, PohScanner.encode(found) + CONFIRMED_SUFFIX);
             confirmed = true;
-            confirmedHere = true;
         }
         refreshPending = true;
     }

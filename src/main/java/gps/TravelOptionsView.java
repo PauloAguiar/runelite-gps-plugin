@@ -67,9 +67,6 @@ final class TravelOptionsView extends JPanel {
         rebuild();
     }
 
-    /** The Log-storage-low banner for the notes strip (see ConfigSectionsView). */
-    JPanel balloonLowBanner(List<String> lowTypes) { return sections.balloonLowBanner(lowTypes); }
-
     /** The tier menu for a method, shared by the route cards and the catalog rows. */
     void showPriorityMenu(Component anchor, TeleportMethod method) { catalog.showPriorityMenu(anchor, method); }
 
@@ -89,7 +86,9 @@ final class TravelOptionsView extends JPanel {
 
     private JPanel section() {
         List<TeleportMethod> methods = catalog.catalog();
-        JPanel section = sectionShell(new JLabel("Travel options"),
+        var title = new JLabel("Travel options");
+        if (!expanded && plugin.balloonWarning() != null) title.setIcon(RouteIcons.Glyph.BANNER_WARNING.icon);
+        JPanel section = sectionShell(title,
             sidebarText("travelOptions"),
             expanded, this::toggle,
             methods.isEmpty() ? "" : catalog.enabledCount() + "/" + methods.size(),

@@ -145,6 +145,124 @@ public class PohDetectionServiceTest
 	}
 
 	@Test
+	public void firstIdentifiedOwnVisitSavesStableFurnitureAndKeepsPersonalEdits()
+	{
+		PohDetectionService service = service();
+		scene.house = true;
+		scene.ids.add(ObjectID.POH_FAIRY_RING);
+		declarations.tier = JewelleryBoxTier.ORNATE;
+		when(configManager.getRSProfileConfiguration(GROUP, "pohJewelleryBoxTier", JewelleryBoxTier.class)).thenReturn(JewelleryBoxTier.ORNATE);
+		building = true;
+		service.observeOwnVisit();
+		assertFalse(service.isRescanPending());
+		building = false;
+		for (int tick = 0; tick < 3; tick++)
+		{
+			service.observeOwnVisit();
+			assertFalse(service.isConfirmed());
+			service.onTick();
+		}
+		assertTrue(service.isConfirmed());
+		assertTrue(declarations.fairyRing);
+		assertEquals(JewelleryBoxTier.ORNATE, declarations.tier);
+		verify(configManager).setRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE, "NONE,fairyRing,confirmed");
+		scene.ids.clear();
+		service.onSceneLoading();
+		service.observeOwnVisit();
+		assertFalse(service.isRescanPending());
+		assertTrue(service.requestRescan());
+		for (int tick = 0; tick < 3; tick++) service.onTick();
+		assertFalse(declarations.fairyRing);
+		assertEquals(JewelleryBoxTier.NONE, declarations.tier);
+	}
+
+	@Test
+	public void automaticScanRequiresOwnershipAndStopsAfterAnIncompleteVisit()
+	{
+		PohDetectionService service = service();
+		scene.house = true;
+		smartDetect = false;
+		service.observeOwnVisit();
+		assertFalse(service.isRescanPending());
+		smartDetect = true;
+		service.observeOwnVisit();
+		service.onTick();
+		smartDetect = false;
+		scene.guestNexus = true;
+		service.onTick();
+		assertFalse(service.isRescanPending());
+		assertFalse(service.isConfirmed());
+		service.onSceneLoading();
+		smartDetect = true;
+		scene.guestNexus = false;
+		scene.roomsLoaded = false;
+		for (int tick = 0; tick < PohDetectionService.MAX_RESCAN_TICKS; tick++)
+		{
+			service.observeOwnVisit();
+			service.onTick();
+		}
+		service.observeOwnVisit();
+		assertFalse(service.isRescanPending());
+		assertFalse(service.isConfirmed());
+		assertTrue(declarations.raised.isEmpty());
+		service.onSceneLoading();
+		service.observeOwnVisit();
+		assertTrue(service.isRescanPending());
+	}
+
+	@Test
+	public void verifiedReturnAndBuildingModeExitUpdateChangedFurnitureOnly()
+	{
+		PohDetectionService service = service();
+		scene.house = true;
+		scene.ids.add(ObjectID.POH_JEWELLERY_BOX_1);
+		for (int tick = 0; tick < 3; tick++) {
+			service.observeOwnVisit();
+			service.onTick();
+		}
+		assertEquals(JewelleryBoxTier.BASIC, declarations.tier);
+		service.onSceneLoading();
+		for (int tick = 0; tick < 7; tick++) {
+			service.observeOwnVisit();
+			service.onTick();
+		}
+		assertEquals("Three tile walks per visit", 6, scene.walks);
+		assertEquals("An unchanged house does not regenerate routes", 1, changes.get());
+		verify(configManager).setRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE, "BASIC,confirmed");
+
+		// The player manually enabled the fairy ring. The box tier still follows the previous observation.
+		declarations.fairyRing = true;
+		when(configManager.getRSProfileConfiguration(GROUP, "pohJewelleryBoxTier", JewelleryBoxTier.class)).thenReturn(JewelleryBoxTier.BASIC);
+		building = true;
+		service.observeOwnVisit();
+		service.onTick();
+		scene.ids.clear();
+		scene.ids.addAll(Set.of(ObjectID.POH_JEWELLERY_BOX_3, ObjectID.POH_NEXUS_PORTAL_1));
+		building = false;
+		for (int tick = 0; tick < 3; tick++) {
+			service.observeOwnVisit();
+			service.onTick();
+		}
+		assertEquals(JewelleryBoxTier.ORNATE, declarations.tier);
+		assertTrue(declarations.fairyRing);
+		assertTrue(service.hasNexus());
+		assertEquals(2, changes.get());
+
+		// The player selected a lower tier. Removing the box updates the snapshot but preserves their setting.
+		declarations.tier = JewelleryBoxTier.FANCY;
+		when(configManager.getRSProfileConfiguration(GROUP, "pohJewelleryBoxTier", JewelleryBoxTier.class)).thenReturn(JewelleryBoxTier.FANCY);
+		service.onSceneLoading();
+		scene.ids.clear();
+		for (int tick = 0; tick < 3; tick++) {
+			service.observeOwnVisit();
+			service.onTick();
+		}
+		assertEquals(JewelleryBoxTier.FANCY, declarations.tier);
+		assertFalse(service.hasNexus());
+		assertEquals(JewelleryBoxTier.NONE, service.detected().jewelleryBox);
+	}
+
+	@Test
 	public void confirmedFurnitureSharesCategoryIconsWithoutLosingIndividualNames()
 	{
 		PohDetectionService service = service();
@@ -223,7 +341,7 @@ public class PohDetectionServiceTest
 	}
 
 	@Test
-	public void aRestoredConfirmedHouseRequiresAnExplicitNewScan()
+	public void restoredFurnitureSurvivesAnUnidentifiedHouse()
 	{
 		when(configManager.getRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE))
 			.thenReturn("BASIC,mount:GLORY,confirmed", "NONE");

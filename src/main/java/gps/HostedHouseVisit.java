@@ -66,6 +66,8 @@ final class HostedHouseVisit {
     void clicked(int widget, int object, int item, String option, String target, int tick, boolean insideDefault, Map<Integer, Integer> portals, int player) {
         String verb = normalize(option);
         String name = normalize(target);
+        expected = null;
+        expectedEntrance = UNDEFINED;
         int portal = portals.getOrDefault(object, UNDEFINED);
         boolean atPortal = name.equals("portal") && portal != UNDEFINED && WorldPointUtil.distanceBetween(portal, player) <= 8;
         if (atPortal && verb.equals("enter")) {
@@ -82,8 +84,6 @@ final class HostedHouseVisit {
             return;
         }
         else portalDialogueUntil = -1;
-        // A new action can cancel the previous entry, even when the player is still near its portal.
-        expectedEntrance = UNDEFINED;
         boolean homeTeleport = item == ItemID.POH_TABLET_TELEPORTTOHOUSE || name.equals("teleport to house");
         boolean board = (widget >>> 16 == InterfaceID.POH_BOARD && verb.equals("enter house"))
             || (name.equals("house advertisement") && verb.equals("visit-last"));
@@ -107,12 +107,10 @@ final class HostedHouseVisit {
         else if (insideDefault && (name.contains("construction cape") || name.contains("max cape"))
             && (verb.equals("tele to poh") || verb.equals("tele to house")))
             expect(Kind.OWN, tick);
-        else if (homeTeleport && verb.equals("outside") || name.equals("portal") && verb.equals("enter"))
-            expected = null;
     }
 
     private static String normalize(String value) {
-        return value == null ? "" : Text.removeTags(value).toLowerCase(java.util.Locale.ROOT);
+        return value == null ? "" : Text.removeTags(value).replace('\u00a0', ' ').trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     void locate(boolean house, boolean differentMenu, boolean building, int tick) {
@@ -211,7 +209,7 @@ final class HostedHouseVisit {
     }
 
     void menu(Set<Integer> current, List<String> visibleNames) {
-        if (kind == Kind.HOST && furniture != null && furniture.nexus && (!nexusRead || !slots.equals(current) || !names.equals(visibleNames))) {
+        if (kind == Kind.HOST && (furniture == null || furniture.nexus) && (!nexusRead || !slots.equals(current) || !names.equals(visibleNames))) {
             nexusRead = true;
             names = List.copyOf(visibleNames);
             slots = Set.copyOf(current);

@@ -55,19 +55,12 @@ import static net.runelite.client.ui.ColorScheme.*;
      * therefore displays as minus 15 s; showing the raw preference read as a surcharge.
      */
     static String biasChip(int preferenceSeconds) {
-        if (preferenceSeconds == 0) return "neutral";
-        int adjustment = -preferenceSeconds;
-        return (adjustment > 0 ? "+" : "−") + Math.abs(adjustment) + "s";
+        return preferenceSeconds == 0 ? "neutral" : MethodPriority.chipText(-preferenceSeconds);
     }
 
     static Color biasColor(int seconds) {
         if (seconds == 0) return LIGHT_GRAY_COLOR;
         return seconds > 0 ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR;
-    }
-
-    /** The balloon section's chip: off, on, or "low logs" when an unlocked route's storage is low. */
-    static String balloonState(boolean balloonsOn, boolean lowLogs) {
-        return !balloonsOn ? "off" : (lowLogs ? "low logs" : "on");
     }
 
     /** The spirit-tree section's chip: all (smart tracking off), on (not synced yet), none, or the count. */
@@ -77,20 +70,11 @@ import static net.runelite.client.ui.ColorScheme.*;
         return planted == 0 ? "none" : planted + " planted";
     }
 
-    /**
-     * The Log-storage-low warning banner: like the bank warning, it lives in the notes strip so it
-     * is visible even while the balloon section is collapsed. Shows the low types as item icons.
-     */
-    JPanel balloonLowBanner(List<String> lowTypes) {
-        return NoticesView.warning("logs", plugin::routeToBalloon, logStacks(lowTypes));
-    }
-
-    private JPanel logStacks(List<String> types) {
+    private JPanel logStacks(int[] counts) {
         var grid = panel(new GridLayout(0, 3, 2, 2), DARKER_GRAY_COLOR);
         pad(grid, 0, 14, 2, 0);
-        int[] counts = plugin.getBalloonStoredCounts();
         for (int i = 0; i < counts.length; i++)
-            if (types.contains(BalloonLogStorage.TYPE_NAMES[i])) grid.add(logIcon(i, counts[i]));
+            if (counts[i] >= 0) grid.add(logIcon(i, counts[i]));
         return fullWidth(grid);
     }
 
@@ -100,7 +84,8 @@ import static net.runelite.client.ui.ColorScheme.*;
 
     private JPanel shell(String id, String key, String state, Color color) {
         var label = new JLabel(get(id + ".title"));
-        if (TravelText.has(id + ".icon")) label.setIcon(pohIcon(get(id + ".icon")).getIcon());
+        if ("balloons".equals(id) && color == PROGRESS_INPROGRESS_COLOR) label.setIcon(Glyph.BANNER_WARNING.icon);
+        else if (TravelText.has(id + ".icon")) label.setIcon(pohIcon(get(id + ".icon")).getIcon());
         boolean open = expanded.contains(key);
         return sectionShell(label, get(id + ".tip"), open, () -> {
             if (open) expanded.remove(key);
@@ -178,7 +163,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         }
         var edits = new ArrayList<>(plugin.houseFurnitureEdits());
         addJewelleryBox(body, edits.remove(item("pohJewelleryBoxTier").name()));
-        body.add(houseSettings(confirmed, edits));
+        body.add(houseSettings(edits));
         List<String> destinations = plugin.nexusDestinations();
         if (destinations != null) {
             JPanel nexus = nexus("nexus", destinations.size(), destinations, plugin.nexusShortcut(), plugin.nexusMenuExtras());
@@ -250,11 +235,11 @@ import static net.runelite.client.ui.ColorScheme.*;
         return names.isEmpty() ? empty : escapeHtml(String.join(", ", names));
     }
 
-    private JPanel houseSettings(boolean confirmed, List<String> edits) {
+    private JPanel houseSettings(List<String> edits) {
         JPanel settings = shell("settings", edits.isEmpty() ? "" : "Edited", BRAND_ORANGE);
         if (!expanded.contains("settings")) return settings;
         if (!edits.isEmpty()) settings.add(houseDetail("Edited: " + escapeHtml(String.join(", ", edits))));
-        if (!confirmed) settings.add(toggle("pohSmartDetect", 0));
+        settings.add(toggle("pohSmartDetect", 0));
         int count = 0;
         for (PohMount mount : PohMount.values())
             if (Boolean.TRUE.equals(plugin.configValue(mount.key, Boolean.class))) count++;
@@ -384,17 +369,20 @@ import static net.runelite.client.ui.ColorScheme.*;
         ShortestPathConfig config = plugin.getGpsConfig();
         boolean balloonsOn = config.useHotAirBalloons();
         boolean smart = config.balloonSmartMode();
-        List<String> lowTypes = plugin.getBalloonLowLogTypes();
-
-        Color stateColor = !balloonsOn ? LIGHT_GRAY_COLOR
-            : (lowTypes.isEmpty() ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR);
-        return section("balloons", balloonState(balloonsOn, !lowTypes.isEmpty()), stateColor, body -> {
+        int[] counts = plugin.getBalloonStoredCounts();
+        boolean visited = plugin.visitedBalloonStation();
+        boolean incomplete = !visited || Arrays.stream(counts).anyMatch(count -> count < 0);
+        String warning = plugin.balloonWarning();
+        String state = warning != null ? warning : balloonsOn ? "on" : "off";
+        Color color = warning != null ? PROGRESS_INPROGRESS_COLOR : balloonsOn ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR;
+        return section("balloons", state, color, body -> {
             body.add(spinner("balloonLogWarningThreshold", 0, 100, 1, 28));
-            if (config.balloonStorageSynced()) {
+            if (visited && Arrays.stream(counts).anyMatch(count -> count >= 0)) {
                 body.add(note("Log storage:", LIGHT_GRAY_COLOR));
-                body.add(logStacks(List.of(BalloonLogStorage.TYPE_NAMES)));
+                body.add(logStacks(counts));
             }
-            else body.add(NoticesView.setupHelp("balloon", plugin::routeToBalloon));
+            if (incomplete || warning != null || BalloonLogStorage.empty(counts))
+                body.add(NoticesView.setupHelp(incomplete ? "balloon" : "logs", plugin::routeToBalloon));
             addMaster(body, toggle("balloonSmartMode", 18), smart);
             addMaster(body, toggle("useHotAirBalloons", 0), balloonsOn);
         });
@@ -445,7 +433,7 @@ import static net.runelite.client.ui.ColorScheme.*;
                 body.add(berthRow);
             }
             if (!plugin.isBoatBannerLive()) {
-                JLabel stale = wrappedLabel("(berths from last session)");
+                JLabel stale = wrappedLabel("Last known berths");
                 pad(stale, 1, 18, 2, 0);
                 body.add(stale);
             }

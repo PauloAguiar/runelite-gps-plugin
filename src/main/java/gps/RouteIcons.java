@@ -63,15 +63,7 @@ final class RouteIcons {
 
     /** The hull glyph for a tier. */
     static ImageIcon hullIcon(BoatHull hull) {
-        switch (hull) {
-            case RAFT:
-                return Glyph.BOAT_RAFT.icon;
-            case SKIFF:
-                return Glyph.BOAT_SKIFF.icon;
-            case SLOOP:
-            default:
-                return Glyph.BOAT_SLOOP.icon;
-        }
+        return Glyph.valueOf("BOAT_" + hull.name()).icon;
     }
 
     // Priority tiers (MethodPriority): stacked arrowheads, RimWorld-style — green up = prefer,

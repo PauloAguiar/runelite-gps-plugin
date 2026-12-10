@@ -139,7 +139,7 @@ import static gps.WorldPointUtil.unpackWorldY;
         for (var transport : transports) {
             // A transport to an already-SETTLED destination is pointless (settled = final under
             // cost-ordered settling); same-destination competitors race in the queue otherwise.
-            if (visited.get(transport.getDestination(), bankVisited)) continue;
+            if (visited.get(transport.getDestination(), bankVisited) || config.localReturnBlocked(transport, bankVisited)) continue;
             // NB: Do not need to check for wilderness level for transports, since transports have specific origin tile.
             // The whistle differential is REAL cost inside getAdditionalTransportCost, so a chain
             // (whistle -> landing site A -> fly to B) prices itself above the direct whistle-to-B
@@ -196,7 +196,7 @@ import static gps.WorldPointUtil.unpackWorldY;
                     // house template. Only true blocked-tile transports (origin == the map key,
                     // e.g. fairy rings) may be entered this way.
                     if (transport.getOrigin() != neighborPacked || !(transport.isUsableAtWildernessLevel(wildernessLevel))
-                        || visited.get(transport.getOrigin(), bankVisited)) {
+                        || visited.get(transport.getOrigin(), bankVisited) || config.localReturnBlocked(transport, bankVisited)) {
                         continue;
                     }
                     if (tentative != null && tentative.shouldPrune(transport.getOrigin(), bankVisited,

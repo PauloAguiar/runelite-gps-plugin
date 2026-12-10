@@ -12,7 +12,6 @@ import java.util.Set;
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
-import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
 import net.runelite.api.QuestState;
@@ -24,7 +23,7 @@ import static org.mockito.Mockito.*;
 public class WarningDirectionsTest
 {
 	@Test
-	public void directionsStayVisibleUntilTheBalloonCrateIsChecked() throws Exception
+	public void directionsStayVisibleUntilTheBalloonStationIsVisited() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
@@ -32,7 +31,7 @@ public class WarningDirectionsTest
 			when(plugin.getGpsConfig()).thenReturn(config);
 			when(config.useHotAirBalloons()).thenReturn(true);
 			when(config.balloonSmartMode()).thenReturn(true);
-			NoticesView view = new NoticesView(plugin, () -> { }, types -> new JPanel());
+			NoticesView view = new NoticesView(plugin, () -> { });
 			view.show(List.of(), false, false);
 			AbstractButton route = button(view, "Route to a balloon station");
 			assertNotNull(route);
@@ -40,7 +39,8 @@ public class WarningDirectionsTest
 			verify(plugin).routeToBalloon();
 			view.show(List.of(), false, false);
 			assertNotNull(button(view, "Route to a balloon station"));
-			when(config.balloonStorageSynced()).thenReturn(true);
+			when(plugin.visitedBalloonStation()).thenReturn(true);
+			when(plugin.balloonWarning()).thenReturn("no logs");
 			view.show(List.of(), false, false);
 			assertNull(button(view, "Route to a balloon station"));
 		});
@@ -55,7 +55,7 @@ public class WarningDirectionsTest
 			when(plugin.getGpsConfig()).thenReturn(config);
 			when(config.usePoh()).thenReturn(true);
 			when(config.pohSmartDetect()).thenReturn(true);
-			NoticesView view = new NoticesView(plugin, () -> { }, types -> new JPanel());
+			NoticesView view = new NoticesView(plugin, () -> { });
 			view.show(List.of(), false, false);
 			assertNull(button(view, "Route to my house portal"));
 			when(plugin.getHouseLocationName()).thenReturn("Rimmington");

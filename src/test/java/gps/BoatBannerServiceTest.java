@@ -1,12 +1,15 @@
 package gps;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.WorldType;
 import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.config.ConfigManager;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
@@ -38,6 +41,13 @@ public class BoatBannerServiceTest
 	ConfigManager configManager;
 
 	private static final String GROUP = "gps";
+
+	@Before
+	public void membersAccount()
+	{
+		lenient().when(configManager.getRSProfileKey()).thenReturn("rsprofile.first");
+		lenient().when(client.getWorldType()).thenReturn(EnumSet.of(WorldType.MEMBERS));
+	}
 
 	@Test
 	public void sailingRegistryMatchesRuneLiteBoatFields() throws ReflectiveOperationException
@@ -80,7 +90,6 @@ public class BoatBannerServiceTest
 
 		BoatBannerService service = new BoatBannerService(client, configManager, GROUP, notified::incrementAndGet);
 		assertNull("nothing collected yet", service.banner());
-		service.markDirty();
 		service.onTick();
 
 		List<String[]> rows = service.banner();
@@ -108,7 +117,7 @@ public class BoatBannerServiceTest
 		// A hull tier this build does not know (0 is the raft).
 		when(client.getVarbitValue(VarbitID.SAILING_BOAT_2_TYPE)).thenReturn(7);
 		BoatBannerService service = new BoatBannerService(client, configManager, GROUP, null);
-		service.refresh();
+		service.onTick();
 		assertEquals(1, service.banner().size());
 		assertEquals("no readable name: the slot label", "Boat 2", service.banner().get(0)[0]);
 		assertEquals("unknown hull shows no type", "", service.banner().get(0)[2]);
@@ -133,6 +142,53 @@ public class BoatBannerServiceTest
 		service.reset();
 		assertNull(service.banner());
 		assertFalse(service.isLive());
+	}
+
+	@Test
+	public void anExistingSessionWaitsForItsProfileThenReadsWithoutDocking()
+	{
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(configManager.getRSProfileKey()).thenReturn(null, "rsprofile.first");
+		when(client.getVarbitValue(VarbitID.SAILING_BOAT_1_OWNED)).thenReturn(1);
+		BoatBannerService service = new BoatBannerService(client, configManager, GROUP, null);
+		service.onTick();
+		assertNull(service.banner());
+		service.onTick();
+		assertEquals(1, service.banner().size());
+		assertTrue(service.isLive());
+	}
+
+	@Test
+	public void characterChangeAndFreeWorldCannotOverwriteOrInheritBoatData()
+	{
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(client.getVarbitValue(VarbitID.SAILING_BOAT_1_OWNED)).thenReturn(1);
+		BoatBannerService service = new BoatBannerService(client, configManager, GROUP, null);
+		service.onTick();
+		assertEquals(1, service.banner().size());
+
+		when(client.getWorldType()).thenReturn(EnumSet.noneOf(WorldType.class));
+		service.markDirty();
+		service.onTick();
+		assertFalse(service.isLive());
+		assertEquals(1, service.banner().size());
+
+		service.reset();
+		when(configManager.getRSProfileKey()).thenReturn("rsprofile.second");
+		when(configManager.getRSProfileConfiguration(GROUP, BoatBannerService.CONFIG_KEY_BOAT_PORTS))
+			.thenReturn("Second Boat|Brimhaven|Raft");
+		service.restore();
+		service.onTick();
+		assertEquals("Second Boat", service.banner().get(0)[0]);
+		assertFalse(service.isLive());
+		verify(configManager, never()).setRSProfileConfiguration(GROUP, BoatBannerService.CONFIG_KEY_BOAT_PORTS, "");
+
+		when(client.getWorldType()).thenReturn(EnumSet.of(WorldType.MEMBERS));
+		when(client.getVarbitValue(VarbitID.SAILING_BOAT_1_OWNED)).thenReturn(0);
+		service.markDirty();
+		service.onTick();
+		assertTrue(service.isLive());
+		assertTrue(service.banner().isEmpty());
 	}
 
 	@Test

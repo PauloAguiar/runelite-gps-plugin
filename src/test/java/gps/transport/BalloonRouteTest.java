@@ -32,7 +32,7 @@ import gps.transport.requirement.ItemRequirement;
  * station to Varrock must require 40 Firemaking, a willow log, and the Varrock unlock (2872=1) —
  * verified against live varbit values (a player with 2872=1 can fly there; 2869=0 cannot fly to
  * Castle Wars). The log can be paid from the inventory or from the balloon storage crates
- * (chat-parsed counts; see {@link gps.BalloonLogStorage}).
+ * (counts reported by the game).
  */
 public class BalloonRouteTest
 {
@@ -156,7 +156,6 @@ public class BalloonRouteTest
 	{
 		ShortestPathConfig config = balloonConfig();
 		when(config.balloonSmartMode()).thenReturn(true);
-		when(config.balloonStoredWillowLogs()).thenReturn(5);
 
 		boolean[] usable = flightUsability(loggedInClient(), config);
 		assertTrue("with willow logs in storage, the Varrock flight must be usable", usable[0]);
@@ -168,7 +167,6 @@ public class BalloonRouteTest
 	public void smartModeOffIgnoresTheStoredCounts()
 	{
 		ShortestPathConfig config = balloonConfig();
-		when(config.balloonStoredWillowLogs()).thenReturn(5);
 
 		boolean[] usable = flightUsability(loggedInClient(), config);
 		assertFalse("without smart mode, stored counts must not make the Varrock flight usable", usable[0]);
@@ -196,6 +194,7 @@ public class BalloonRouteTest
 	private static boolean[] flightUsability(Client client, ShortestPathConfig config)
 	{
 		PathfinderConfig cfg = new TestPathfinderConfig(client, config);
+		cfg.setBalloonStoredLogs(Map.of(WILLOW_LOGS, 5));
 		cfg.refresh();
 
 		boolean varrock = false;

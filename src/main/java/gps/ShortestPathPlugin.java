@@ -57,7 +57,6 @@ public class ShortestPathPlugin extends Plugin {
     @Inject private PathTileOverlay pathOverlay;
     @Inject private PathMinimapOverlay pathMinimapOverlay;
     @Inject private PathMapOverlay pathMapOverlay;
-    @Inject private PathMapTooltipOverlay pathMapTooltipOverlay;
     @Inject private RouteDirectionsOverlay routeDirectionsOverlay;
     // The next item step's highlight on the inventory, equipment and bank widgets.
     private RouteItemOverlay routeItemOverlay;
@@ -149,6 +148,9 @@ public class ShortestPathPlugin extends Plugin {
         () -> config.nearestBankHotkey(), () -> goToNearestBank(false),
         () -> config.nearestBankAndBackHotkey(), () -> goToNearestBank(true));
     private SpiritTreeSync spiritTrees;
+    private BalloonLogStorage balloonStorage;
+    private Set<Integer> balloonStations;
+    private int[] routedBalloonCounts;
 
     @Provides public ShortestPathConfig provideConfig(ConfigManager configManager) {
         return configManager.getConfig(ShortestPathConfig.class);
@@ -164,7 +166,7 @@ public class ShortestPathPlugin extends Plugin {
         houseFurniture = new PohFurnitureSettings(config, configManager);
         pohDetection = new PohDetectionService(() -> PlayerOwnedHouse.scene(client.getTopLevelWorldView(), () -> hostVisit.kind() != Kind.OWN || PohNexus.differentOpenMenu(client)),
             () -> client.getVarbitValue(VarbitID.POH_BUILDING_MODE) == 1,
-            () -> config.pohSmartDetect() && hostVisit.kind() == Kind.OWN, houseFurniture,
+            () -> hostVisit.kind() == Kind.OWN && config.usePoh() && config.pohSmartDetect(), houseFurniture,
             configManager, CONFIG_GROUP, () -> {
             applyPohPortalScan(true);
             refreshTravelOptions();
@@ -178,6 +180,8 @@ public class ShortestPathPlugin extends Plugin {
         charges.reset();
         routedCharges = Map.of();
         pathfinderConfig = new PathfinderConfig(client, config, houseFurniture);
+        balloonStations = warningStops(pathfinderConfig.getAllTransports(), TransportType.HOT_AIR_BALLOON, null);
+        balloonStorage = new BalloonLogStorage(configManager, gson, balloonStations);
         fossilTravel = new FossilTravel(client, configManager);
         bankSnapshots = new BankSnapshotService(configManager, CONFIG_GROUP, config::rememberBank, pathfinderConfig);
         spiritTrees = new SpiritTreeSync(configManager, CONFIG_GROUP, pathfinderConfig, () -> {
@@ -195,16 +199,13 @@ public class ShortestPathPlugin extends Plugin {
         overlayManager.add(pathOverlay);
         overlayManager.add(pathMinimapOverlay);
         overlayManager.add(pathMapOverlay);
-        overlayManager.add(pathMapTooltipOverlay);
         overlayManager.add(routeDirectionsOverlay);
         routeItemOverlay = new RouteItemOverlay(this);
         overlayManager.add(routeItemOverlay);
         routeWidgetOverlay = new RouteWidgetOverlay(client, this);
         overlayManager.add(routeWidgetOverlay);
 
-        exclusions.load();
-        preferences.load();
-        searchMemory.load();
+        loadProfileChoices();
         routes.start(new AlternativeRoutesService(clientThread, pathfinderConfig.copyForPlanning()));
         altPanel = new ShortestPathPanel(this);
         sidebar = new SidebarButton(clientToolbar, NavigationButton.builder().tooltip("GPS").icon(RouteIcons.gpsPin()).priority(70)
@@ -237,7 +238,6 @@ public class ShortestPathPlugin extends Plugin {
         overlayManager.remove(pathOverlay);
         overlayManager.remove(pathMinimapOverlay);
         overlayManager.remove(pathMapOverlay);
-        overlayManager.remove(pathMapTooltipOverlay);
         overlayManager.remove(routeDirectionsOverlay);
         overlayManager.remove(routeItemOverlay);
         overlayManager.remove(routeWidgetOverlay);
@@ -372,7 +372,7 @@ public class ShortestPathPlugin extends Plugin {
             companions.refresh();
             return;
         }
-        if (!CONFIG_GROUP.equals(event.getGroup())) return;
+        if (!CONFIG_GROUP.equals(event.getGroup()) || "balloonLogSnapshot".equals(key)) return;
         if (event.getProfile() != null && PohFurnitureSettings.contains(key) && pohDetection != null) {
             // One refresh on the next tick also serves a rescan that writes several settings.
             clientThread.invoke(pohDetection::settingsChanged);
@@ -480,27 +480,44 @@ public class ShortestPathPlugin extends Plugin {
     @Subscribe public void onWorldChanged(WorldChanged event) {
         forgetHouseEntry();
         if (pathfinderConfig == null) return;
+        boatBannerService.markDirty();
         nextTick(pathfinderConfig::refresh);
     }
 
-    @Subscribe public void onProfileChanged(ProfileChanged event) { clientThread.invoke(routes::restoreMode); }
+    private void loadProfileChoices() {
+        exclusions.load();
+        preferences.load();
+        searchMemory.load();
+    }
+
+    @Subscribe public void onProfileChanged(ProfileChanged event) {
+        clientThread.invoke(() -> {
+            loadProfileChoices();
+            routes.restoreMode();
+            if (altPanel != null) SwingUtilities.invokeLater(altPanel::profileChanged);
+        });
+    }
 
     @Subscribe public void onRuneScapeProfileChanged(RuneScapeProfileChanged event) {
         forgetHouseEntry();
         if (pohDetection == null) return;
         clientThread.invokeLater(() -> {
             charges.reset();
+            balloonStorage.restore();
+            updateBalloonBalances();
             fossilTravel.reset();
             pathfinderConfig.setFossilUnlocks(0);
             pohDetection.reset();
             spiritTrees.reset();
             bankSnapshots.forget();
+            boatBannerService.reset();
             boolean loggedIn = client.getGameState() == GameState.LOGGED_IN;
             if (loggedIn) {
                 pohDetection.restore();
                 restoreFossilTravel();
                 spiritTrees.restore();
                 bankSnapshots.restore();
+                boatBannerService.restore();
             }
             applyPohPortalScan(loggedIn);
             refreshTravelOptions();
@@ -520,7 +537,7 @@ public class ShortestPathPlugin extends Plugin {
         if (event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM)
             fossilTravel.pendantMessage(event.getMessage());
         charges.message(client, event);
-        BalloonLogStorage.track(event.getType(), event.getMessage(), config, configManager, CONFIG_GROUP);
+        balloonStorage.track(event.getType(), event.getMessage());
         CanoeAxeStorage.track(event.getType(), event.getMessage(), configManager, CONFIG_GROUP);
     }
 
@@ -531,7 +548,7 @@ public class ShortestPathPlugin extends Plugin {
         hostVisit.clicked(event.getParam1(), event.getId(), event.getItemId(), event.getMenuOption(), target,
             client.getTickCount(), client.getVarbitValue(VarbitID.POH_TELE_TOGGLE) == 0,
             pathfinderConfig == null ? Map.of() : pathfinderConfig.getHousePortals(), getLastKnownPlayerLocation());
-        if (NetworkMenuRows.ownTreeSelected(client, event.getParam1(), event.getWidget()))
+        if (NetworkMenuRows.ownHouseSelected(client, event.getParam1(), event.getWidget()))
             hostVisit.expect(Kind.OWN, client.getTickCount());
         fossilTravel.menu(event);
         charges.operation(event.getItemId(), event.getMenuOption(), client.getTickCount());
@@ -544,21 +561,24 @@ public class ShortestPathPlugin extends Plugin {
 
     @Subscribe public void onGameTick(GameTick tick) {
         trackHouseVisit();
+        cachePlayerLocation();
+        balloonStorage.restore();
+        balloonStorage.visit(lastKnownPlayerLocation);
+        boolean balloonChanged = updateBalloonBalances();
         int fossilUnlocks = fossilTravel.observe();
-        if (routedCharges != charges.counts() || fossilUnlocks != pathfinderConfig.getFossilUnlocks()) {
+        if (balloonChanged || routedCharges != charges.counts() || fossilUnlocks != pathfinderConfig.getFossilUnlocks()) {
             pathfinderConfig.setFossilUnlocks(fossilUnlocks);
             routedCharges = charges.counts();
             pathfinderConfig.setCheckedCharges(routedCharges);
-            recomputeAlternatives();
+            routes.availabilityChanged();
         }
         // The tick as named steps (plan step L10), in the order they always ran.
         routes.refreshCatalogIfDue();
-        cachePlayerLocation();
         boatBannerService.onTick();
         seaObstacles.onTick();
         runPendingTasks();
         routes.maybeAutoCompute();
-        if (panelVarbits.onTick(client)) refreshTravelOptions();
+        if (panelVarbits.onTick(client) || balloonChanged) refreshTravelOptions();
         Player localPlayer = client.getLocalPlayer();
         if (localPlayer == null) return;
         pohDetection.onTick();
@@ -690,8 +710,7 @@ public class ShortestPathPlugin extends Plugin {
         // levels and reroute (a route planned at Agility 80 looped around the slayer dungeon's 81
         // Agility strange floors after a boost, 2026-10-20).
         if (pathfinderConfig != null && pathfinderConfig.levelGateCrossed(event.getSkill(), event.getBoostedLevel())) {
-            pathfinderConfig.refresh();
-            routes.recompute();
+            refreshTravelNetwork();
         }
     }
 
@@ -703,7 +722,7 @@ public class ShortestPathPlugin extends Plugin {
             // re-read it for the usable set, the item cue and the step list, and re-classify the catalog.
             itemsVersion++;
             pathfinderConfig.refresh();
-            routes.spellbookChanged();
+            routes.availabilityChanged();
         }
     }
 
@@ -720,6 +739,8 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     private void restoreDetectionsFromConfig() {
+        balloonStorage.restore();
+        updateBalloonBalances();
         bankSnapshots.restore();
         restoreFossilTravel();
         spiritTrees.restore();
@@ -887,8 +908,16 @@ public class ShortestPathPlugin extends Plugin {
         return stops;
     }
 
+    private boolean updateBalloonBalances() {
+        int[] counts = balloonStorage.counts();
+        if (routedBalloonCounts == counts) return false;
+        routedBalloonCounts = counts;
+        pathfinderConfig.setBalloonStoredLogs(balloonStorage.items());
+        return true;
+    }
+
     void routeToBalloon() {
-        destination.visitStop(warningStops(pathfinderConfig.getAllTransports(), TransportType.HOT_AIR_BALLOON, null), "balloon station", false);
+        destination.visitStop(balloonStations, "balloon station", false);
     }
 
     void routeToSpiritTree() {
@@ -1127,10 +1156,13 @@ public class ShortestPathPlugin extends Plugin {
         nexusMenuExtras = hostVisit.kind() == Kind.OWN && nexus != null && PohNexus.menuOpen(client) && !PohNexus.differentOpenMenu(client)
             ? PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS) : List.of();
         pathfinderConfig.setPohPortalScan(pohDetection.isConfirmed() ? pohDetection.builtPortals() : null, pohDetection.hasNexus());
-        if (changed) {
-            pathfinderConfig.refresh();
-            routes.recompute();
-        }
+        if (changed) refreshTravelNetwork();
+    }
+
+    private void refreshTravelNetwork() {
+        pathfinderConfig.refresh();
+        if (destination.isRoundTrip()) routes.availabilityChanged();
+        else routes.recompute();
     }
 
     public boolean isPohScanned() { return pohDetection != null && pohDetection.isScanned(); }
@@ -1184,6 +1216,7 @@ public class ShortestPathPlugin extends Plugin {
         var previous = hostVisit.kind();
         hostVisit.locate(house, house && PohNexus.differentOpenMenu(client),
             house && client.getVarbitValue(VarbitID.POH_BUILDING_MODE) == 1, client.getTickCount());
+        if (hostVisit.kind() == Kind.OWN) pohDetection.observeOwnVisit();
         if (previous != Kind.HOST && hostVisit.kind() == Kind.HOST) hostVisit.startScan();
         if (hostVisit.sampleDue(client.getTickCount())) {
             var scene = PlayerOwnedHouse.scene(view, () -> true);
@@ -1196,8 +1229,7 @@ public class ShortestPathPlugin extends Plugin {
         boolean enabled = inside ? hostVisit.useThisHost() && hostVisit.currentEligible() : hostVisit.enabled();
         if (pathfinderConfig != null && pathfinderConfig.setHostedVisit(enabled
             ? new HostedHouse(true, inside, hostVisit.furniture(), hostVisit.slots(), hostVisit.entrance()) : HostedHouse.OFF)) {
-            pathfinderConfig.refresh();
-            recomputeAlternatives();
+            refreshTravelNetwork();
         }
         refreshTravelOptions();
     }
@@ -1247,15 +1279,12 @@ public class ShortestPathPlugin extends Plugin {
         return pohDetection == null ? List.of() : pohDetection.detectedNames();
     }
 
-    /**
-     * The balloon log types that warrant a low-storage warning: routes the player has unlocked
-     * (per the cached varbits) whose stored count sits below the configured threshold. Empty when
-     * smart mode is off, the threshold is 0, the storage was never synced, or nothing is low.
-     */
-    public List<String> getBalloonLowLogTypes() { return panelVarbits.balloonLowLogTypes(config); }
+    String balloonWarning() { return panelVarbits.balloonWarning(config, visitedBalloonStation(), balloonStorage.counts()); }
 
     /** The chat-parsed stored log counts, in {@link BalloonLogStorage#TYPE_NAMES} order. */
-    public int[] getBalloonStoredCounts() { return BalloonLogStorage.counts(config); }
+    public int[] getBalloonStoredCounts() { return balloonStorage.counts().clone(); }
+
+    boolean visitedBalloonStation() { return balloonStorage.visited(); }
 
     /** Item images for the panel's Log storage icons. */
 

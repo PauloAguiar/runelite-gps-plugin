@@ -41,7 +41,9 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
@@ -68,14 +70,6 @@ public class ConfigSectionsViewTest
 		assertEquals(ColorScheme.LIGHT_GRAY_COLOR, ConfigSectionsView.biasColor(0));
 		assertEquals(ColorScheme.PROGRESS_COMPLETE_COLOR, ConfigSectionsView.biasColor(15));
 		assertEquals(ColorScheme.PROGRESS_INPROGRESS_COLOR, ConfigSectionsView.biasColor(-15));
-	}
-
-	@Test
-	public void theBalloonChipSaysOffOnOrLowLogs()
-	{
-		assertEquals("off", ConfigSectionsView.balloonState(false, true));
-		assertEquals("on", ConfigSectionsView.balloonState(true, false));
-		assertEquals("low logs", ConfigSectionsView.balloonState(true, true));
 	}
 
 	@Test
@@ -158,7 +152,7 @@ public class ConfigSectionsViewTest
 			when(plugin.hasConfirmedHouse()).thenReturn(true);
 			when(plugin.isPohScanned()).thenReturn(true);
 			house = view.sections().get(0);
-			assertNull("A confirmed house has no passive preview", button(house, preview));
+			assertNotNull("Automatic rescans can be toggled after the first confirmation", button(house, preview));
 			AbstractButton repeat = button(house, "Scan my house");
 			assertTrue(repeat instanceof JButton);
 			assertEquals(Glyph.HOUSE.icon, repeat.getIcon());
@@ -640,7 +634,8 @@ public class ConfigSectionsViewTest
 			when(plugin.getGpsConfig()).thenReturn(config);
 			when(config.useHotAirBalloons()).thenReturn(true);
 			when(config.balloonSmartMode()).thenReturn(true);
-			when(config.balloonStorageSynced()).thenReturn(true);
+			when(plugin.visitedBalloonStation()).thenReturn(true);
+			when(plugin.balloonWarning()).thenReturn("low logs");
 			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
 			when(plugin.getBalloonStoredCounts()).thenReturn(new int[]{0, 1, 2, 3, 4});
 			var images = mock(ItemManager.class);
@@ -650,24 +645,29 @@ public class ConfigSectionsViewTest
 				eq(true))).thenReturn(sprite);
 			ConfigSectionsView view = new ConfigSectionsView(plugin, () -> { }, () -> { });
 			press(view.sections().get(4).getComponent(0));
-			JPanel section = view.sections().get(4);
-			JPanel banner = view.balloonLowBanner(List.of(BalloonLogStorage.TYPE_NAMES));
-			for (JPanel panel : List.of(section, banner))
+			JPanel panel = view.sections().get(4);
+			assertSame(RouteIcons.Glyph.BANNER_WARNING.icon, label(panel, "Hot air balloons").getIcon());
+			assertNotNull(label(panel, "low logs"));
+			button(panel, "Route to a balloon station").doClick(0);
+			verify(plugin).routeToBalloon();
+			for (int width : new int[]{170, 200, 225})
 			{
-				for (int width : new int[]{170, 200, 225})
+				panel.setSize(width, panel.getPreferredSize().height);
+				layoutTree(panel);
+				for (String type : BalloonLogStorage.TYPE_NAMES)
 				{
-					panel.setSize(width, panel.getPreferredSize().height);
-					layoutTree(panel);
-					for (String type : BalloonLogStorage.TYPE_NAMES)
-					{
-						JLabel stack = find(panel, JLabel.class, item -> item.getToolTipText() != null
-							&& item.getToolTipText().endsWith(" " + type + " logs in storage"));
+					JLabel stack = find(panel, JLabel.class, item -> item.getToolTipText() != null
+						&& item.getToolTipText().endsWith(" " + type + " logs in storage"));
 						assertNotNull(type, stack);
-						assertTrue(type + " fully visible at " + width, stack.getVisibleRect().width >= 36
-							&& stack.getVisibleRect().height >= 32);
-					}
+					assertTrue(type + " fully visible at " + width, stack.getVisibleRect().width >= 36
+						&& stack.getVisibleRect().height >= 32);
 				}
 			}
+			when(plugin.balloonWarning()).thenReturn(null);
+			when(plugin.getBalloonStoredCounts()).thenReturn(new int[5]);
+			JPanel quiet = view.sections().get(4);
+			assertNotSame(RouteIcons.Glyph.BANNER_WARNING.icon, label(quiet, "Hot air balloons").getIcon());
+			assertTrue(button(quiet, "Route to a balloon station").isEnabled());
 		});
 	}
 

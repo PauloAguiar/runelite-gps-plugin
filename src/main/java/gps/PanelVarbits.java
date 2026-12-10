@@ -29,6 +29,7 @@ final class PanelVarbits {
         houseLocationId = location;
         var unlocks = new int[BALLOON_UNLOCKS.length];
         for (int i = 0; i < unlocks.length; i++) unlocks[i] = client.getVarbitValue(BALLOON_UNLOCKS[i]);
+        changed |= !Arrays.equals(unlocks, balloonUnlockVarbits);
         balloonUnlockVarbits = unlocks;
         return changed;
     }
@@ -40,16 +41,17 @@ final class PanelVarbits {
         return (id > 0 && id < HOUSE_LOCATIONS.length) ? HOUSE_LOCATIONS[id] : null;
     }
 
-    /**
-     * The balloon log types that warrant a low-storage warning: routes the player has unlocked
-     * whose stored count sits below the configured threshold. Empty when smart mode is off, the
-     * storage was never synced, or nothing is low.
-     */
-    List<String> balloonLowLogTypes(ShortestPathConfig config) {
-        if (!config.useHotAirBalloons() || !config.balloonSmartMode() || !config.balloonStorageSynced())
-            return List.of();
-        return BalloonLogStorage.lowTypes(BalloonLogStorage.counts(config), balloonRoutesUnlocked(balloonUnlockVarbits),
-            config.balloonLogWarningThreshold());
+    String balloonWarning(ShortestPathConfig config, boolean visited, int[] counts) {
+        int threshold = config.balloonLogWarningThreshold();
+        if (!visited || !config.useHotAirBalloons() || !config.balloonSmartMode() || threshold <= 0) return null;
+        boolean[] unlocked = balloonRoutesUnlocked(balloonUnlockVarbits);
+        boolean unknown = false;
+        for (int i = 0; i < unlocked.length; i++) {
+            if (!unlocked[i]) continue;
+            if (counts[i] < 0) unknown = true;
+            else if (counts[i] < threshold) return BalloonLogStorage.empty(counts) ? "no logs" : "low logs";
+        }
+        return unknown ? "check logs" : null;
     }
 
     /**

@@ -32,10 +32,10 @@ public class RouteListViewTest
 	@Test
 	public void durationsReadAsSecondsThenMinutes()
 	{
-		assertEquals("0s", RouteListView.formatDuration(0));
-		assertEquals("59s", RouteListView.formatDuration(59));
-		assertEquals("1m 0s", RouteListView.formatDuration(60));
-		assertEquals("2m 5s", RouteListView.formatDuration(125));
+		assertEquals("0s", RouteDirections.formatDuration(0));
+		assertEquals("59s", RouteDirections.formatDuration(59));
+		assertEquals("1m 0s", RouteDirections.formatDuration(60));
+		assertEquals("2m 5s", RouteDirections.formatDuration(125));
 	}
 
 	@Test

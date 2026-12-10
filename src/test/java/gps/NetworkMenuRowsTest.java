@@ -3,6 +3,7 @@ package gps;
 import gps.transport.TransportType;
 import net.runelite.api.Client;
 import net.runelite.api.gameval.InterfaceID.*;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import org.junit.Test;
 import static gps.transport.TransportType.*;
@@ -56,14 +57,38 @@ public class NetworkMenuRowsTest {
 			assertNull(target(SPIRIT_TREE, "C: Your house"));
 			group(layout[0], row("Spirit Tree Locations"));
 			assertSame(house, target(SPIRIT_TREE, "C: Your house"));
-			assertTrue(NetworkMenuRows.ownTreeSelected(client, layout[1], house));
-			assertFalse(NetworkMenuRows.ownTreeSelected(client, layout[0], house));
+			assertTrue(NetworkMenuRows.ownHouseSelected(client, layout[1], house));
+			assertFalse(NetworkMenuRows.ownHouseSelected(client, layout[0], house));
 			assertNull(target(SPIRIT_TREE, "7: Port Sarim"));
 			assertNull(target(SPIRIT_TREE, "C: House"));
 			when(house.isHidden()).thenReturn(true);
-			assertFalse(NetworkMenuRows.ownTreeSelected(client, layout[1], house));
+			assertFalse(NetworkMenuRows.ownHouseSelected(client, layout[1], house));
 			assertNull(target(SPIRIT_TREE, "C: Your house"));
 		}
+	}
+
+	@Test public void onlyConfirmingTheDiqDialCombinationIndicatesPersonalHouseEntry() {
+		Widget confirm = row("Teleport");
+		when(client.getVarbitValue(VarbitID.FAIRYRING_1)).thenReturn(1);
+		when(client.getVarbitValue(VarbitID.FAIRYRING_3)).thenReturn(3);
+		assertTrue(NetworkMenuRows.ownHouseSelected(client, Fairyrings.CONFIRM, confirm));
+		assertFalse(NetworkMenuRows.ownHouseSelected(client, Fairyrings._3_CLOCKWISE, confirm));
+		when(client.getVarbitValue(VarbitID.FAIRYRING_2)).thenReturn(1);
+		assertFalse(NetworkMenuRows.ownHouseSelected(client, Fairyrings.CONFIRM, confirm));
+	}
+
+	@Test public void turningOffActiveBuildingModeIdentifiesTheRebuiltPersonalHouse() {
+		Widget off = row("Off");
+		when(client.getVarbitValue(VarbitID.POH_BUILDING_MODE)).thenReturn(1);
+		assertFalse(NetworkMenuRows.ownHouseSelected(client, PohOptions.BUILD_MODE_OFF, off));
+		var house = mock(net.runelite.api.WorldView.class);
+		when(house.isInstance()).thenReturn(true);
+		when(house.getMapRegions()).thenReturn(new int[]{7534});
+		when(client.getTopLevelWorldView()).thenReturn(house);
+		assertTrue(NetworkMenuRows.ownHouseSelected(client, PohOptions.BUILD_MODE_OFF, off));
+		assertFalse(NetworkMenuRows.ownHouseSelected(client, PohOptions.DEFAULT_BUILD_MODE_OFF, off));
+		when(client.getVarbitValue(VarbitID.POH_BUILDING_MODE)).thenReturn(0);
+		assertFalse(NetworkMenuRows.ownHouseSelected(client, PohOptions.BUILD_MODE_OFF, off));
 	}
 
 	@Test public void boxRejectsUnavailableAndMountedChoicesAndUsesItsOwnNames() {

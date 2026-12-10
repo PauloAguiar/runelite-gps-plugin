@@ -146,6 +146,10 @@ public class RoutePreferencesTest
 		runClientThreadCallsInline();
 		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE))
 			.thenReturn(null, "OWNED_WITH_BANK", "OWNED_INVENTORY");
+		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_FAVORITES))
+			.thenReturn("favorite\tMy tree\t123", null, null);
+		when(configManager.getConfiguration(GROUP, RoutePreferences.CONFIG_KEY_BANK_PREFERENCE, Integer.class))
+			.thenReturn(15, null, null);
 		EventBus events = new EventBus();
 		events.register(plugin);
 		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
@@ -154,6 +158,9 @@ public class RoutePreferencesTest
 		{
 			events.post(new ProfileChanged());
 			assertEquals(expected, plugin.getRoutesMode());
+			boolean firstProfile = expected == AlternativeRoutesMode.OWNED_PREPARED;
+			assertEquals(firstProfile ? 1 : 0, plugin.getFavoriteDestinations().size());
+			assertEquals(firstProfile ? 15 : 0, plugin.getBankPreferenceSeconds());
 		}
 		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_WITH_BANK");
 		verify(configManager).setConfiguration(eq(GROUP), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
@@ -290,5 +297,8 @@ public class RoutePreferencesTest
 		assertEquals("the removed tier did not persist", MethodPriority.NORMAL, loaded.priorityOf(fairy));
 		assertEquals(15, loaded.walkPreferenceSeconds());
 		assertEquals(-5, loaded.bankPreferenceSeconds());
+		when(configManager.getConfiguration(GROUP, RoutePreferences.CONFIG_KEY_PRIORITIES)).thenReturn(null);
+		loaded.load();
+		assertEquals(MethodPriority.NORMAL, loaded.priorityOf(tab));
 	}
 }

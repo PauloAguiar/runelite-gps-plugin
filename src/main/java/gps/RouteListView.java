@@ -94,12 +94,6 @@ final class RouteListView extends JPanel {
         return (int) Math.ceil(routeEtaUnits(route) * CostUnits.SECONDS_PER_UNIT);
     }
 
-    /** Seconds as "59s" or "1m 5s". */
-    static String formatDuration(int seconds) {
-        if (seconds < 60) return seconds + "s";
-        return (seconds / 60) + "m " + (seconds % 60) + "s";
-    }
-
     /**
      * Whether the found routes already span more than {@link #LONG_ROUTE_MULTIPLE} times the
      * cheapest: the good options are in and fully usable, and the search is grinding out longer
@@ -197,25 +191,21 @@ final class RouteListView extends JPanel {
         left.add(rank);
         AlternativeRoutesMode mode = plugin.getRoutesMode();
         boolean hypothetical = mode == AlternativeRoutesMode.ALL_EVERYTHING && !route.isUsableNow();
-        String time = formatDuration(routeEtaSeconds(route));
+        String time = RouteDirections.formatDuration(routeEtaSeconds(route));
         var eta = new JLabel(route.isOncePacked() ? time + " once packed" : time, CLOCK.icon, SwingConstants.LEADING);
         eta.setIconTextGap(3);
         pad(eta, 0, 12, 0, 0);
         eta.setFont(getRunescapeBoldFont());
         eta.setForeground(selected ? BRAND_ORANGE : Color.WHITE);
-        String estimate = sidebarText("eta");
-        if (route.isOncePacked()) estimate = sidebarText("packed");
-        if (hypothetical) estimate = sidebarText("hypothetical");
-        eta.setToolTipText(estimate);
-        if (!reaches) eta.setToolTipText(sidebarText("closest"));
+        String estimate = !reaches ? "closest" : hypothetical ? "hypothetical" : route.isOncePacked() ? "packed" : "eta";
+        eta.setToolTipText(sidebarText(estimate));
         left.add(eta);
         // Show how priorities rank alternatives after the fastest usable recommendation.
         int adjustment = plugin.routeAdjustmentSeconds(route);
         if (adjustment != 0) {
-            var priorityChip = new JLabel((adjustment > 0 ? "+" : "−") + Math.abs(adjustment) + "s");
-            priorityChip.setFont(getRunescapeSmallFont());
+            var priorityChip = smallLabel(MethodPriority.chipText(adjustment),
+                adjustment < 0 ? new Color(0x46C85A) : PROGRESS_ERROR_COLOR);
             pad(priorityChip, 0, 4, 0, 0);
-            priorityChip.setForeground(adjustment < 0 ? new Color(0x46C85A) : PROGRESS_ERROR_COLOR);
             priorityChip.setToolTipText(sidebarText("preference"));
             left.add(priorityChip);
         }
@@ -241,7 +231,7 @@ final class RouteListView extends JPanel {
             var bankChip = new JLabel(IN_BANK.icon);
             // Connectors (a jungle bush, a dig) are bank-gated too but have no method row; the
             // placeholder names them by object so the chip never reads "for: <nothing>".
-            var needs = new StringBuilder(joinLabels(route.getBankMethods()));
+            var needs = new StringBuilder(TeleportMethod.joinLabels(route.getBankMethods()));
             for (var connector : route.getBankTransports()) {
                 String text = RouteDirections.objectText(connector);
                 if (text != null && needs.indexOf(text) < 0) needs.append(needs.length() == 0 ? "" : ", ").append(text);
@@ -280,7 +270,7 @@ final class RouteListView extends JPanel {
             int edge = route.methodEdgeAt(m);
             int wait = edge < 0 ? 0 : route.getPath().get(edge).getWaitTicks();
             if (wait > 0) {
-                String duration = formatDuration((int) Math.ceil(wait * RouteDirections.SECONDS_PER_TICK));
+                String duration = RouteDirections.formatDuration((int) Math.ceil(wait * RouteDirections.SECONDS_PER_TICK));
                 methods.add(noteRow("Wait " + duration + " for cooldown", sidebarText("waiting")));
             }
             methods.add(methodRow(method, route, walk));
@@ -413,9 +403,8 @@ final class RouteListView extends JPanel {
         row.add(actionWrap, BorderLayout.EAST);
 
         // Reveal only this row's control on hover, not the whole card.
-        MethodPriority hoverTier = cardTier;
-        addHoverRecursively(row, hovered -> priority.setRestIcon(hovered ? priorityIcon(hoverTier, true)
-                : (hoverTier == MethodPriority.NORMAL ? PRIORITY_NEUTRAL_DIM.icon : priorityIcon(hoverTier, false))));
+        ImageIcon rest = (ImageIcon) priority.getIcon();
+        addHoverRecursively(row, hovered -> priority.setRestIcon(hovered ? priorityIcon(cardTier, true) : rest));
         return row;
     }
 }

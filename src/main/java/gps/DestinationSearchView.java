@@ -134,8 +134,9 @@ final class DestinationSearchView extends JPanel {
     static List<Entry> rank(List<Entry> pool, String query, int player) {
         List<Entry> matches = new ArrayList<>();
         Map<Entry, Integer> scores = new HashMap<>();
+        var matcher = SearchMatcher.prepare(query);
         for (var entry : pool) {
-            int score = SearchMatcher.score(entry.name, query);
+            int score = matcher.applyAsInt(entry.name);
             if (score > 0) {
                 matches.add(entry);
                 scores.put(entry, score);
@@ -252,11 +253,14 @@ final class DestinationSearchView extends JPanel {
         row.add(menuButton, BorderLayout.CENTER);
 
         var quick = panel(new FlowLayout(FlowLayout.LEADING, 4, 0), DARK_GRAY_COLOR);
-        JButton bank = nearestQuickButton("bank");
-        bankButton = bank;
-        if (bank != null) quick.add(bank);
-        JButton bankAndBack = nearestQuickButton("bank_round_trip");
-        if (bankAndBack != null) quick.add(bankAndBack);
+        for (var option : Destinations.NEAREST_OPTIONS) {
+            if (!option.id.equals("bank") && !option.id.equals("bank_round_trip")) continue;
+            JButton button = subtleButton(new JButton(destinationIcon(option.id)));
+            button.setToolTipText("Nearest " + option.label.toLowerCase(Locale.ROOT));
+            button.addActionListener(e -> runNearestOption(option));
+            quick.add(button);
+            if (option.id.equals("bank")) bankButton = button;
+        }
         row.add(quick, BorderLayout.EAST);
 
         return fullWidth(row);
@@ -273,19 +277,6 @@ final class DestinationSearchView extends JPanel {
         bankButtonAddsStop = addsStop;
         bankButton.setIcon(bankButtonIcon(addsStop));
         bankButton.setToolTipText(BankDetour.bankButtonTooltip(addsStop));
-    }
-
-    /** An icon-only quick button running one nearest-X option directly (tooltip names it). */
-    private JButton nearestQuickButton(String optionId) {
-        for (var option : Destinations.NEAREST_OPTIONS) {
-            if (option.id.equals(optionId)) {
-                JButton button = subtleButton(new JButton(destinationIcon(option.id)));
-                button.setToolTipText("Nearest " + option.label.toLowerCase(Locale.ROOT));
-                button.addActionListener(e -> runNearestOption(option));
-                return button;
-            }
-        }
-        return null;
     }
 
     /** Runs one nearest-X option, shared by the menu items and the quick buttons (see DestinationController.goToNearest). */
@@ -319,31 +310,34 @@ final class DestinationSearchView extends JPanel {
         results.removeAll();
         resultRows.clear();
         resultEntries.clear();
-        selectedResult = -1;
         String query = searchField.getText().trim();
         int player = plugin.getLastKnownPlayerLocation();
         if (query.isEmpty()) {
             // An empty box offers the saved favourites and the recent selections instead of hiding:
             // reopening a frequent destination without retyping it.
-            List<Entry> favorites = plugin.getFavoriteDestinations();
-            List<Entry> history = plugin.getSearchHistory();
-            if (favorites.isEmpty() && history.isEmpty()) {
+            addGroup("Favourites", plugin.getFavoriteDestinations(), player);
+            addGroup("Recent searches", plugin.getSearchHistory(), player);
+            if (resultEntries.isEmpty()) {
                 popup.setVisible(false);
                 return;
             }
-            if (!favorites.isEmpty()) {
-                results.add(resultsHeader("Favourites"));
-                for (var entry : favorites) addResultRow(entry, player);
-            }
-            if (!history.isEmpty()) {
-                results.add(resultsHeader("Recent searches"));
-                for (var entry : history) addResultRow(entry, player);
-            }
-            preselectFirstResult();
-            showPopup();
-            return;
         }
+        else {
+            addMatches(query, player);
+            if (resultEntries.isEmpty()) results.add(resultsHeader("No matching destination"));
+        }
+        selectedResult = resultRows.isEmpty() ? -1 : 0;
+        applySelectionHighlight();
+        showPopup();
+    }
 
+    private void addGroup(String heading, List<Entry> entries, int player) {
+        if (entries.isEmpty()) return;
+        results.add(resultsHeader(heading));
+        for (Entry entry : entries) addResultRow(entry, player);
+    }
+
+    private void addMatches(String query, int player) {
         // A typed coordinate pair ("3221, 3218", "3221 3218", optional plane "3221 3218 1") becomes
         // a direct route-to-tile result ahead of the name matches.
         int coordinate = parseCoordinateQuery(query);
@@ -358,13 +352,9 @@ final class DestinationSearchView extends JPanel {
         // "nearest altar", or a bare category word: the category's nearest-of row comes first.
         NearestOption nearest = Destinations.parseNearest(query);
         if (nearest != null) {
-            Set<Integer> tiles = Destinations.tilesForCategory(nearest.id, plugin.getTransports());
-            if (!tiles.isEmpty()) {
-                String label = nearest.label;
-                addResultRow(new Entry("bank_round_trip".equals(nearest.id) ? "bank" : nearest.id,
-                    "Nearest " + Character.toLowerCase(label.charAt(0)) + label.substring(1),
-                    UNDEFINED, tiles, nearest), player);
-            }
+            String category = nearest.id.equals("bank_round_trip") ? "bank" : nearest.id;
+            if (index().stream().anyMatch(entry -> category.equals(entry.category)))
+                addResultRow(new Entry(category, "Nearest " + nearest.label.toLowerCase(Locale.ROOT), UNDEFINED, Set.of(), nearest), player);
         }
 
         // Fuzzy match, best first (see rank). Saved favourites are part of the pool, matched by
@@ -372,11 +362,7 @@ final class DestinationSearchView extends JPanel {
         List<Entry> pool = new ArrayList<>(plugin.getFavoriteDestinations());
         pool.addAll(index());
         for (var entry : rank(pool, query, player)) addResultRow(entry, player);
-        if (resultEntries.isEmpty()) {
-            results.add(resultsHeader("No matching destination"));
-        }
-        preselectFirstResult();
-        showPopup();
+
     }
 
     /** Builds a result row, adds it to the popup and tracks it for keyboard navigation. */
@@ -402,8 +388,7 @@ final class DestinationSearchView extends JPanel {
         label.setPreferredSize(new Dimension(34, label.getPreferredSize().height));
         row.add(label, BorderLayout.WEST);
         row.add(component, BorderLayout.CENTER);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, component.getPreferredSize().height + 4));
-        return row;
+        return fullWidth(row, component.getPreferredSize().height + 4);
     }
 
     /** The heart button: shows (or hides) the inline favourite editor, prefilled with the current tile. */
@@ -452,12 +437,6 @@ final class DestinationSearchView extends JPanel {
         favoriteError.setText(message);
         favoriteError.setVisible(true);
         favoriteEditor.revalidate();
-    }
-
-    /** Preselects the top result so Enter works immediately; -1 when there are none. */
-    private void preselectFirstResult() {
-        selectedResult = resultRows.isEmpty() ? -1 : 0;
-        applySelectionHighlight();
     }
 
     /** Highlights the selected row (shared by keyboard and mouse) and resets the rest. */

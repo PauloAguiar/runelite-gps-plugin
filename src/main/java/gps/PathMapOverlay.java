@@ -10,11 +10,14 @@ import net.runelite.api.Point;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.*;
 import net.runelite.client.ui.overlay.*;
+import net.runelite.client.ui.overlay.tooltip.*;
 import gps.pathfinder.*;
 
 import static gps.WorldPointUtil.distanceBetween;
 
 public class PathMapOverlay extends GpsOverlay {
+    @Inject private TooltipManager tooltips;
+
     @Inject private PathMapOverlay(Client client, ShortestPathPlugin plugin) {
         super(client, plugin, OverlayLayer.MANUAL, PRIORITY_LOW);
         drawAfterLayer(InterfaceID.Worldmap.MAP_CONTAINER);
@@ -31,18 +34,43 @@ public class PathMapOverlay extends GpsOverlay {
             List<PathStep> path = plugin.getDisplayPath();
             graphics.setColor(plugin.getPathColor());
             drawArrowPath(graphics, map, path, plugin.getDisplaySailingEdges());
+            Point cursor = client.getMouseCanvasPosition();
+            boolean showTooltip = cursor != null && graphics.getClip().contains(cursor.getX(), cursor.getY());
+            boolean tooltipShown = showTooltip && showStepTooltip(path, map, cursor);
             for (int target : plugin.getPathTargets()) {
                 if (unusedTarget(path, target)) {
                     Rectangle tile = map.tileBounds(target);
-                    Point cursor = client.getMouseCanvasPosition();
+                    boolean hovered = showTooltip && tile.contains(cursor.getX(), cursor.getY());
+                    if (hovered && !tooltipShown) {
+                        tooltips.add(new Tooltip("GPS route:<br>Unused target"));
+                        tooltipShown = true;
+                    }
                     Color targetColour = plugin.display().colourPathCalculating;
-                    graphics.setColor(cursor != null && tile.contains(cursor.getX(), cursor.getY()) ? targetColour.darker() : targetColour);
+                    graphics.setColor(hovered ? targetColour.darker() : targetColour);
                     graphics.fill(tile);
                 }
             }
         }
 
         return null;
+    }
+
+    /** RuneLite positions and draws the hovered step with the player's other map tooltips. */
+    private boolean showStepTooltip(List<PathStep> path, WorldMapProjection.View map, Point cursor) {
+        for (int i = 0; i < path.size(); i++) {
+            int point = path.get(i).getPackedPosition();
+            if (point == HostedHouse.LANDING || !map.tileBounds(point).contains(cursor.getX(), cursor.getY())) continue;
+            String label = "GPS route:<br>Step " + (i + 1) + " of " + path.size();
+            PathStep next = EdgeTransports.nextStep(path, i);
+            if (next != null && next.getPackedPosition() != WorldPointUtil.UNDEFINED) {
+                String exit = PlayerOwnedHouse.exitInfo(next.getPackedPosition(), path, i, plugin::transportsForEdge);
+                String hint = transportHint(plugin.transportsForEdge(path.get(i), next), exit);
+                if (hint != null) label += "<br>" + hint;
+            }
+            tooltips.add(new Tooltip(label));
+            return true;
+        }
+        return false;
     }
 
     /**

@@ -205,6 +205,17 @@ public class DestinationControllerTest
 	}
 
 	@Test
+	public void balloonSetupStopResumesTheOriginalPin()
+	{
+		when(plugin.getClient()).thenReturn(client);
+		destination.pin(THERE);
+		destination.visitStop(Set.of(WorldPointUtil.packWorldPoint(2941, 3420, 0)), "balloon station", false);
+		destination.arrived();
+		assertEquals(Set.of(THERE), destination.targets());
+		verify(client).addChatMessage(ChatMessageType.GAMEMESSAGE, "", "GPS: resuming your previous route.", null);
+	}
+
+	@Test
 	public void anotherDestinationDuringTheTripCancelsTheResume()
 	{
 		when(plugin.getEngineBankTiles()).thenReturn(Set.of(BANK));

@@ -2,6 +2,8 @@ package gps;
 
 import static gps.WorldPointUtil.*;
 import gps.pathfinder.*;
+import com.google.common.collect.MultimapBuilder;
+import com.google.common.collect.ListMultimap;
 import java.io.*;
 import java.util.*;
 import java.util.function.*;
@@ -76,13 +78,9 @@ import static gps.transport.TransportType.*;
     public static final List<NearestOption> NEAREST_OPTIONS = resourceRows("/nearest-options.tsv").stream()
         .map(row -> new NearestOption(row[0], row[1])).collect(toUnmodifiableList());
 
-    /** The named places (cities/towns/landmarks) from the bundled resource. */
+    /** Named places from the bundled resources. */
     public static List<Entry> places() {
-        List<Entry> places = new ArrayList<>();
-        for (var entry : resourceEntries()) {
-            if ("place".equals(entry.category)) places.add(entry);
-        }
-        return places;
+        return resourceEntries().stream().filter(entry -> "place".equals(entry.category)).collect(java.util.stream.Collectors.toList());
     }
 
     /**
@@ -94,19 +92,17 @@ import static gps.transport.TransportType.*;
      */
     public static List<Entry> searchable(PrimitiveIntHashMap<Transport[]> transports) {
         List<Entry> out = new ArrayList<>();
-        Map<String, Entry> amenityFirst = new LinkedHashMap<>();
-        Map<String, List<Integer>> amenityTiles = new HashMap<>();
+        ListMultimap<String, Entry> amenities = MultimapBuilder.linkedHashKeys().arrayListValues().build();
         for (var entry : all(transports)) {
             if (NAMED_CATEGORIES.contains(entry.category)) out.add(entry);
-            else if (AMENITY_CATEGORIES.contains(entry.category)) {
-                String key = entry.category + "\t" + entry.name;
-                amenityFirst.putIfAbsent(key, entry);
-                amenityTiles.computeIfAbsent(key, k -> new ArrayList<>()).add(entry.packedPosition);
-            }
+            else if (AMENITY_CATEGORIES.contains(entry.category))
+                amenities.put(entry.category + "\t" + entry.name, entry);
         }
-        for (var grouped : amenityFirst.entrySet()) {
-            Entry first = grouped.getValue();
-            out.add(new Entry(first.category, first.name, first.packedPosition, Set.copyOf(amenityTiles.get(grouped.getKey())), null));
+        for (var site : amenities.asMap().values()) {
+            Entry first = site.iterator().next();
+            Set<Integer> tiles = new HashSet<>();
+            for (Entry entry : site) tiles.add(entry.packedPosition);
+            out.add(new Entry(first.category, first.name, first.packedPosition, Set.copyOf(tiles), null));
         }
         return out;
     }
@@ -253,25 +249,12 @@ import static gps.transport.TransportType.*;
     }
 
     private static List<Zone> loadZones(String path, boolean hasAnchor) {
-        List<Zone> zones = new ArrayList<>();
-        try {
-            forEachResourceRow(path, false, fields -> {
-                if (fields.length < (hasAnchor ? 9 : 5)) return;
-                try {
-                    int[] c = new int[hasAnchor ? 8 : 5];
-                    for (int i = 0; i < c.length; i++) c[i] = Integer.parseInt(fields[i].trim());
-                    var area = new WorldArea(c[0], c[1], c[2] - c[0] + 1, c[3] - c[1] + 1, c[4]);
-                    zones.add(new Zone(area, hasAnchor ? packWorldPoint(c[5], c[6], c[7]) : UNDEFINED));
-                }
-                catch (NumberFormatException e) {
-                    log.warn("Skipping malformed zone in {}: {}", path, Arrays.toString(fields));
-                }
-            });
-        }
-        catch (IOException e) {
-            log.warn("Could not read destination zones from {}", path, e);
-        }
-        return zones;
+        return loadRows(path, false, fields -> {
+            if (fields.length < (hasAnchor ? 9 : 5)) return null;
+            int[] c = Arrays.stream(fields, 0, hasAnchor ? 8 : 5).map(String::trim).mapToInt(Integer::parseInt).toArray();
+            var area = new WorldArea(c[0], c[1], c[2] - c[0] + 1, c[3] - c[1] + 1, c[4]);
+            return new Zone(area, hasAnchor ? packWorldPoint(c[5], c[6], c[7]) : UNDEFINED);
+        });
     }
 
     private static final class Places {
@@ -349,39 +332,34 @@ import static gps.transport.TransportType.*;
     }
 
     private static List<Entry> load() {
-        List<Entry> entries = loadResource(RESOURCE_PATH);
-        entries.addAll(loadResource(CURATED_PATH));
-        entries.addAll(loadResource(WIKI_PATH));
-        entries.removeIf(entry -> insideExcludedZone(entry.packedPosition));
-        // Entries inside a template-only/minigame-arena remap zone adopt their anchor at load,
-        // so search results and the reachability audits both see the real-world stand-in
-        // ("Pest Control" lands on the Void outpost, not inside the lander-only arena).
-        for (int i = 0; i < entries.size(); i++) {
-            Entry entry = entries.get(i);
-            int remapped = remapTemplateOnlyZones(entry.packedPosition);
-            if (remapped != entry.packedPosition) entries.set(i, new Entry(entry.category, entry.name, remapped));
+        List<Entry> entries = new ArrayList<>();
+        for (String path : List.of(RESOURCE_PATH, CURATED_PATH, WIKI_PATH)) {
+            entries.addAll(loadRows(path, true, fields -> {
+                if (fields.length < 5) return null;
+                int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
+                return insideExcludedZone(packed) ? null : new Entry(fields[0], fields[1], remapTemplateOnlyZones(packed));
+            }));
         }
         return entries;
     }
 
-    private static List<Entry> loadResource(String path) {
-        List<Entry> entries = new ArrayList<>();
+    private static <T> List<T> loadRows(String path, boolean header, Function<String[], T> parse) {
+        List<T> rows = new ArrayList<>();
         try {
-            forEachResourceRow(path, fields -> {
-                if (fields.length < 5) return;
+            forEachResourceRow(path, header, fields -> {
                 try {
-                    int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
-                    entries.add(new Entry(fields[0], fields[1], packed));
+                    T row = parse.apply(fields);
+                    if (row != null) rows.add(row);
                 }
                 catch (NumberFormatException e) {
-                    log.warn("Skipping malformed destination in {}: {}", path, Arrays.toString(fields));
+                    log.warn("Skipping malformed row in {}: {}", path, Arrays.toString(fields));
                 }
             });
         }
         catch (IOException e) {
-            log.error("Failed to load destinations from {}", path, e);
+            log.warn("Could not load {}", path, e);
         }
-        return entries;
+        return rows;
     }
 
     /**

@@ -115,6 +115,18 @@ import static gps.transport.TransportType.*;
 
     public static String categoryOf(TransportType type) { return TransportTypePresentation.categoryOf(type); }
 
+    /** Human list of method labels: "Fairy ring", or "Fairy ring and Cowbell amulet". */
+    static String joinLabels(Set<TeleportMethod> methods) {
+        var joined = new StringBuilder();
+        int i = 0;
+        for (var method : methods) {
+            if (i > 0) joined.append(i == methods.size() - 1 ? " and " : ", ");
+            joined.append(method.label());
+            i++;
+        }
+        return joined.toString();
+    }
+
     @Override public String toString() {
         return category() + ": " + label();
     }

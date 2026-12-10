@@ -171,9 +171,13 @@ import static gps.transport.TransportType.*;
 
     /** The coin fare a transport actually charges: its listed COINS requirement scaled by farePercent. */
     public int effectiveCoinFare(Transport transport) {
+        return scaleCoins(baseCoinFare(transport), farePercent(transport));
+    }
+
+    public static int baseCoinFare(Transport transport) {
         if (transport == null || transport.getItemRequirements() == null) return 0;
         for (var requirement : transport.getItemRequirements().getRequirements()) {
-            if (requiresCoins(requirement)) return scaleCoins(requirement.getQuantity(), farePercent(transport));
+            if (requiresCoins(requirement)) return requirement.getQuantity();
         }
         return 0;
     }
@@ -194,7 +198,8 @@ import static gps.transport.TransportType.*;
     }
     // Balloon log storage (chat-parsed, config-persisted): item id -> stored count. A balloon
     // flight's log requirement is satisfiable from this storage as well as from the inventory.
-    private final Map<Integer, Integer> balloonStoredLogs = new HashMap<>();
+    @Setter private Map<Integer, Integer> balloonStoredLogs = Map.of();
+    private boolean balloonSmartMode;
     // An axe stored at a canoe station (any station, shared by all; chat-tracked or set by hand) paddles
     // without one on the player (see CanoeAxeStorage).
     @Getter private boolean canoeAxeStored;
@@ -301,15 +306,25 @@ import static gps.transport.TransportType.*;
 
     /** Captured alongside the owned-mode refresh, on the client thread. */
     public void snapshotRoundTripItems() {
-        roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null, checkedCharges);
+        roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null, checkedCharges,
+            charterFarePercent, balloonSmartMode ? balloonStoredLogs : Map.of());
     }
 
     @Getter private TravelCooldowns outwardCooldowns;
+    private RoundTripItems returnItems;
+    private Set<TeleportMethod> exhaustedReturnMethods;
+
+    boolean localReturnBlocked(Transport row, boolean bank) {
+        return returnItems != null && (!returnItems.available(row, bank || itemsPacked)
+            || !exhaustedReturnMethods.isEmpty() && exhaustedReturnMethods.contains(row.method()));
+    }
 
     public PathfinderConfig forReturn(RoundTripItems remaining, Set<TeleportMethod> exhausted, TravelCooldowns cooldowns) {
         PathfinderConfig copy = copyForParallelSearch();
         copy.outwardCooldowns = cooldowns;
         if (remaining != null) {
+            copy.returnItems = remaining;
+            copy.exhaustedReturnMethods = exhausted;
             copy.transportAvailabilityWithoutBank = transportAvailabilityWithoutBank.withRemainingItems(remaining, false, exhausted);
             copy.transportAvailabilityWithBank = transportAvailabilityWithBank.withRemainingItems(remaining, true, exhausted);
         }
@@ -381,6 +396,8 @@ import static gps.transport.TransportType.*;
         this.config = source.config;
         this.houseFurniture = source.houseFurniture;
         this.checkedCharges = source.checkedCharges;
+        balloonStoredLogs = source.balloonStoredLogs;
+        balloonSmartMode = source.balloonSmartMode;
         fossilUnlocks = source.fossilUnlocks;
         this.transportTypeConfig = new TransportTypeConfig(source.transportTypeConfig);
         this.mapData = source.mapData;
@@ -457,7 +474,6 @@ import static gps.transport.TransportType.*;
         copy.costConsumableTeleportationItems = costConsumableTeleportationItems;
         copy.currencyThreshold = currencyThreshold;
         copy.charterFarePercent = charterFarePercent;
-        copy.balloonStoredLogs.putAll(balloonStoredLogs);
         copy.canoeAxeStored = canoeAxeStored;
         copy.ringStaff = ringStaff;
         copy.bankPickupCost = bankPickupCost;
@@ -651,6 +667,7 @@ import static gps.transport.TransportType.*;
         // route service's planning copy was made at startup: each refresh takes the current one.
         if (planningSource != null) {
             checkedCharges = planningSource.checkedCharges;
+            balloonStoredLogs = planningSource.balloonStoredLogs;
             fossilUnlocks = planningSource.fossilUnlocks;
             pohBuiltPortals = planningSource.pohBuiltPortals;
             pohNexus = planningSource.pohNexus;
@@ -687,11 +704,7 @@ import static gps.transport.TransportType.*;
         // Balloon log storage counts (chat-parsed by the plugin; see BalloonLogStorage). Outside
         // smart mode the storage is not tracked, so flights fall back to inventory checks only.
         canoeAxeStored = override("canoeAxeStored", config.canoeAxeStored());
-        balloonStoredLogs.clear();
-        if (config.balloonSmartMode()) {
-            int[] counts = BalloonLogStorage.counts(config);
-            for (int i = 0; i < counts.length; i++) balloonStoredLogs.put(BalloonLogStorage.ITEM_IDS[i], counts[i]);
-        }
+        balloonSmartMode = config.balloonSmartMode();
 
         // Alternative-routes "Owned" family: restrict teleport items to what the player possesses —
         // inventory + equipment only, or additionally the bank (routing through a bank to pick items
@@ -1128,6 +1141,7 @@ import static gps.transport.TransportType.*;
      */
     private boolean balloonStorageCovers(TransportItems items) {
         if (items == null) return true;
+        if (!balloonSmartMode) return false;
         for (var requirement : items.getRequirements()) {
             if (!BankPickupRequirements.hasAnyItem(balloonStoredLogs, requirement.getItemIds(), 1)) return false;
         }

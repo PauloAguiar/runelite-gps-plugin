@@ -56,9 +56,7 @@ import net.runelite.client.util.*;
         if (map != null) {
             if (map.getBounds().contains(mouse.getX(), mouse.getY())) {
                 addMenuEntry(event, SET, TARGET, 0);
-                for (int target : plugin.getPathTargets()) {
-                    if (target != WorldPointUtil.UNDEFINED) addMenuEntry(event, CLEAR, PATH, 0);
-                }
+                if (plugin.hasPathTargets()) addMenuEntry(event, CLEAR, PATH, 0);
             }
             if (event.getOption().equals(FLASH_ICONS) && plugin.getPathfinderConfig().hasDestination(simplify(event.getTarget())))
                 addMenuEntry(event, FIND_CLOSEST, event.getTarget(), 1);

@@ -165,7 +165,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // The first step whose span the player hasn't finished yet is the one being executed.
         int current = currentStepIndex(steps);
 
-        String time = formatTime((int) ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
+        String time = RouteDirections.formatDuration((int) ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
         String etaText = route.isOncePacked() ? time + " once packed" : "ETA: " + time;
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
@@ -197,7 +197,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             Step step = steps.get(i);
             String stepText = i >= current && step.isDoor() ? doorStepText(route, step) : step.getText();
             int ticks = i == current && step.isWait() && step.getStartIndex() == reachedIndex ? remainingWaitTicks : step.getTicks();
-            String duration = formatTime((int) ceil(ticks * RouteDirections.SECONDS_PER_TICK));
+            String duration = RouteDirections.formatDuration((int) ceil(ticks * RouteDirections.SECONDS_PER_TICK));
             if (compact && step.isWait()) stepText += " (" + duration + ")";
             String text = (i + 1) + ". " + stepText;
             Color colour;
@@ -471,14 +471,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     }
 
     /**
-     * Compact wall-time: "34s" under a minute, "2m 05s" above.
-     */
-    private static String formatTime(int seconds) {
-        if (seconds < 60) return seconds + "s";
-        return (seconds / 60) + "m " + String.format("%02ds", seconds % 60);
-    }
-
-    /**
      * Truncates a line to {@code maxWidth} instead of letting LineComponent wrap it — wrapped steps
      * blur into their neighbours and break the list rhythm. With the panel sized to its content this
      * only kicks in past {@link #MAX_WIDTH}.
@@ -540,7 +532,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     private Dimension renderArrival(Graphics2D graphics) {
         List<Line> lines = destinationLines(arrivalSource == null ? null : "Destination set by " + arrivalSource);
         lines.add(new Line("Arrived!", fontCurrent, ARRIVED, null, true));
-        lines.add(new Line("in " + formatTime((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, true));
+        lines.add(new Line("in " + RouteDirections.formatDuration((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, true));
         lines.add(new Line("(click to dismiss)", fontOther, DONE, null, true));
         return renderPanel(graphics, lines);
     }

@@ -4,9 +4,10 @@ import java.util.*;
 import java.util.function.IntUnaryOperator;
 import lombok.Getter;
 import gps.pathfinder.PathStep;
+import gps.pathfinder.PathfinderConfig;
 import gps.transport.BankPickupRequirements;
 import gps.transport.Transport;
-import gps.transport.TransportType;
+import static gps.transport.TransportType.*;
 import net.runelite.api.Client;
 import net.runelite.api.Item;
 import static net.runelite.api.gameval.ItemID.HG_QUETZALWHISTLE_PERFECTED_INFINITE;
@@ -30,14 +31,16 @@ public final class RoundTripItems {
     @Getter private final Set<TeleportMethod> withdrawals = new LinkedHashSet<>();
     private final Map<Integer, Integer> pickups = new LinkedHashMap<>();
 
-    private final BankPickupRequirements spells;
+    private final BankPickupRequirements supplies;
+    private int charterFarePercent = 100;
 
-    public RoundTripItems(Client client, Item[] bankItems) {
-        this(client, bankItems, Map.of());
-    }
-
-    public RoundTripItems(Client client, Item[] bankItems, Map<Integer, Integer> checked) {
+    public RoundTripItems(Client client, Item[] bankItems, Map<Integer, Integer> checked,
+        int charterFarePercent, Map<Integer, Integer> storedLogs) {
         this(BankPickupRequirements.collectPlayerItems(client), bankItems, client::getVarbitValue, client, checked);
+        this.charterFarePercent = charterFarePercent;
+        // Balloon logs have no other use in this ledger. Storage and inventory jointly fund
+        // flights of the matching type before any withdrawal is needed.
+        storedLogs.forEach((id, count) -> heldUses.merge(id, count.longValue(), Long::sum));
     }
 
     public RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit) {
@@ -45,7 +48,7 @@ public final class RoundTripItems {
     }
 
     private RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit, Client client, Map<Integer, Integer> checked) {
-        spells = new BankPickupRequirements(new HashMap<>(carried), client, bankItems);
+        supplies = new BankPickupRequirements(new HashMap<>(carried), client, bankItems);
         carried.forEach((id, count) -> heldUses.put(id, CheckedCharges.tracked(id) ? (long) checked.getOrDefault(id, 0)
             : (long) count * PER_COPY.getOrDefault(id, 1)));
         BankPickupRequirements.addItems(bank, bankItems);
@@ -58,7 +61,8 @@ public final class RoundTripItems {
     }
 
     RoundTripItems(RoundTripItems source) {
-        spells = new BankPickupRequirements(source.spells);
+        supplies = new BankPickupRequirements(source.supplies);
+        charterFarePercent = source.charterFarePercent;
         heldUses.putAll(source.heldUses);
         bank.putAll(source.bank);
         unmeasuredUsed.addAll(source.unmeasuredUsed);
@@ -69,19 +73,22 @@ public final class RoundTripItems {
 
     Map<Integer, Integer> pickups() { return Collections.unmodifiableMap(pickups); }
 
-    static int[] chargeItems(Transport row) {
+    private static int[] consumedItems(Transport row) {
         if (row == null) return null;
         var items = row.getItemRequirements();
-        boolean device = row.getType() == TransportType.TELEPORTATION_ITEM || row.getType() == TransportType.QUETZAL_WHISTLE;
-        return device && (row.isConsumable() || row.hasVarbit(1574)) && items != null && items.size() == 1
+        boolean device = row.getType() == TELEPORTATION_ITEM || row.getType() == QUETZAL_WHISTLE;
+        boolean consumed = row.getType() == HOT_AIR_BALLOON || device && (row.isConsumable() || row.hasVarbit(1574));
+        return consumed && items != null && items.size() == 1
             ? items.getRequirements().get(0).getItemIds() : null;
     }
 
     private static boolean spell(Transport row) {
-        return row != null && row.getType() == TransportType.TELEPORTATION_SPELL && row.getItemRequirements() != null;
+        return row != null && row.getType() == TELEPORTATION_SPELL && row.getItemRequirements() != null;
     }
 
-    public static boolean tracks(Transport row) { return spell(row) || chargeItems(row) != null; }
+    public static boolean tracks(Transport row) { return spell(row) || consumedItems(row) != null || PathfinderConfig.baseCoinFare(row) > 0; }
+
+    private int farePercent(Transport row) { return row.getType() == CHARTER_SHIP ? charterFarePercent : 100; }
 
     private int counter(Transport row) {
         for (var gate : row.getVarRequirements())
@@ -90,8 +97,10 @@ public final class RoundTripItems {
     }
 
     public boolean available(Transport row, boolean atBank) {
-        if (spell(row)) return spells.cast(row, atBank, null);
-        int[] ids = chargeItems(row);
+        int fare = PathfinderConfig.baseCoinFare(row);
+        if (fare > 0) return supplies.canPay(PathfinderConfig.scaleCoins(fare, farePercent(row)), atBank);
+        if (spell(row)) return supplies.spend(row, atBank, 100, null);
+        int[] ids = consumedItems(row);
         return ids == null || (balances.getOrDefault(counter(row), 1) > 0 && select(ids, atBank) >= 0);
     }
 
@@ -101,14 +110,14 @@ public final class RoundTripItems {
     TeleportMethod spend(List<PathStep> path, boolean packed) {
         for (var step : path) {
             Transport row = step.getTransport();
-            if (spell(row)) {
+            if (spell(row) || PathfinderConfig.baseCoinFare(row) > 0) {
                 Map<Integer, Integer> needed = new LinkedHashMap<>();
-                if (!spells.cast(row, packed || step.isBankVisited(), needed)) return row.method();
+                if (!supplies.spend(row, packed || step.isBankVisited(), farePercent(row), needed)) return row.method();
                 if (!needed.isEmpty()) withdrawals.add(row.method());
                 needed.forEach((id, qty) -> pickups.merge(id, qty, Integer::sum));
                 continue;
             }
-            int[] ids = chargeItems(row);
+            int[] ids = consumedItems(row);
             if (ids == null) continue;
             int key = counter(step.getTransport());
             int id = select(ids, packed || step.isBankVisited());
@@ -127,7 +136,7 @@ public final class RoundTripItems {
             }
             heldUses.put(id, held - 1);
             // No readable per-copy balance for this device. Avoid promising a second charge.
-            if (!CheckedCharges.tracked(id) && !PER_COPY.containsKey(id)) for (int variant : ids)
+            if (row.getType() != HOT_AIR_BALLOON && !CheckedCharges.tracked(id) && !PER_COPY.containsKey(id)) for (int variant : ids)
                 if (variant != HG_QUETZALWHISTLE_PERFECTED_INFINITE) unmeasuredUsed.add(variant);
         }
         return null;
