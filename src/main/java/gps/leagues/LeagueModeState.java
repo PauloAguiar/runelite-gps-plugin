@@ -80,17 +80,14 @@ public class LeagueModeState {
      * </p>
      */
     public void refresh(Client client) {
-        if (client == null) {
-            seasonal = false;
-            unlockedRegions = EnumSet.noneOf(LeagueRegion.class);
-            return;
-        }
-        EnumSet<WorldType> worldTypes = client.getWorldType();
+        EnumSet<WorldType> worldTypes = client == null ? null : client.getWorldType();
         seasonal = worldTypes != null && worldTypes.contains(WorldType.SEASONAL);
-
         EnumSet<LeagueRegion> next = EnumSet.noneOf(LeagueRegion.class);
         if (seasonal) {
-            for (int varbitId : AREA_SELECTION_VARBITS) addRegionFromSlot(client, varbitId, next);
+            for (int varbitId : AREA_SELECTION_VARBITS) {
+                LeagueRegion region = LeagueRegion.fromSelection(client.getVarbitValue(varbitId));
+                if (region != null) next.add(region);
+            }
         }
         unlockedRegions = next;
     }
@@ -100,11 +97,8 @@ public class LeagueModeState {
      * seasonal mode every region is considered unlocked.
      */
     public boolean isUnlocked(LeagueRegion region) {
-        if (region == null) return true;
-        if (region.isAlwaysUnlocked()) return true;
-        if (!seasonal) return true;
-        if (region.isAlwaysBlocked()) return false;
-        return unlockedRegions.contains(region);
+        if (!seasonal || region == null || region.isAlwaysUnlocked()) return true;
+        return !region.isAlwaysBlocked() && unlockedRegions.contains(region);
     }
 
     /**
@@ -113,8 +107,7 @@ public class LeagueModeState {
      * worlds so normal pathfinding is unaffected.
      */
     public boolean isInBlockedRegion(int packedPoint) {
-        if (!seasonal) return false;
-        return LeagueRegionChecker.getRegion(packedPoint).isAlwaysBlocked();
+        return seasonal && LeagueRegionChecker.getRegion(packedPoint).isAlwaysBlocked();
     }
 
     /**
@@ -124,10 +117,5 @@ public class LeagueModeState {
     public void setForTest(boolean seasonal, Set<LeagueRegion> unlocked) {
         this.seasonal = seasonal;
         this.unlockedRegions = unlocked == null ? EnumSet.noneOf(LeagueRegion.class) : EnumSet.copyOf(unlocked);
-    }
-
-    private static void addRegionFromSlot(Client client, int varbitId, Set<LeagueRegion> out) {
-        LeagueRegion region = LeagueRegion.fromSelection(client.getVarbitValue(varbitId));
-        if (region != null) out.add(region);
     }
 }

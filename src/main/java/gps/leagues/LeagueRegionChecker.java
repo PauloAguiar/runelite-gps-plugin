@@ -30,7 +30,7 @@ import gps.*;
 @Slf4j public class LeagueRegionChecker {
     private static final String RESOURCE_PATH = "/leagues/regions.tsv";
 
-    private static volatile Map<Integer, LeagueRegion> regionsById = loadFromResource();
+    private static final Map<Integer, LeagueRegion> REGIONS = loadFromResource();
 
     /**
      * Returns the league region containing the supplied packed world point.
@@ -41,27 +41,13 @@ import gps.*;
         int x = WorldPointUtil.unpackWorldX(packedPoint);
         int y = WorldPointUtil.unpackWorldY(packedPoint);
         int regionId = ((x >> 6) << 8) | (y >> 6);
-        return regionsById.getOrDefault(regionId, LeagueRegion.NEUTRAL);
+        return REGIONS.getOrDefault(regionId, LeagueRegion.NEUTRAL);
     }
 
     /**
      * Convenience predicate for the always-blocked region.
      */
     public static boolean isInMisthalin(int packedPoint) { return getRegion(packedPoint) == LeagueRegion.MISTHALIN; }
-
-    /** Replaces the map for tests. A null value restores the packaged map. */
-    static void reload(String tsv) {
-        if (tsv == null) {
-            regionsById = loadFromResource();
-            return;
-        }
-        Map<Integer, LeagueRegion> result = new HashMap<>();
-        for (String line : tsv.split("\\R")) {
-            String trimmed = line.trim();
-            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) addRegion(result, trimmed.split("\\s+", 2));
-        }
-        regionsById = result;
-    }
 
     private static Map<Integer, LeagueRegion> loadFromResource() {
         Map<Integer, LeagueRegion> result = new HashMap<>();
@@ -75,7 +61,7 @@ import gps.*;
         return result;
     }
 
-    private static void addRegion(Map<Integer, LeagueRegion> regions, String[] row) {
+    static void addRegion(Map<Integer, LeagueRegion> regions, String[] row) {
         if (row.length == 2) {
             try {
                 regions.put(Integer.parseInt(row[0]), LeagueRegion.valueOf(row[1]));
