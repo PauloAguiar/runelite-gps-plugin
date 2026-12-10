@@ -90,6 +90,21 @@ public class PohPortalScanTest
 		assertEquals(MethodAvailability.LOCKED, availability(config, "Portal Nexus: Trollheim"));
 	}
 
+	/**
+	 * The Camelot slot offers Seers' Village only once a Kandarin hard or elite reward is claimed
+	 * (client scripts 2674 and 2664 check the reward varbits 4517 and 4518).
+	 */
+	@Test
+	public void seersVillageNeedsTheKandarinReward()
+	{
+		final int camelot = 4;
+		PathfinderConfig config = catalog(null, false, Map.of(VarbitID.POH_NEXUS_TELE_1, camelot));
+		assertEquals(MethodAvailability.AVAILABLE, availability(config, "Portal Nexus: Camelot"));
+		assertEquals(MethodAvailability.LOCKED, availability(config, "Portal Nexus: Seers' Village"));
+		config = catalog(null, false, Map.of(VarbitID.POH_NEXUS_TELE_1, camelot, 4517, 1));
+		assertEquals(MethodAvailability.AVAILABLE, availability(config, "Portal Nexus: Seers' Village"));
+	}
+
 	@Test
 	public void aScannedHouseWithoutANexusLocksItsRows()
 	{
