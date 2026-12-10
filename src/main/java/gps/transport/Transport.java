@@ -5,6 +5,7 @@ import java.util.*;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.experimental.Accessors;
+import lombok.experimental.Tolerate;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import gps.*;
@@ -143,14 +144,9 @@ import static gps.transport.parser.TransportRecord.Fields.*;
      */
     Transport(Transport origin, Transport destination) {
         this(new TransportBuilder().origin(origin.origin).destination(destination.destination).type(origin.type)
-            .startSkillLevels(origin.skillLevels).startSkillLevels(destination.skillLevels).quests(origin.quests)
-            .quests(destination.quests).itemRequirements(TransportItems.merge(origin.itemRequirements, destination.itemRequirements))
-            .duration(Math.max(origin.duration, destination.duration)).displayInfo(destination.displayInfo)
-            .isConsumable(origin.isConsumable || destination.isConsumable)
-            .maxWildernessLevel(Math.max(origin.maxWildernessLevel, destination.maxWildernessLevel)).objectInfo(origin.objectInfo)
-            .note(destination.note != null ? destination.note : origin.note).varRequirements(origin.varRequirements)
-            .varRequirements(destination.varRequirements)
-            .regionOverride(destination.regionOverride != null ? destination.regionOverride : origin.regionOverride));
+            .mergeRequirements(origin).mergeRequirements(destination)
+            .displayInfo(destination.displayInfo).objectInfo(origin.objectInfo)
+            .note(destination.note != null ? destination.note : origin.note));
     }
 
     Transport(TransportRecord record, TransportType transportType) { this(parse(record, transportType)); }
@@ -299,11 +295,18 @@ import static gps.transport.parser.TransportRecord.Fields.*;
         private String note;
         private LeagueRegion regionOverride;
 
-        @lombok.experimental.Tolerate public TransportBuilder origin(String value) {
+        private TransportBuilder mergeRequirements(Transport endpoint) {
+            itemRequirements = TransportItems.merge(itemRequirements, endpoint.itemRequirements);
+            return startSkillLevels(endpoint.skillLevels).quests(endpoint.quests).varRequirements(endpoint.varRequirements)
+                .duration(endpoint.duration).isConsumable(endpoint.isConsumable)
+                .maxWildernessLevel(endpoint.maxWildernessLevel).regionOverride(endpoint.regionOverride);
+        }
+
+        @Tolerate public TransportBuilder origin(String value) {
             return origin(FieldParser.POINT.parse(value));
         }
 
-        @lombok.experimental.Tolerate public TransportBuilder destination(String value) {
+        @Tolerate public TransportBuilder destination(String value) {
             return destination(FieldParser.POINT.parse(value));
         }
 
@@ -328,7 +331,7 @@ import static gps.transport.parser.TransportRecord.Fields.*;
 
         public TransportBuilder quests(String value) { return quests(FieldParser.QUESTS.parse(value)); }
 
-        @lombok.experimental.Tolerate public TransportBuilder itemRequirements(String value) {
+        @Tolerate public TransportBuilder itemRequirements(String value) {
             return itemRequirements(FieldParser.ITEMS.parse(value));
         }
 

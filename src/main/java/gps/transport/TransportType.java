@@ -3,10 +3,11 @@ package gps.transport;
 import java.util.function.*;
 
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
 import gps.*;
 
-@Getter public enum TransportType {
+@Getter @RequiredArgsConstructor public enum TransportType {
     TRANSPORT(ShortestPathConfig::costTransports),
     AGILITY_SHORTCUT(ShortestPathConfig::costAgilityShortcuts),
     GRAPPLE_SHORTCUT(ShortestPathConfig::costGrappleShortcuts),
@@ -40,11 +41,6 @@ import gps.*;
     private final Function<ShortestPathConfig, Integer> costGetter;
 
     TransportType(Function<ShortestPathConfig, Integer> costGetter) { this(null, costGetter); }
-
-    TransportType(Function<ShortestPathConfig, Boolean> enabledGetter, Function<ShortestPathConfig, Integer> costGetter) {
-        this.enabledGetter = enabledGetter;
-        this.costGetter = costGetter;
-    }
 
     public String getResourcePath() { return TransportTypePresentation.row(this).resourcePath; }
 

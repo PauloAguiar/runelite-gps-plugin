@@ -66,8 +66,7 @@ import gps.transport.requirement.*;
             }
         }
 
-        return new ItemRequirement(Util.concatenate(itemIdsList.toArray(new int[0][])), Util.concatenate(stavesList.toArray(new int[0][])),
-            Util.concatenate(offhandsList.toArray(new int[0][])),
-            maxQuantity);
+        return new ItemRequirement(Util.concatenateSegments(itemIdsList), Util.concatenateSegments(stavesList),
+            Util.concatenateSegments(offhandsList), maxQuantity);
     }
 }
