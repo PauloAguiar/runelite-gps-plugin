@@ -1,7 +1,9 @@
 package gps.transport.parser;
 
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * Parses TSV file contents into TransportRecord objects.
@@ -14,6 +16,43 @@ import java.util.*;
 public class TsvParser {
     private static final String DELIM_COLUMN = "\t";
     private static final String PREFIX_COMMENT = "#";
+
+    /** Plain-header game data tables. Leading comments are allowed and trailing empty cells are significant. */
+    public static List<String[]> resourceRows(String path) {
+        var rows = new ArrayList<String[]>();
+        try {
+            forEachResourceRow(path, rows::add);
+        }
+        catch (IOException e) {
+            throw new UncheckedIOException(path, e);
+        }
+        return rows;
+    }
+
+    /** Streams large registries so the caller only retains the parsed entries it needs. */
+    public static void forEachResourceRow(String path, Consumer<String[]> visit) throws IOException {
+        InputStream in = TsvParser.class.getResourceAsStream(path);
+        if (in == null) throw new FileNotFoundException(path);
+        try (var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            boolean header = true;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isBlank() || line.startsWith("#")) continue;
+                if (header) header = false;
+                else visit.accept(line.split("\t", -1));
+            }
+        }
+    }
+
+    /** Transport and destination files name their columns in the first line, often behind '#'. */
+    public static List<TransportRecord> resourceRecords(String path) {
+        try (var in = Objects.requireNonNull(TsvParser.class.getResourceAsStream(path), path)) {
+            return new TsvParser().parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        catch (IOException e) {
+            throw new UncheckedIOException(path, e);
+        }
+    }
 
     /**
      * Parses TSV content into a list of TransportRecords.
