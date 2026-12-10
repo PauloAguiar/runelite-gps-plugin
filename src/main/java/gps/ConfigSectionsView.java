@@ -37,6 +37,8 @@ import static gps.PanelWidgets.wrappedLabel;
     private final Runnable refreshAll;
 
     private boolean pohExpanded;
+    private boolean furnitureExpanded;
+    private boolean nexusExpanded;
     private boolean wildernessExpanded;
     private boolean walkingExpanded;
     private boolean bankExpanded;
@@ -126,29 +128,28 @@ import static gps.PanelWidgets.wrappedLabel;
 
         boolean confirmed = plugin.hasConfirmedHouse();
         if (!confirmed) body.add(iconRow("house_portal", 18, toggle("pohSmartDetect", 0, true)));
-        JButton rescan = new JButton(plugin.isPohRescanPending() ? "Rescanning house…" : "Rescan my house");
-        rescan.setEnabled(!plugin.isPohRescanPending());
-        rescan.setToolTipText("Check rooms, portals and mounted teleports. A completed rescan replaces this character’s furniture choices.");
+        boolean pending = plugin.isPohRescanPending();
+        JButton rescan = new JButton(pending ? "Rescanning house…" : "Rescan my house");
+        rescan.setEnabled(!pending);
+        rescan.setToolTipText("<html>Stand by the exit portal in your own house with building mode off.<br>Rescanning replaces your manual furniture choices.</html>");
         rescan.addActionListener(e -> plugin.rescanPoh());
         body.add(iconRow("house_portal", 18, rescan));
-        body.add(note("Rescanning replaces manual furniture choices. Stand by your exit portal with building mode off. Open the nexus menu to refresh its destinations.", ColorScheme.MEDIUM_GRAY_COLOR));
         String message = plugin.houseRescanMessage();
-        if (message != null) body.add(note(message, ColorScheme.LIGHT_GRAY_COLOR));
-        if (plugin.getGpsConfig().pohSmartDetect() || plugin.isPohScanned()) {
-            List<String> detected = plugin.getDetectedPohFurniture();
-            if (!plugin.isPohScanned()) body.add(warningBanner("Enter your house to preview its teleport furniture."));
-            else if (detected.isEmpty())
-                body.add(note(confirmed ? "Your last rescan found no teleport furniture." : "No teleport furniture seen yet.", ColorScheme.MEDIUM_GRAY_COLOR));
-            else body.add(note((confirmed ? "Last house scan<br>" : "Seen during house visits<br>")
-                + PanelWidgets.escapeHtml(String.join(", ", detected)), ColorScheme.LIGHT_GRAY_COLOR));
-        }
+        if (message != null) body.add(houseDetail(message));
+        else if (!pending) body.add(houseDetail(confirmed ? "Rescans replace manual choices." : "Stand by your exit with building mode off."));
+        if (plugin.isPohScanned())
+            body.add(houseList(confirmed ? "Last house scan" : "Seen on visits", "Teleport furniture found by GPS",
+                plugin.getDetectedPohFurniture(), "No teleport furniture found.", furnitureExpanded, () -> furnitureExpanded = !furnitureExpanded));
 
         List<String> nexus = plugin.nexusDestinations();
-        if (nexus != null) body.add(note(nexus.isEmpty() ? "No destinations installed in your nexus."
-            : "Your nexus (" + nexus.size() + ")<br>" + PanelWidgets.escapeHtml(String.join(", ", nexus)), ColorScheme.LIGHT_GRAY_COLOR));
-        List<String> extras = plugin.nexusMenuExtras();
-        if (!extras.isEmpty()) body.add(note("Also in the open menu<br>"
-            + PanelWidgets.escapeHtml(String.join(", ", extras)), ColorScheme.LIGHT_GRAY_COLOR));
+        if (nexus != null) {
+            JPanel list = houseList("Your nexus", "Open the nexus Teleport Menu to refresh its destinations.",
+                nexus, "No destinations installed.", nexusExpanded, () -> nexusExpanded = !nexusExpanded);
+            List<String> extras = plugin.nexusMenuExtras();
+            if (nexusExpanded && !extras.isEmpty()) list.add(houseDetail("Also in the open menu<br>"
+                + PanelWidgets.escapeHtml(String.join(", ", extras))));
+            body.add(list);
+        }
 
         ConfigItem tier = item("pohJewelleryBoxTier");
         var tierInner = new JPanel(new BorderLayout(5, 0));
@@ -177,6 +178,19 @@ import static gps.PanelWidgets.wrappedLabel;
 
         section.add(body);
         return section;
+    }
+
+    private JPanel houseList(String title, String tooltip, List<String> names, String empty, boolean expanded, Runnable toggle) {
+        JPanel list = shell(title, tooltip, expanded, toggle, Integer.toString(names.size()), ColorScheme.LIGHT_GRAY_COLOR);
+        if (expanded) list.add(houseDetail(names.isEmpty() ? empty : PanelWidgets.escapeHtml(String.join(", ", names))));
+        return list;
+    }
+
+    private static JPanel houseDetail(String html) {
+        JPanel row = PanelWidgets.noteRow(html, null);
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(new EmptyBorder(2, 18, 2, 0));
+        return row;
     }
 
     /** The wilderness travel policy: whether routes may cross the wilderness at all. */

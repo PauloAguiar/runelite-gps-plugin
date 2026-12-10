@@ -6,13 +6,16 @@ import java.awt.event.MouseEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import net.runelite.client.config.ConfigItem;
@@ -110,8 +113,7 @@ public class ConfigSectionsViewTest
 			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
 			Runnable refresh = () -> { };
 			ConfigSectionsView view = new ConfigSectionsView(plugin, refresh, refresh);
-			Component header = view.sections().get(0).getComponent(0);
-			header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false));
+			press(view.sections().get(0).getComponent(0));
 			String preview = TestConfigKeys.item("pohSmartDetect").name();
 			assertTrue(button(view.sections().get(0), preview) instanceof JCheckBox);
 
@@ -126,18 +128,80 @@ public class ConfigSectionsViewTest
 		});
 	}
 
+	@Test
+	public void houseListsStartClosedAndKeepInstalledAndMenuDestinationsSeparate() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
+			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			when(plugin.hasConfirmedHouse()).thenReturn(true);
+			when(plugin.isPohScanned()).thenReturn(true);
+			when(plugin.getDetectedPohFurniture()).thenReturn(List.of("Ornate jewellery box", "Kharyrll Portal"));
+			List<String> installed = List.of("Kourend Castle", "Lumbridge", "Marim", "Ape Atoll Dungeon", "Annakarl",
+				"Varrock", "Falador", "Camelot", "Ardougne", "Arceuus Library", "Draynor Manor", "Waterbirth Island");
+			when(plugin.nexusDestinations()).thenReturn(installed);
+			when(plugin.nexusMenuExtras()).thenReturn(List.of("Grand Exchange", "Seers' Village"));
+			Runnable refresh = () -> { };
+			ConfigSectionsView view = new ConfigSectionsView(plugin, refresh, refresh);
+			press(view.sections().get(0).getComponent(0));
+			JPanel house = view.sections().get(0);
+			assertNull("The default panel hides the full furniture list", label(house, "Kharyrll Portal"));
+			assertNull(label(house, "Kourend Castle"));
+			assertNull(label(house, "Grand Exchange"));
+			Container furniture = label(house, "Last house scan").getParent();
+			assertNotNull(label(furniture, "2"));
+			press(furniture);
+			house = view.sections().get(0);
+			assertNotNull(label(house, "Ornate jewellery box, Kharyrll Portal"));
+			assertNull(label(house, "Kourend Castle"));
+			Container nexus = label(house, "Your nexus").getParent();
+			assertNotNull("Only installed slots count", label(nexus, "12"));
+			press(nexus);
+			house = view.sections().get(0);
+			JLabel names = label(house, String.join(", ", installed));
+			assertNotNull(names);
+			assertTrue("The sidebar must reserve multiple lines for the whole list",
+				names.getPreferredSize().height > 2 * names.getFontMetrics(names.getFont()).getHeight());
+			assertNotNull(label(house, "Also in the open menu<br>Grand Exchange, Seers' Village"));
+			press(label(house, "Last house scan").getParent());
+			when(plugin.nexusMenuExtras()).thenReturn(List.of());
+			house = view.sections().get(0);
+			assertNull(label(house, "Kharyrll Portal"));
+			assertNotNull(label(house, "Kourend Castle"));
+			assertNull(label(house, "Grand Exchange"));
+			when(plugin.houseRescanMessage()).thenReturn("The house did not finish loading.");
+			press(label(house, "Your nexus").getParent());
+			house = view.sections().get(0);
+			assertNull(label(house, "Kourend Castle"));
+			assertNotNull("Scan feedback stays visible when both lists are closed", label(house, "did not finish loading"));
+		});
+	}
+
+	private static void press(Component header)
+	{
+		header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false));
+	}
+
+	private static JLabel label(Container parent, String text)
+	{
+		return find(parent, JLabel.class, item -> item.getText() != null && item.getText().contains(text));
+	}
+
 	private static AbstractButton button(Container parent, String text)
+	{
+		return find(parent, AbstractButton.class, item -> item.getText() != null && item.getText().contains(text));
+	}
+
+	private static <T extends Component> T find(Container parent, Class<T> type, Predicate<T> matches)
 	{
 		for (Component child : parent.getComponents())
 		{
-			if (child instanceof AbstractButton)
-			{
-				AbstractButton control = (AbstractButton) child;
-				if (control.getText() != null && control.getText().contains(text)) return control;
-			}
+			if (type.isInstance(child) && matches.test(type.cast(child))) return type.cast(child);
 			if (child instanceof Container)
 			{
-				AbstractButton found = button((Container) child, text);
+				T found = find((Container) child, type, matches);
 				if (found != null) return found;
 			}
 		}
