@@ -1,7 +1,6 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
 
 /**
  * A minimal, growable list implementation for primitive {@code int} values.
@@ -55,13 +54,6 @@ public class PrimitiveIntList {
      */
     public PrimitiveIntList() { this(10); }
 
-    private static int hugeCapacity(int minCapacity) {
-        if (minCapacity < 0) { // overflow
-            throw new OutOfMemoryError();
-        }
-        return (minCapacity > MAX_ARRAY_SIZE) ? Integer.MAX_VALUE : MAX_ARRAY_SIZE;
-    }
-
     /**
      * Ensures that the backing array can store at least {@code minCapacity}
      * elements.
@@ -70,19 +62,11 @@ public class PrimitiveIntList {
      * @param minCapacity the desired minimum capacity (ignored if {@code <= 0}).
      */
     public void ensureCapacity(int minCapacity) {
-        if (minCapacity > 0) ensureCapacityInternal(minCapacity);
-    }
-
-    private void ensureCapacityInternal(int minCapacity) {
-        if (minCapacity - elementData.length > 0) grow(minCapacity);
-    }
-
-    private void grow(int minCapacity) {
-        int oldCapacity = elementData.length;
-        int newCapacity = oldCapacity + (oldCapacity >> 1);
-        if (newCapacity - minCapacity < 0) newCapacity = minCapacity;
-        if (newCapacity - MAX_ARRAY_SIZE > 0) newCapacity = hugeCapacity(minCapacity);
-        elementData = Arrays.copyOf(elementData, newCapacity);
+        if (minCapacity <= elementData.length) return;
+        long grown = (long) elementData.length + (elementData.length >> 1);
+        int capacity = minCapacity > MAX_ARRAY_SIZE ? Integer.MAX_VALUE :
+            Math.max(minCapacity, (int) Math.min(grown, MAX_ARRAY_SIZE));
+        elementData = Arrays.copyOf(elementData, capacity);
     }
 
     /**
@@ -131,7 +115,7 @@ public class PrimitiveIntList {
      * @throws IndexOutOfBoundsException if {@code index < 0 || index >= size}.
      */
     public int get(int index) {
-        rangeCheck(index);
+        Objects.checkIndex(index, size);
         return elementData[index];
     }
 
@@ -144,7 +128,7 @@ public class PrimitiveIntList {
      * @throws IndexOutOfBoundsException if {@code index < 0 || index >= size}.
      */
     public int set(int index, int element) {
-        rangeCheck(index);
+        Objects.checkIndex(index, size);
         int oldValue = elementData[index];
         elementData[index] = element;
         return oldValue;
@@ -157,7 +141,7 @@ public class PrimitiveIntList {
      * @param e value to append.
      */
     public void add(int e) {
-        ensureCapacityInternal(size + 1);
+        ensureCapacity(size + 1);
         elementData[size++] = e;
     }
 
@@ -171,8 +155,8 @@ public class PrimitiveIntList {
      * @throws IndexOutOfBoundsException if {@code index < 0 || index > size}.
      */
     public void add(int index, int element) {
-        rangeCheckForAdd(index);
-        ensureCapacityInternal(size + 1);
+        if (index < 0 || index > size) throw new IndexOutOfBoundsException(index);
+        ensureCapacity(size + 1);
         System.arraycopy(elementData, index, elementData, index + 1, size - index);
         elementData[index] = element;
         size++;
@@ -186,11 +170,10 @@ public class PrimitiveIntList {
      * @throws IndexOutOfBoundsException if {@code index < 0 || index >= size}.
      */
     public int removeAt(int index) {
-        rangeCheck(index);
+        Objects.checkIndex(index, size);
         int oldValue = elementData[index];
-        int numMoved = size - index - 1;
-        if (numMoved > 0) System.arraycopy(elementData, index + 1, elementData, index, numMoved);
-        elementData[--size] = 0;
+        System.arraycopy(elementData, index + 1, elementData, index, size - index - 1);
+        size--;
         return oldValue;
     }
 
@@ -201,35 +184,15 @@ public class PrimitiveIntList {
      * @return {@code true} if a value was removed; {@code false} otherwise.
      */
     public boolean remove(int e) {
-        for (int i = 0; i < size; i++) {
-            if (e == elementData[i]) {
-                fastRemove(i);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void fastRemove(int index) {
-        int numMoved = size - index - 1;
-        if (numMoved > 0) System.arraycopy(elementData, index + 1, elementData, index, numMoved);
-        elementData[--size] = 0;
+        int index = indexOf(e);
+        if (index < 0) return false;
+        removeAt(index);
+        return true;
     }
 
     /**
      * Removes all elements from the list and resets {@link #size()} to zero.
      * The backing array is retained for reuse.
      */
-    public void clear() {
-        for (int i = 0; i < size; i++) elementData[i] = 0;
-        size = 0;
-    }
-
-    private void rangeCheck(int index) {
-        if (index >= size) throw new IndexOutOfBoundsException("Index: " + index + ", Size: " + size);
-    }
-
-    private void rangeCheckForAdd(int index) {
-        if (index > size || index < 0) throw new IndexOutOfBoundsException("Index: " + index + ", Size: " + size);
-    }
+    public void clear() { size = 0; }
 }

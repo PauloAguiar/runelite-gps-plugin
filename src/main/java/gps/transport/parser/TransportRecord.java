@@ -59,11 +59,6 @@ import lombok.Getter;
     public String getSkills() { return get(Fields.SKILLS); }
 
     /**
-     * Gets the items field value.
-     */
-    public String getItems() { return get(Fields.ITEMS); }
-
-    /**
      * Gets the quests field value.
      */
     public String getQuests() { return get(Fields.QUESTS); }
@@ -74,26 +69,6 @@ import lombok.Getter;
     public String getDuration() { return get(Fields.DURATION); }
 
     /**
-     * Gets the display info field value.
-     */
-    public String getDisplayInfo() { return get(Fields.DISPLAY_INFO); }
-
-    /**
-     * Gets the consumable field value.
-     */
-    public String getConsumable() { return get(Fields.CONSUMABLE); }
-
-    /**
-     * Gets the wilderness level field value.
-     */
-    public String getWildernessLevel() { return get(Fields.WILDERNESS_LEVEL); }
-
-    /**
-     * Gets the object info field value.
-     */
-    public String getObjectInfo() { return get(Fields.OBJECT_INFO); }
-
-    /**
      * Gets the varbits field value.
      */
     public String getVarbits() { return get(Fields.VARBITS); }
@@ -102,16 +77,6 @@ import lombok.Getter;
      * Gets the var players field value.
      */
     public String getVarPlayers() { return get(Fields.VAR_PLAYERS); }
-
-    /**
-     * Gets the league region override field value.
-     */
-    public String getRegionOverride() { return get(Fields.REGION_OVERRIDE); }
-
-    /**
-     * Gets the advisory note field value.
-     */
-    public String getNote() { return get(Fields.NOTE); }
 
     /**
      * Standard field names used across TSV files

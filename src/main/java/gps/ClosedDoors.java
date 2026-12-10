@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 
 import static gps.transport.parser.TsvParser.forEachResourceRow;
+import static gps.WorldPointUtil.dxdy;
 import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldPlane;
 import static gps.WorldPointUtil.unpackWorldX;
@@ -83,9 +84,17 @@ import static gps.WorldPointUtil.unpackWorldY;
         return door.placedOpen == present ? State.OPEN : State.CLOSED;
     }
 
-    private static volatile Map<Integer, List<Door>> doorsByTile;
-    private static volatile Map<Integer, Integer> edgeMasks;
-    private static volatile PrimitiveIntHashMap<Integer> edgeMaskIndex;
+    private static final class Registry {
+        static final Map<Integer, List<Door>> DOORS = loadFromResource();
+        static final Map<Integer, Integer> MASKS = buildEdgeMasks(DOORS);
+    }
+
+    private static final class SearchIndex {
+        static final PrimitiveIntHashMap<Integer> MASKS = new PrimitiveIntHashMap<>(Math.max(16, edgeMasks().size() * 2));
+        static {
+            edgeMasks().forEach(MASKS::put);
+        }
+    }
 
     /**
      * Packed tile -> bitmask of walk directions (bit i = {@code OrdinalDirection} ordinal i) that
@@ -95,8 +104,7 @@ import static gps.WorldPointUtil.unpackWorldY;
      * Doors placed open in the map data are skipped here exactly as in {@link #doorAt}.
      */
     public static Map<Integer, Integer> edgeMasks() {
-        get();
-        return edgeMasks;
+        return Registry.MASKS;
     }
 
     /**
@@ -105,14 +113,7 @@ import static gps.WorldPointUtil.unpackWorldY;
      * stored Integers are the cached ones and a hit allocates nothing.
      */
     public static PrimitiveIntHashMap<Integer> edgeMaskIndex() {
-        PrimitiveIntHashMap<Integer> index = edgeMaskIndex;
-        if (index == null) {
-            Map<Integer, Integer> masks = edgeMasks();
-            index = new PrimitiveIntHashMap<>(Math.max(16, masks.size() * 2));
-            for (var entry : masks.entrySet()) index.put(entry.getKey(), entry.getValue());
-            edgeMaskIndex = index;
-        }
-        return index;
+        return SearchIndex.MASKS;
     }
 
     private static Map<Integer, Integer> buildEdgeMasks(Map<Integer, List<Door>> byTile) {
@@ -134,11 +135,10 @@ import static gps.WorldPointUtil.unpackWorldY;
         // candidates are every masked tile plus its 8 neighbours (a tile with no cardinal bits of
         // its own can still have a gated diagonal past a neighbouring door corner).
         Map<Integer, Integer> masks = new HashMap<>(cardinal);
-        for (var entry : cardinal.entrySet()) {
-            int tile = entry.getKey();
+        for (int tile : cardinal.keySet()) {
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
-                    int candidate = packWorldPoint(unpackWorldX(tile) + dx, unpackWorldY(tile) + dy, unpackWorldPlane(tile));
+                    int candidate = dxdy(tile, dx, dy);
                     int diagonals = diagonalBits(cardinal, candidate);
                     if (diagonals != 0) masks.merge(candidate, diagonals, (a, b) -> a | b);
                 }
@@ -147,39 +147,15 @@ import static gps.WorldPointUtil.unpackWorldY;
         return masks;
     }
 
-    /** Marks the boundary on the door's edge: one bit on its own tile, the opposite on the neighbour. */
+    // Wall orientations in OSRS are W, N, E, S; search direction bits have a different order.
+    private static final int[] WALL_BITS = {BIT_WEST, BIT_NORTH, BIT_EAST, BIT_SOUTH};
+    private static final int[] WALL_X = {-1, 0, 1, 0}, WALL_Y = {0, 1, 0, -1};
+
     private static void setEdgeBits(Map<Integer, Integer> masks, int tile, int orientation) {
-        int x = unpackWorldX(tile);
-        int y = unpackWorldY(tile);
-        int plane = unpackWorldPlane(tile);
-        int bit;
-        int neighborBit;
-        int nx = x;
-        int ny = y;
-        switch (orientation) {
-            case ORIENTATION_WEST:
-                bit = BIT_WEST;
-                neighborBit = BIT_EAST;
-                nx--;
-                break;
-            case ORIENTATION_NORTH:
-                bit = BIT_NORTH;
-                neighborBit = BIT_SOUTH;
-                ny++;
-                break;
-            case ORIENTATION_EAST:
-                bit = BIT_EAST;
-                neighborBit = BIT_WEST;
-                nx++;
-                break;
-            default:
-                bit = BIT_SOUTH;
-                neighborBit = BIT_NORTH;
-                ny--;
-                break;
-        }
-        masks.merge(tile, bit, (a, b) -> a | b);
-        masks.merge(packWorldPoint(nx, ny, plane), neighborBit, (a, b) -> a | b);
+        int side = orientation >= 0 && orientation < WALL_BITS.length ? orientation : ORIENTATION_SOUTH;
+        int neighbor = dxdy(tile, WALL_X[side], WALL_Y[side]);
+        masks.merge(tile, WALL_BITS[side], (a, b) -> a | b);
+        masks.merge(neighbor, WALL_BITS[opposite(side)], (a, b) -> a | b);
     }
 
     /**
@@ -188,14 +164,11 @@ import static gps.WorldPointUtil.unpackWorldY;
      * (mirroring {@link #doorBetween}'s four component checks).
      */
     private static int diagonalBits(Map<Integer, Integer> cardinal, int tile) {
-        int x = unpackWorldX(tile);
-        int y = unpackWorldY(tile);
-        int plane = unpackWorldPlane(tile);
         int own = cardinal.getOrDefault(tile, 0);
-        int west = cardinal.getOrDefault(packWorldPoint(x - 1, y, plane), 0);
-        int east = cardinal.getOrDefault(packWorldPoint(x + 1, y, plane), 0);
-        int south = cardinal.getOrDefault(packWorldPoint(x, y - 1, plane), 0);
-        int north = cardinal.getOrDefault(packWorldPoint(x, y + 1, plane), 0);
+        int west = cardinal.getOrDefault(dxdy(tile, -1, 0), 0);
+        int east = cardinal.getOrDefault(dxdy(tile, 1, 0), 0);
+        int south = cardinal.getOrDefault(dxdy(tile, 0, -1), 0);
+        int north = cardinal.getOrDefault(dxdy(tile, 0, 1), 0);
 
         int bits = 0;
         // Bit order: SW=4, SE=5, NW=6, NE=7 (OrdinalDirection ordinals).
@@ -239,7 +212,7 @@ import static gps.WorldPointUtil.unpackWorldY;
     }
 
     private static Door doorAt(int packedPosition, int facing) {
-        List<Door> doors = get().get(packedPosition);
+        List<Door> doors = Registry.DOORS.get(packedPosition);
         if (doors == null) return null;
         for (var door : doors) {
             // Doors placed OPEN in the map data are open by default. Their rare closed state can't
@@ -256,23 +229,6 @@ import static gps.WorldPointUtil.unpackWorldY;
     }
 
     private static int opposite(int orientation) { return (orientation + 2) % 4; }
-
-    private static Map<Integer, List<Door>> get() {
-        Map<Integer, List<Door>> snapshot = doorsByTile;
-        if (snapshot == null) {
-            synchronized (ClosedDoors.class) {
-                snapshot = doorsByTile;
-                if (snapshot == null) {
-                    snapshot = loadFromResource();
-                    // Masks are published before doorsByTile so edgeMasks() (which calls get()
-                    // first) can never observe the registry without them.
-                    edgeMasks = buildEdgeMasks(snapshot);
-                    doorsByTile = snapshot;
-                }
-            }
-        }
-        return snapshot;
-    }
 
     private static Map<Integer, List<Door>> loadFromResource() {
         Map<Integer, List<Door>> result = new HashMap<>();

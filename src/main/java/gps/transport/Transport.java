@@ -109,6 +109,18 @@ import static gps.transport.parser.TransportRecord.Fields.*;
      * Object information for this transport
      */
     @Getter private String objectInfo = null;
+
+    /** Numeric target in the interaction column (scenery and NPCs have separate ID spaces). */
+    public Integer objectId() {
+        if (objectInfo == null) return null;
+        try {
+            return Integer.valueOf(objectInfo.substring(objectInfo.lastIndexOf(' ') + 1));
+        }
+        catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /**
      * Advisory note shown to the player on the route step ("fire arrow needed", "can fail").
      * Purely informational — never gates the transport out of routing.
@@ -211,25 +223,26 @@ import static gps.transport.parser.TransportRecord.Fields.*;
      * common across the permuted transport rows. The pools are local to loading and discarded after.
      */
     void internRequirements(LoadInterner interner) {
-        itemRequirements = interner.intern(itemRequirements);
-        displayInfo = interner.internString(displayInfo);
-        objectInfo = interner.internString(objectInfo);
+        itemRequirements = interner.items.intern(itemRequirements);
+        displayInfo = interner.strings.intern(displayInfo);
+        objectInfo = interner.strings.intern(objectInfo);
         if (!varRequirements.isEmpty()) {
             Set<VarRequirement> interned = new HashSet<>(varRequirements.size() * 2);
-            for (var requirement : varRequirements) interned.add(interner.intern(requirement));
+            for (var requirement : varRequirements) interned.add(interner.variables.intern(requirement));
             // Transports with identical var requirements (very common across permutations) share one
             // read-only Set instead of each keeping a copy.
-            varRequirements = interner.internVarSet(interned);
+            varRequirements = interner.variableSets.intern(interned);
         }
-        if (!quests.isEmpty()) quests = interner.internQuestSet(quests);
+        if (!quests.isEmpty()) quests = interner.questSets.intern(quests);
     }
 
     @Override public String toString() {
-        return ("(" + WorldPointUtil.unpackWorldX(origin) + ", " + WorldPointUtil.unpackWorldY(origin) + ", " +
-            WorldPointUtil.unpackWorldPlane(origin) + ") to (" +
-            WorldPointUtil.unpackWorldX(destination) + ", " +
-            WorldPointUtil.unpackWorldY(destination) + ", " +
-            WorldPointUtil.unpackWorldPlane(destination) + ")");
+        return coordinate(origin) + " to " + coordinate(destination);
+    }
+
+    private static String coordinate(int tile) {
+        return "(" + WorldPointUtil.unpackWorldX(tile) + ", " + WorldPointUtil.unpackWorldY(tile) + ", "
+            + WorldPointUtil.unpackWorldPlane(tile) + ")";
     }
 
     /**
@@ -260,11 +273,7 @@ import static gps.transport.parser.TransportRecord.Fields.*;
      * For backward compatibility with code that needs separate varbit access.
      */
     public Set<VarRequirement> getVarbits() {
-        Set<VarRequirement> varbits = new HashSet<>();
-        for (var req : varRequirements) {
-            if (req.isVarbit()) varbits.add(req);
-        }
-        return varbits;
+        return varsOfType(true);
     }
 
     /**
@@ -282,26 +291,22 @@ import static gps.transport.parser.TransportRecord.Fields.*;
      * For backward compatibility with code that needs separate varplayer access.
      */
     public Set<VarRequirement> getVarPlayers() {
-        Set<VarRequirement> varPlayers = new HashSet<>();
-        for (var req : varRequirements) {
-            if (req.isVarPlayer()) varPlayers.add(req);
-        }
-        return varPlayers;
+        return varsOfType(false);
+    }
+
+    private Set<VarRequirement> varsOfType(boolean varbit) {
+        Set<VarRequirement> result = new HashSet<>();
+        for (var req : varRequirements) if (varbit ? req.isVarbit() : req.isVarPlayer()) result.add(req);
+        return result;
     }
 
     @Accessors(fluent = true) public static class TransportBuilder {
         private final int[] skillLevels = new int[Skill.values().length + 3];
         private final Set<VarRequirement> varRequirements = new HashSet<>();
-        private final FieldParser<int[]> skillParser = new SkillRequirementParser();
-        private final FieldParser<TransportItems> itemParser = new ItemRequirementParser();
-        private final FieldParser<Set<Quest>> questParser = new QuestParser();
-        private final VarRequirementParser varbitParser = VarRequirementParser.forVarbits();
-        private final VarRequirementParser varPlayerParser = VarRequirementParser.forVarPlayers();
-        private final FieldParser<Integer> worldPointParser = new WorldPointParser();
         private final Set<Quest> quests = new HashSet<>();
-        private int origin = UNDEFINED_ORIGIN;
-        private int destination = UNDEFINED_DESTINATION;
-        private TransportItems itemRequirements;
+        @Setter private int origin = UNDEFINED_ORIGIN;
+        @Setter private int destination = UNDEFINED_DESTINATION;
+        @Setter private TransportItems itemRequirements;
         @Setter private TransportType type;
         private int duration;
         @Setter private String displayInfo = null;
@@ -311,26 +316,16 @@ import static gps.transport.parser.TransportRecord.Fields.*;
         private String note = null;
         private LeagueRegion regionOverride = null;
 
-        public TransportBuilder origin(int origin) {
-            this.origin = origin;
-            return this;
+        @lombok.experimental.Tolerate public TransportBuilder origin(String value) {
+            return origin(FieldParser.POINT.parse(value));
         }
 
-        public TransportBuilder origin(String value) {
-            return origin(worldPointParser.parse(value));
-        }
-
-        public TransportBuilder destination(int destination) {
-            this.destination = destination;
-            return this;
-        }
-
-        public TransportBuilder destination(String value) {
-            return destination(worldPointParser.parse(value));
+        @lombok.experimental.Tolerate public TransportBuilder destination(String value) {
+            return destination(FieldParser.POINT.parse(value));
         }
 
         public TransportBuilder skillLevels(String value) {
-            int[] parsedSkills = skillParser.parse(value);
+            int[] parsedSkills = FieldParser.SKILLS.parse(value);
             for (int i = 0; i < skillLevels.length; i++) {
                 if (parsedSkills[i] > 0) skillLevels[i] = parsedSkills[i];
             }
@@ -349,16 +344,11 @@ import static gps.transport.parser.TransportRecord.Fields.*;
         }
 
         public TransportBuilder quests(String value) {
-            return quests(questParser.parse(value));
+            return quests(FieldParser.QUESTS.parse(value));
         }
 
-        public TransportBuilder itemRequirements(TransportItems itemRequirements) {
-            this.itemRequirements = itemRequirements;
-            return this;
-        }
-
-        public TransportBuilder itemRequirements(String value) {
-            return itemRequirements(itemParser.parse(value));
+        @lombok.experimental.Tolerate public TransportBuilder itemRequirements(String value) {
+            return itemRequirements(FieldParser.ITEMS.parse(value));
         }
 
         public TransportBuilder duration(int duration) {
@@ -431,11 +421,11 @@ import static gps.transport.parser.TransportRecord.Fields.*;
         }
 
         public TransportBuilder varbits(String value) {
-            return varRequirements(varbitParser.parse(value));
+            return varRequirements(FieldParser.VARBITS.parse(value));
         }
 
         public TransportBuilder varPlayers(String value) {
-            return varRequirements(varPlayerParser.parse(value));
+            return varRequirements(FieldParser.VARPLAYERS.parse(value));
         }
 
         public Transport build() {

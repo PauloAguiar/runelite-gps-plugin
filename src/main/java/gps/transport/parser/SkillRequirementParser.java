@@ -18,20 +18,18 @@ import net.runelite.api.*;
  * </p>
  */
 @Slf4j public class SkillRequirementParser implements FieldParser<int[]> {
-    private static final String DELIM_SPACE = " ";
-    private static final String DELIM_MULTI = ";";
+    private static final Skill[] SKILLS = Skill.values();
+    private static final String[] EXTRA = {"total", "combat", "quest"};
 
     @Override public int[] parse(String value) {
-        var skillLevels = new int[Skill.values().length + 3];
+        var skillLevels = new int[SKILLS.length + EXTRA.length];
 
         if (value == null) return skillLevels;
 
-        String[] skillRequirements = value.split(DELIM_MULTI);
-
         try {
-            for (var requirement : skillRequirements) {
+            for (var requirement : value.split(";")) {
                 if (requirement.isEmpty()) continue;
-                String[] levelAndSkill = requirement.split(DELIM_SPACE);
+                String[] levelAndSkill = requirement.split(" ");
                 if (levelAndSkill.length != 2) {
                     log.error("Invalid level and skill: '{}'", requirement);
                     ParseErrors.record("skill", requirement);
@@ -39,18 +37,10 @@ import net.runelite.api.*;
                 }
 
                 int level = Integer.parseInt(levelAndSkill[0]);
-                String skillName = levelAndSkill[1] == null ? "" : levelAndSkill[1];
-
-                Skill[] skills = Skill.values();
-                int i = 0;
-                for (; i < skills.length; i++) {
-                    if (skills[i].getName().equals(skillName)) skillLevels[i] = level;
-                }
-                if (skillName.toLowerCase().startsWith("total")) skillLevels[i] = level;
-                i++;
-                if (skillName.toLowerCase().startsWith("combat")) skillLevels[i] = level;
-                i++;
-                if (skillName.toLowerCase().startsWith("quest")) skillLevels[i] = level;
+                String name = levelAndSkill[1];
+                for (Skill skill : SKILLS) if (skill.getName().equals(name)) skillLevels[skill.ordinal()] = level;
+                String lower = name.toLowerCase(java.util.Locale.ROOT);
+                for (int i = 0; i < EXTRA.length; i++) if (lower.startsWith(EXTRA[i])) skillLevels[SKILLS.length + i] = level;
             }
         }
         catch (NumberFormatException e) {

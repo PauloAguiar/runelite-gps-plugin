@@ -25,12 +25,11 @@ public class SplitFlagMap {
     // when the region has no collision data (issue #491).
     private final long[] flags;
     private final int[] regionWordOffset;
-    private final int widthInclusive;
+    private final RegionExtent bounds;
 
     public SplitFlagMap(Map<Integer, byte[]> compressedRegions) {
-        widthInclusive = regionExtents.getWidth() + 1;
-        int heightInclusive = regionExtents.getHeight() + 1;
-        int regionCount = widthInclusive * heightInclusive;
+        bounds = regionExtents;
+        int regionCount = bounds.regionCount();
         regionMapPlaneCounts = new byte[regionCount];
         regionWordOffset = new int[regionCount];
         Arrays.fill(regionWordOffset, -1);
@@ -40,7 +39,7 @@ public class SplitFlagMap {
         int totalWords = 0;
         for (var entry : compressedRegions.entrySet()) {
             int pos = entry.getKey();
-            int index = getIndex(unpackX(pos), unpackY(pos));
+            int index = bounds.index(unpackX(pos), unpackY(pos));
             BitSet bits = BitSet.valueOf(entry.getValue());
             // Same plane-count derivation the old FlagMap used.
             int planeCount = (bits.size() + BITS_PER_PLANE - 1) / BITS_PER_PLANE;
@@ -98,7 +97,7 @@ public class SplitFlagMap {
     public byte getRegionPlaneCounts(int index) { return regionMapPlaneCounts[index]; }
 
     public boolean get(int x, int y, int z, int flag) {
-        int index = getIndex(x / REGION_SIZE, y / REGION_SIZE);
+        int index = bounds.forTile(x, y);
         if (index < 0 || index >= regionWordOffset.length) return false;
 
         int wordOffset = regionWordOffset[index];
@@ -110,12 +109,14 @@ public class SplitFlagMap {
         return (flags[wordOffset + (localBit >> 6)] >>> (localBit & 63) & 1L) != 0L;
     }
 
-    private int getIndex(int regionX, int regionY) {
-        return (regionX - regionExtents.getMinX()) + (regionY - regionExtents.getMinY()) * widthInclusive;
-    }
-
     @RequiredArgsConstructor @Getter public static class RegionExtent {
         public final int minX, minY, maxX, maxY;
+
+        int regionCount() { return (getWidth() + 1) * (getHeight() + 1); }
+
+        int index(int regionX, int regionY) { return regionX - minX + (regionY - minY) * (getWidth() + 1); }
+
+        int forTile(int x, int y) { return index(x / REGION_SIZE, y / REGION_SIZE); }
 
         public int getWidth() { return maxX - minX; }
 

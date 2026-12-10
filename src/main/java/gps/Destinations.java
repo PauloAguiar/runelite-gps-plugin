@@ -2,7 +2,6 @@ package gps;
 
 import gps.pathfinder.*;
 import java.io.*;
-import java.nio.charset.*;
 import java.util.*;
 import java.util.function.*;
 import lombok.AccessLevel;
@@ -266,25 +265,19 @@ import static gps.transport.TransportType.*;
 
     private static List<Zone> loadZones(String path, boolean hasAnchor) {
         List<Zone> zones = new ArrayList<>();
-        try (InputStream in = Destinations.class.getResourceAsStream(path)) {
-            if (in == null) return zones;
-            try (var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (line.isBlank() || line.startsWith("#")) continue;
-                    String[] fields = line.split("\t");
-                    if (fields.length < (hasAnchor ? 9 : 5)) continue;
-                    try {
-                        int[] coords = new int[hasAnchor ? 8 : 5];
-                        for (int i = 0; i < coords.length; i++) coords[i] = Integer.parseInt(fields[i].trim());
-                        var area = new WorldArea(coords[0], coords[1], coords[2] - coords[0] + 1, coords[3] - coords[1] + 1, coords[4]);
-                        zones.add(new Zone(area, hasAnchor ? packWorldPoint(coords[5], coords[6], coords[7]) : WorldPointUtil.UNDEFINED));
-                    }
-                    catch (NumberFormatException e) {
-                        log.warn("Skipping malformed zone in {}: {}", path, line);
-                    }
+        try {
+            forEachResourceRow(path, false, fields -> {
+                if (fields.length < (hasAnchor ? 9 : 5)) return;
+                try {
+                    int[] c = new int[hasAnchor ? 8 : 5];
+                    for (int i = 0; i < c.length; i++) c[i] = Integer.parseInt(fields[i].trim());
+                    var area = new WorldArea(c[0], c[1], c[2] - c[0] + 1, c[3] - c[1] + 1, c[4]);
+                    zones.add(new Zone(area, hasAnchor ? packWorldPoint(c[5], c[6], c[7]) : WorldPointUtil.UNDEFINED));
                 }
-            }
+                catch (NumberFormatException e) {
+                    log.warn("Skipping malformed zone in {}: {}", path, Arrays.toString(fields));
+                }
+            });
         }
         catch (IOException e) {
             log.warn("Could not read destination zones from {}", path, e);
@@ -292,22 +285,11 @@ import static gps.transport.TransportType.*;
         return zones;
     }
 
-    private static volatile List<Entry> resourceEntries;
-
-    /** The static place + amenity entries from the bundled resource (loaded once). */
-    public static List<Entry> resourceEntries() {
-        List<Entry> snapshot = resourceEntries;
-        if (snapshot == null) {
-            synchronized (Destinations.class) {
-                snapshot = resourceEntries;
-                if (snapshot == null) {
-                    snapshot = load();
-                    resourceEntries = snapshot;
-                }
-            }
-        }
-        return snapshot;
+    private static final class Places {
+        static final List<Entry> ENTRIES = load();
     }
+
+    public static List<Entry> resourceEntries() { return Places.ENTRIES; }
 
     /**
      * The static entries plus destinations derived from the live transport data: one per fairy ring

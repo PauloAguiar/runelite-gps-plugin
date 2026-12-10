@@ -21,16 +21,11 @@ import static gps.transport.Transport.LOCATION_PERMUTATION;
  * {@link WorldPointUtil#packWorldPoint(int, int, int)}.
  */
 @Slf4j public class Destination {
-    private static final FieldParser<int[]> SKILL_PARSER = new SkillRequirementParser();
-    private static final FieldParser<Set<Quest>> QUEST_PARSER = new QuestParser();
-    private static final FieldParser<Set<VarRequirement>> VARBIT_PARSER = VarRequirementParser.forVarbits();
-    private static final FieldParser<Set<VarRequirement>> VARPLAYER_PARSER = VarRequirementParser.forVarPlayers();
-    private static final WorldPointParser POINTS = new WorldPointParser();
     private static final String BANK_PATH = "/destinations/game_features/bank.tsv";
 
     private static int coordinate(TransportRecord row) {
         try {
-            return POINTS.parse(row.getDestination());
+            return FieldParser.POINT.parse(row.getDestination());
         }
         catch (NumberFormatException e) {
             log.error("Invalid destination coordinate '{}'", row.getDestination(), e);
@@ -71,8 +66,8 @@ import static gps.transport.Transport.LOCATION_PERMUTATION;
         for (var row : TsvParser.resourceRecords(BANK_PATH)) {
             int packed = coordinate(row);
             if (packed == LOCATION_PERMUTATION) continue;
-            var atTile = new DestinationRequirements(SKILL_PARSER.parse(row.getSkills()), QUEST_PARSER.parse(row.getQuests()),
-                VARBIT_PARSER.parse(row.getVarbits()), VARPLAYER_PARSER.parse(row.getVarPlayers()));
+            var atTile = new DestinationRequirements(FieldParser.SKILLS.parse(row.getSkills()), FieldParser.QUESTS.parse(row.getQuests()),
+                FieldParser.VARBITS.parse(row.getVarbits()), FieldParser.VARPLAYERS.parse(row.getVarPlayers()));
             requirements.merge(packed, atTile, DestinationRequirements::merge);
         }
         return requirements;

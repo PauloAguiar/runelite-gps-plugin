@@ -1,7 +1,6 @@
 package gps;
 
 import java.util.*;
-import java.util.*;
 import java.util.regex.*;
 import net.runelite.api.*;
 import net.runelite.api.gameval.ItemID;
@@ -29,14 +28,14 @@ public final class BalloonLogStorage {
     public static final int[] ITEM_IDS = {
         ItemID.LOGS, ItemID.OAK_LOGS, ItemID.WILLOW_LOGS, ItemID.YEW_LOGS, ItemID.MAGIC_LOGS};
 
-    private static final Pattern LEFT_PLURAL = Pattern.compile("You have (?<count>\\d+) sets of (?<type>.*) left in storage\\.");
-    private static final Pattern LEFT_SINGULAR = Pattern.compile("You have one set of (?<type>.*) left in storage\\.");
+    private static final Pattern LEFT = Pattern.compile("You have (?:(?<count>\\d+) sets|one set) of (?<type>.*) left in storage\\.");
     private static final Pattern USED_LAST = Pattern.compile("You used the last of your (?<type>.*)\\.");
     private static final Pattern STORED = Pattern.compile("You put the (?<type>.*) in the crate\\. You now have (?<count>\\d+) stored\\.");
     private static final Pattern NEEDED = Pattern.compile("You need 1 (?<type>.*) logs to make this trip\\.");
+    private static final Pattern[] CHANGES = {STORED, LEFT, USED_LAST, NEEDED};
     private static final Pattern CHECK = Pattern.compile(
-        "This crate currently contains (?<regular>\\d+) logs, (?<oak>\\d+) oak logs, (?<willow>\\d+) willow logs, "
-            + "(?<yew>\\d+) yew logs and (?<magic>\\d+) magic logs\\.");
+        "This crate currently contains (\\d+) logs, (\\d+) oak logs, (\\d+) willow logs, "
+            + "(\\d+) yew logs and (\\d+) magic logs\\.");
 
     /**
      * The stored-count updates a chat message implies: config key -> new count. Empty when the
@@ -46,39 +45,19 @@ public final class BalloonLogStorage {
         Map<String, Integer> updates = new LinkedHashMap<>();
         Matcher check = CHECK.matcher(message);
         if (check.find()) {
-            updates.put(CONFIG_KEYS[0], Integer.parseInt(check.group("regular")));
-            updates.put(CONFIG_KEYS[1], Integer.parseInt(check.group("oak")));
-            updates.put(CONFIG_KEYS[2], Integer.parseInt(check.group("willow")));
-            updates.put(CONFIG_KEYS[3], Integer.parseInt(check.group("yew")));
-            updates.put(CONFIG_KEYS[4], Integer.parseInt(check.group("magic")));
+            for (int i = 0; i < CONFIG_KEYS.length; i++)
+                updates.put(CONFIG_KEYS[i], Integer.parseInt(check.group(i + 1)));
             return updates;
         }
-        Matcher stored = STORED.matcher(message);
-        if (stored.find()) {
-            put(updates, stored.group("type"), Integer.parseInt(stored.group("count")));
-            return updates;
-        }
-        Matcher plural = LEFT_PLURAL.matcher(message);
-        if (plural.find()) {
-            put(updates, plural.group("type"), Integer.parseInt(plural.group("count")));
-            return updates;
-        }
-        Matcher singular = LEFT_SINGULAR.matcher(message);
-        if (singular.find()) {
-            put(updates, singular.group("type"), 1);
-            return updates;
-        }
-        Matcher last = USED_LAST.matcher(message);
-        if (last.find()) {
-            put(updates, last.group("type"), 0);
-            return updates;
-        }
-        Matcher needed = NEEDED.matcher(message);
-        if (needed.find()) {
-            // "You need 1 X logs to make this trip" fires when neither inventory nor storage can
-            // pay: the storage is empty for that type.
-            put(updates, needed.group("type"), 0);
-            return updates;
+        for (Pattern change : CHANGES) {
+            Matcher match = change.matcher(message);
+            if (!match.find()) continue;
+            String key = keyOf(match.group("type"));
+            if (key != null) {
+                String count = change == STORED || change == LEFT ? match.group("count") : "0";
+                updates.put(key, count == null ? 1 : Integer.parseInt(count));
+            }
+            break;
         }
         return updates;
     }
@@ -113,31 +92,13 @@ public final class BalloonLogStorage {
         return low;
     }
 
-    private static void put(Map<String, Integer> updates, String type, int count) {
-        String key = keyOf(type);
-        if (key != null) updates.put(key, count);
-    }
-
     private static String keyOf(String type) {
-        switch (type) {
-            case "Logs":
-            case "normal":
-            case "regular":
-                return CONFIG_KEYS[0];
-            case "Oak logs":
-            case "oak":
-                return CONFIG_KEYS[1];
-            case "Willow logs":
-            case "willow":
-                return CONFIG_KEYS[2];
-            case "Yew logs":
-            case "yew":
-                return CONFIG_KEYS[3];
-            case "Magic logs":
-            case "magic":
-                return CONFIG_KEYS[4];
-            default:
-                return null;
+        if (type.equals("Logs") || type.equals("regular")) return CONFIG_KEYS[0];
+        for (int i = 0; i < TYPE_NAMES.length; i++) {
+            String name = TYPE_NAMES[i];
+            if (name.equals(type) || (i > 0 && type.equals(Character.toUpperCase(name.charAt(0)) + name.substring(1) + " logs")))
+                return CONFIG_KEYS[i];
         }
+        return null;
     }
 }
