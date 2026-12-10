@@ -43,6 +43,7 @@ KNOWN_COLUMNS = {
     "zone", *BEARING_FIELDS,
     *BOAT_SLOT_FIELDS,
     "slot", "personalVarbit", "menuVarbit",
+    "sceneId", "features",  # poh/furniture.tsv
     "alias", "rgb", "file", "enabledKey", "costKey", "radius", "vehicle", "travelOption", "gateQuest",
     "Origin",
     "Destination",
