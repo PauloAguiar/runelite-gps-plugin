@@ -104,8 +104,10 @@ final class HostedHouseVisit {
             || homeTeleport
                 && (verb.equals("inside") || insideDefault && (verb.equals("break") || verb.equals("cast"))))
             expect(Kind.OWN, tick);
-        else if (insideDefault && (name.contains("construction cape") || name.contains("max cape"))
-            && (verb.equals("tele to poh") || verb.equals("tele to house")))
+        else if (insideDefault && (verb.equals("tele to poh") || verb.equals("tele to house") || verb.equals("home"))
+            && (item == ItemID.SKILLCAPE_CONSTRUCTION || item == ItemID.SKILLCAPE_CONSTRUCTION_TRIMMED
+                || item == ItemID.SKILLCAPE_MAX || item == ItemID.SKILLCAPE_MAX_WORN
+                || name.startsWith("construct. cape") || name.startsWith("construction cape") || name.startsWith("max cape")))
             expect(Kind.OWN, tick);
     }
 

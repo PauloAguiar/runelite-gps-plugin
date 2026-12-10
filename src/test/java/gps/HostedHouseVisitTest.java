@@ -24,6 +24,23 @@ public class HostedHouseVisitTest {
 		assertEquals(HostedHouseVisit.Kind.UNKNOWN, visit.kind());
 	}
 
+	@Test public void capeHomeActionsNeedTheInsideSettingAndAnIdentifiedCape() {
+		int cape = ItemID.SKILLCAPE_CONSTRUCTION;
+		assertCapeEntry(HostedHouseVisit.Kind.OWN, cape, "Tele to POH", "", true);
+		assertCapeEntry(HostedHouseVisit.Kind.OWN, -1, "Tele to POH", "<col=ff9040>Construct. cape</col>", true);
+		assertCapeEntry(HostedHouseVisit.Kind.OWN, ItemID.SKILLCAPE_MAX_WORN, "Home", "", true);
+		assertCapeEntry(HostedHouseVisit.Kind.UNKNOWN, cape, "Tele to POH", "Construct. cape", false);
+		assertCapeEntry(HostedHouseVisit.Kind.UNKNOWN, cape, "Rimmington", "Construct. cape", true);
+		assertCapeEntry(HostedHouseVisit.Kind.UNKNOWN, -1, "Home", "Unrelated object", true);
+	}
+
+	private void assertCapeEntry(HostedHouseVisit.Kind expected, int item, String verb, String target, boolean insideDefault) {
+		visit.clicked(-1, -1, item, verb, target, 1, insideDefault, Map.of(), WorldPointUtil.UNDEFINED);
+		visit.locate(true, false, false, 2);
+		assertEquals(verb + " " + target, expected, visit.kind());
+		visit.leave();
+	}
+
 	@Test public void unrelatedOrDistantPortalsCannotConfirmOrSeedOwnership() {
 		int rim = WorldPointUtil.packWorldPoint(2953, 3224, 0);
 		int tav = WorldPointUtil.packWorldPoint(2893, 3465, 0);

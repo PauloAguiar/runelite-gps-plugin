@@ -9,10 +9,14 @@ import java.util.List;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.MenuAction;
+import net.runelite.api.MenuEntry;
 import net.runelite.api.Player;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import org.junit.Before;
@@ -29,12 +33,14 @@ import static org.mockito.Mockito.*;
 @RunWith(MockitoJUnitRunner.Silent.class)
 public class PohRouteProgressTest
 {
-	private static final int START = WorldPointUtil.packWorldPoint(3164, 3484, 0);
-	private static final int SEERS = WorldPointUtil.packWorldPoint(2726, 3487, 0);
+	private static final int START = WorldPointUtil.packWorldPoint(2969, 3224, 0);
+	private static final int GE = WorldPointUtil.packWorldPoint(3165, 3479, 0);
 	private static final int ROOM = WorldPointUtil.packWorldPoint(1947, 7109, 1);
 	private static final int LANDING = PlayerOwnedHouse.LANDING;
-	private static final TeleportMethod CAPE = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Construction cape: Tele to POH", LANDING);
-	private static final TeleportMethod NEXUS = new TeleportMethod(TransportType.TELEPORTATION_PORTAL_POH, "Portal Nexus: Seers' Village", SEERS);
+	private static final Transport CAPE = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_ITEM)
+		.displayInfo("Construction cape: Tele to POH").destination(LANDING).itemRequirements("9789=1||9790=1").build();
+	private static final Transport NEXUS = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_PORTAL_POH)
+		.displayInfo("Portal Nexus: Grand Exchange").origin(LANDING).destination(GE).objectInfo("Teleport Portal Nexus 33408").build();
 
 	@Mock private Client client;
 	@Mock private Player player;
@@ -45,8 +51,11 @@ public class PohRouteProgressTest
 	private RouteOption route;
 
 	@Before
-	public void setUp()
+	public void setUp() throws ReflectiveOperationException
 	{
+		var fossil = ShortestPathPlugin.class.getDeclaredField("fossilTravel");
+		fossil.setAccessible(true);
+		fossil.set(plugin, new FossilTravel(client, null));
 		when(config.getAllTransports()).thenReturn(new Transport[0]);
 		when(config.getTransportsPacked(false)).thenReturn(new PrimitiveIntHashMap<>(1));
 		when(config.getUsableTeleports(false)).thenReturn(new Transport[0]);
@@ -65,11 +74,13 @@ public class PohRouteProgressTest
 
 	private RouteOption trip(boolean fromOutside)
 	{
-		int bank = WorldPointUtil.packWorldPoint(2725, 3487, 0);
-		List<Integer> tiles = fromOutside ? List.of(START, LANDING, SEERS, bank) : List.of(LANDING, SEERS, bank);
 		List<PathStep> path = new ArrayList<>();
-		for (int tile : tiles) path.add(new PathStep(tile, false));
-		return new RouteOption(path, fromOutside ? List.of(CAPE, NEXUS) : List.of(NEXUS),
+		if (fromOutside) path.add(new PathStep(START, false));
+		path.add(new PathStep(LANDING, false, 0, false, fromOutside ? CAPE : null));
+		path.add(new PathStep(GE, false, 0, false, NEXUS));
+		for (int y = 3480; y <= 3487; y++)
+			path.add(new PathStep(WorldPointUtil.packWorldPoint(3165, y, 0), false, 0, true, null));
+		return new RouteOption(path, fromOutside ? List.of(CAPE.method(), NEXUS.method()) : List.of(NEXUS.method()),
 			fromOutside ? List.of(1, 2) : List.of(1), fromOutside ? List.of(4, 3) : List.of(3),
 			16, 16, true, Set.of(), fromOutside ? List.of(0, 0) : List.of(0), 1);
 	}
@@ -94,7 +105,15 @@ public class PohRouteProgressTest
 	private void enteredUsingCape()
 	{
 		var visit = plugin.hostedHouseVisit();
-		visit.clicked(-1, -1, -1, "Tele to POH", "Construction cape(t)", 5, true, java.util.Map.of(), START);
+		when(client.getTickCount()).thenReturn(5);
+		MenuEntry entry = mock(MenuEntry.class);
+		when(entry.getType()).thenReturn(MenuAction.CC_OP);
+		when(entry.getParam1()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(entry.getItemId()).thenReturn(ItemID.SKILLCAPE_CONSTRUCTION_TRIMMED);
+		when(entry.getOption()).thenReturn("Tele to POH");
+		when(entry.getTarget()).thenReturn("<col=ff9040>Construct. cape(t)</col>");
+		plugin.onMenuOptionClicked(new MenuOptionClicked(entry));
+		visit.locate(false, false, false, 5);
 		room(7791);
 		visit.locate(true, false, false, 6);
 	}
@@ -110,15 +129,18 @@ public class PohRouteProgressTest
 	public void capeArrivalAdvancesToNexusAndAReplanStartsInside()
 	{
 		assertTrue(instruction().contains("Construction cape"));
+		assertTrue(plugin.nextStepItems().itemIds.contains(ItemID.SKILLCAPE_CONSTRUCTION_TRIMMED));
 		enteredUsingCape();
-		assertEquals("Use Portal Nexus: Seers' Village", instruction());
+		assertEquals("Use Portal Nexus: Grand Exchange", instruction());
+		assertNull(plugin.nextStepItems());
+		assertSame(NEXUS, RouteObjectHighlight.nextDeparture(route, plugin.displayedRouteProgress()));
 		assertEquals(LANDING, plugin.altStart());
 		route = trip(false);
-		assertEquals("Use Portal Nexus: Seers' Village", instruction());
+		assertEquals("Use Portal Nexus: Grand Exchange", instruction());
 		assertEquals(LANDING, plugin.altStart());
-		shore(SEERS);
+		shore(GE);
 		assertTrue(instruction().startsWith("Walk"));
-		assertEquals(SEERS, plugin.altStart());
+		assertEquals(GE, plugin.altStart());
 	}
 
 	@Test
@@ -149,11 +171,11 @@ public class PohRouteProgressTest
 	@Test
 	public void switchingDisplayedSpellsUpdatesTheCueWithinTheSameTick()
 	{
-		List<PathStep> path = List.of(new PathStep(START, false), new PathStep(SEERS, false));
+		List<PathStep> path = List.of(new PathStep(START, false), new PathStep(GE, false));
 		for (String name : List.of("Varrock Teleport", "Falador Teleport"))
 		{
 			Transport spell = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
-				.displayInfo(name).destination(SEERS).build();
+				.displayInfo(name).destination(GE).build();
 			route = new RouteOption(path, List.of(spell.method()), List.of(1), List.of(3), 6, 6, true,
 				Set.of(), List.of(0), 0);
 			doReturn(Set.of(spell)).when(plugin).transportsForEdge(path.get(0), path.get(1));
