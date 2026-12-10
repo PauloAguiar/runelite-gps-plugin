@@ -37,6 +37,6 @@ import lombok.RequiredArgsConstructor;
 
     static String chipText(int seconds) {
         if (seconds == 0) return "";
-        return (seconds > 0 ? "+" : "−") + Math.abs(seconds) + "s";
+        return (seconds > 0 ? "+" : "") + seconds + "s";
     }
 }

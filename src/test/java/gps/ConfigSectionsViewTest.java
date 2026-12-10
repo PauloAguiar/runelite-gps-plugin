@@ -65,7 +65,7 @@ public class ConfigSectionsViewTest
 	public void theBiasChipUsesTheCardsSignConvention()
 	{
 		assertEquals("neutral", ConfigSectionsView.biasChip(0));
-		assertEquals("−15s", ConfigSectionsView.biasChip(15));
+		assertEquals("-15s", ConfigSectionsView.biasChip(15));
 		assertEquals("+15s", ConfigSectionsView.biasChip(-15));
 		assertEquals(ColorScheme.LIGHT_GRAY_COLOR, ConfigSectionsView.biasColor(0));
 		assertEquals(ColorScheme.PROGRESS_COMPLETE_COLOR, ConfigSectionsView.biasColor(15));
