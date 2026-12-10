@@ -184,7 +184,7 @@ public interface ShortestPathConfig extends Config {
     default JewelleryBoxTier pohJewelleryBoxTier() { return JewelleryBoxTier.ORNATE; }
 
     @ConfigItem(hidden = true, keyName = "usePohMountedItems", name = "Use mounted teleports",
-        description = "Allow GPS to route through the mounts checked below. Rescan your house to update those choices.")
+        description = "Allow GPS to route through the mounts checked below. Scan your house to update those choices.")
     default boolean usePohMountedItems() { return true; }
 
     @ConfigItem(hidden = true, keyName = "pohMountGlory", name = "Amulet of glory",

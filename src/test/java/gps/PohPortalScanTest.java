@@ -44,7 +44,7 @@ public class PohPortalScanTest
 	private static final int TROLLHEIM = 32;
 	private static final String NOT_BUILT = "Not built in your house (House section)";
 	private static final String NO_NEXUS = "No portal nexus in your house (House section)";
-	private static final String NOT_SCANNED = "Rescan your house to confirm its portals";
+	private static final String NOT_SCANNED = "Scan your house to confirm its portals";
 
 	@Test
 	public void inventoryRoutesSeparateTheLassarTabletChamberAndPersonalNexusSlots()

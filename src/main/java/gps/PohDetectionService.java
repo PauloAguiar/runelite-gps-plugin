@@ -91,11 +91,11 @@ import net.runelite.client.config.*;
     boolean requestRescan() {
         Scene current = scene.get();
         if (current.guestNexus()) {
-            finishRescan("This nexus differs from your personal slots. Rescan in your own house.");
+            finishRescan("guest");
             return false;
         }
         if (!current.isHouse() || buildingMode.getAsBoolean()) {
-            finishRescan("Enter your own house with building mode off, then rescan.");
+            finishRescan("outside");
             return false;
         }
         rescanTicks = 0;
@@ -111,11 +111,11 @@ import net.runelite.client.config.*;
 
     void settingsChanged() { refreshPending = true; }
 
-    private void finishRescan(String message) {
+    private void finishRescan(String status) {
         rescanPending = false;
         rescanCandidate = null;
         rescanMatches = 0;
-        rescanMessage = message;
+        rescanMessage = status == null ? null : ResourceBundle.getBundle("gps.travel-options").getString("scan." + status);
         refreshPending = true;
     }
 
@@ -167,7 +167,7 @@ import net.runelite.client.config.*;
         confirmedHere = false;
         spawned.clear();
         chunksLogged = false;
-        if (rescanPending) finishRescan("The scene changed. When your house finishes loading, rescan again.");
+        if (rescanPending) finishRescan("changed");
     }
 
     /** Logged out: the next character starts from its own snapshot. */
@@ -223,7 +223,7 @@ import net.runelite.client.config.*;
         boolean sceneIsHouse = current.isHouse();
         boolean inside = sceneIsHouse || !spawned.isEmpty();
         if (!inside) {
-            if (rescanPending) finishRescan("You left the house before the rescan finished.");
+            if (rescanPending) finishRescan("left");
             // Diagnosability: when an instance is judged not-a-house, log its template chunks once
             // per scene, so a missed house shows in the client log; a large instanced area rebuilds
             // the scene every few dozen tiles, so the same summary is not repeated.
@@ -247,17 +247,17 @@ import net.runelite.client.config.*;
         building = buildingNow;
         if (rescanPending) {
             if (!sceneIsHouse || buildingNow) {
-                finishRescan("Enter your own house with building mode off, then rescan.");
+                finishRescan("outside");
                 return;
             }
             // A replacement scan uses the tile walk alone: spawn evidence from an earlier
             // scene must never keep removed furniture alive.
             if (current.guestNexus()) {
-                finishRescan("This nexus differs from your personal slots. Rescan in your own house.");
+                finishRescan("guest");
                 return;
             }
             if (++rescanTicks > MAX_RESCAN_TICKS) {
-                finishRescan("The house did not finish loading. Move near your exit portal and rescan.");
+                finishRescan("loading");
                 return;
             }
             Set<Integer> ids = current.roomsLoaded() ? current.objectIds() : Set.of();
@@ -270,7 +270,7 @@ import net.runelite.client.config.*;
             rescanMatches = candidate.equals(rescanCandidate) ? rescanMatches + 1 : 1;
             rescanCandidate = candidate;
             if (rescanMatches >= RESCAN_STABLE_TICKS) {
-                finishRescan("House rescan saved for this character.");
+                finishRescan("saved");
                 scanResult(candidate, true);
                 spawned.clear();
                 foundThisVisit = true;

@@ -25,6 +25,7 @@ final class RouteIcons {
     static final ImageIcon EXCLUDE_DIM = icon("exclude_dim");
     // Marks the route card's ETA.
     static final ImageIcon CLOCK = icon("clock");
+    static final ImageIcon HOUSE = icon("house");
     // Hull-type glyphs for the sailing section's berth rows: drawn, not font glyphs (the panel
     // font has no boat character and falls back to a warning triangle).
     static final ImageIcon BOAT_RAFT = icon("boat_raft");
@@ -135,13 +136,14 @@ final class RouteIcons {
 
     // Priority tiers (MethodPriority): stacked arrowheads, RimWorld-style — green up = prefer,
     // amber/red down = avoid, grey dash = normal. Hover variants brighten. Index = tier - 1.
-    static final ImageIcon[] PRIORITY_UP_ICONS = {icon("priority_up_1"), icon("priority_up_2"), icon("priority_up_3")};
-    static final ImageIcon[] PRIORITY_UP_HOVER_ICONS = {
-        icon("priority_up_hover_1"), icon("priority_up_hover_2"), icon("priority_up_hover_3")};
-    static final ImageIcon[] PRIORITY_DOWN_ICONS = {
-        icon("priority_down_1"), icon("priority_down_2"), icon("priority_down_3")};
-    static final ImageIcon[] PRIORITY_DOWN_HOVER_ICONS = {
-        icon("priority_down_hover_1"), icon("priority_down_hover_2"), icon("priority_down_hover_3")};
+    static final ImageIcon[] PRIORITY_UP_ICONS = priorityLevels("priority_up_");
+    static final ImageIcon[] PRIORITY_UP_HOVER_ICONS = priorityLevels("priority_up_hover_");
+    static final ImageIcon[] PRIORITY_DOWN_ICONS = priorityLevels("priority_down_");
+    static final ImageIcon[] PRIORITY_DOWN_HOVER_ICONS = priorityLevels("priority_down_hover_");
+
+    private static ImageIcon[] priorityLevels(String prefix) {
+        return new ImageIcon[]{icon(prefix + "1"), icon(prefix + "2"), icon(prefix + "3")};
+    }
 
     // Neutral tier: a quiet dash (a checkmark reads as "enabled", not "no preference"). The dim
     // variant is the route-card rest state, near-invisible like the old exclude circle.

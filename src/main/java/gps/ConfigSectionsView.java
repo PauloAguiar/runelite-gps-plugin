@@ -96,6 +96,7 @@ import static net.runelite.client.ui.ColorScheme.*;
     private JPanel shell(String id, String state, Color color) {
         var label = new JLabel(TEXT.getString(id + ".title"));
         if (id.equals("mounts")) label.setIcon(pohIcon("mounted_glory").getIcon());
+        if (id.equals("box")) label.setIcon(pohIcon("jewellery_box").getIcon());
         String key = id.equals("visit") ? "scan" : id;
         boolean open = expanded.contains(key);
         return sectionShell(label, TEXT.getString(id + ".tip"), open, () -> {
@@ -104,22 +105,22 @@ import static net.runelite.client.ui.ColorScheme.*;
         }, state, color, false, refresh);
     }
 
-    /** House scan and nexus at a glance; editable route choices live in the settings disclosure. */
+    /** House actions and routing choices come first, followed by the nexus and observed furniture. */
     private JPanel poh() {
         boolean enabled = plugin.getGpsConfig().usePoh();
         JPanel section = shell("house", enabled ? "on" : "off",
             enabled ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR);
         if (!expanded.contains("house")) return section;
 
-        JPanel body = body();
+        JPanel body = bodyOf(section);
+        body.add(toggle("usePoh", 0, true));
         String location = plugin.getHouseLocationName();
         body.add(iconRow("house_portal", 0, new JLabel(location == null ? "House location unknown" : location)));
-        body.add(toggle("usePoh", 0, true));
 
         boolean confirmed = plugin.hasConfirmedHouse();
         boolean pending = plugin.isPohRescanPending();
-        String action = pending ? "Scanning house..." : confirmed ? "Rescan my house" : "Scan my house";
-        var scan = subtleButton(new JButton(action, pending ? RouteIcons.BANNER_BUSY : RouteIcons.CTRL_REFRESH));
+        String action = pending ? "Scanning house..." : "Scan my house";
+        var scan = subtleButton(new JButton(action, pending ? RouteIcons.BANNER_BUSY : RouteIcons.HOUSE));
         scan.setEnabled(!pending);
         String scanTip = TEXT.getString("scan.instructions");
         scan.setToolTipText(scanTip);
@@ -131,6 +132,21 @@ import static net.runelite.client.ui.ColorScheme.*;
         else if (!confirmed && !pending)
             body.add(houseDetail("House not scanned yet.<br>" + scanTip));
 
+        var edits = new ArrayList<>(plugin.houseFurnitureEdits());
+        addJewelleryBox(body, enabled, edits.remove(item("pohJewelleryBoxTier").name()));
+        body.add(houseSettings(enabled, confirmed, edits));
+        List<String> destinations = plugin.nexusDestinations();
+        if (destinations != null) {
+            JPanel nexus = shell("nexus", destinations.size() + " installed", LIGHT_GRAY_COLOR);
+            String shortcut = plugin.nexusShortcut();
+            if (shortcut != null) nexus.add(houseDetail("One-click: " + escapeHtml(shortcut)));
+            if (expanded.contains("nexus")) {
+                nexus.add(houseDetail(listText(destinations, "No destinations installed.")));
+                List<String> extras = plugin.nexusMenuExtras();
+                if (!extras.isEmpty()) nexus.add(houseDetail("Also in the open menu<br>" + listText(extras, "")));
+            }
+            body.add(nexus);
+        }
         if (plugin.isPohScanned()) {
             var groups = plugin.detectedFurnitureGroups();
             List<String> furniture = groups.values().asList();
@@ -150,20 +166,6 @@ import static net.runelite.client.ui.ColorScheme.*;
             }
             body.add(found);
         }
-        List<String> destinations = plugin.nexusDestinations();
-        if (destinations != null) {
-            JPanel nexus = shell("nexus", destinations.size() + " installed", LIGHT_GRAY_COLOR);
-            String shortcut = plugin.nexusShortcut();
-            if (shortcut != null) nexus.add(houseDetail("One-click: " + escapeHtml(shortcut)));
-            if (expanded.contains("nexus")) {
-                nexus.add(houseDetail(listText(destinations, "No destinations installed.")));
-                List<String> extras = plugin.nexusMenuExtras();
-                if (!extras.isEmpty()) nexus.add(houseDetail("Also in the open menu<br>" + listText(extras, "")));
-            }
-            body.add(nexus);
-        }
-        body.add(houseSettings(enabled, confirmed));
-        section.add(body);
         return section;
     }
 
@@ -171,13 +173,11 @@ import static net.runelite.client.ui.ColorScheme.*;
         return names.isEmpty() ? empty : escapeHtml(String.join(", ", names));
     }
 
-    private JPanel houseSettings(boolean enabled, boolean confirmed) {
-        List<String> edits = plugin.houseFurnitureEdits();
+    private JPanel houseSettings(boolean enabled, boolean confirmed, List<String> edits) {
         JPanel settings = shell("settings", edits.isEmpty() ? "" : "Edited", BRAND_ORANGE);
         if (!expanded.contains("settings")) return settings;
         if (!edits.isEmpty()) settings.add(houseDetail("Edited: " + listText(edits, "")));
         if (!confirmed) settings.add(toggle("pohSmartDetect", 0, true));
-        addJewelleryBox(settings, enabled);
         int count = 0;
         for (PohMount mount : PohMount.values())
             if (Boolean.TRUE.equals(plugin.configValue(mount.key, Boolean.class))) count++;
@@ -201,12 +201,20 @@ import static net.runelite.client.ui.ColorScheme.*;
         return iconRow(sprite, 0, box);
     }
 
-    private void addJewelleryBox(JPanel settings, boolean enabled) {
+    private void addJewelleryBox(JPanel body, boolean enabled, boolean edited) {
         ConfigItem item = item("pohJewelleryBoxTier");
-        settings.add(iconRow("jewellery_box", 0, new JLabel(item.name())));
+        boolean known = plugin.hasConfirmedHouse() || edited;
+        var saved = known ? plugin.configValue(item.keyName(), JewelleryBoxTier.class) : null;
+        var detection = plugin.pohDetection();
+        var seen = detection == null ? null : detection.detected();
+        String state = saved != null ? saved.toString()
+            : seen != null && seen.jewelleryBox != JewelleryBoxTier.NONE ? "<html>Seen<br>" + seen.jewelleryBox + "</html>" : "Unknown";
+        JPanel box = shell("box", state, LIGHT_GRAY_COLOR);
+        if (edited) ((JComponent) box.getComponent(0)).setToolTipText(TEXT.getString("box.edited"));
+        body.add(box);
+        if (!expanded.contains("box")) return;
         var choices = new JPanel(new GridLayout(1, 0, 2, 0));
         var group = new ButtonGroup();
-        var saved = Objects.requireNonNullElse(plugin.configValue(item.keyName(), JewelleryBoxTier.class), JewelleryBoxTier.NONE);
         for (var tier : JewelleryBoxTier.values()) {
             var choice = new JToggleButton(tier.toString());
             choice.setFont(FontManager.getRunescapeSmallFont());
@@ -224,7 +232,7 @@ import static net.runelite.client.ui.ColorScheme.*;
             });
             choices.add(choice);
         }
-        settings.add(fullWidth(choices));
+        box.add(fullWidth(choices));
     }
 
     private static JPanel houseDetail(String html) {
@@ -241,10 +249,9 @@ import static net.runelite.client.ui.ColorScheme.*;
             avoid ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR);
         if (!expanded.contains("wilderness")) return section;
 
-        JPanel body = body();
+        JPanel body = bodyOf(section);
         body.add(toggle("avoidWilderness", 0, true));
         body.add(sectionNote("wilderness"));
-        section.add(body);
         return section;
     }
 
@@ -257,16 +264,13 @@ import static net.runelite.client.ui.ColorScheme.*;
         int bias = plugin.getWalkPreferenceSeconds();
         JPanel section = shell("walking", biasChip(bias), biasColor(bias));
         if (!expanded.contains("walking")) return section;
-        JPanel body = body();
+        JPanel body = bodyOf(section);
         body.add(statusLabel(bias == 0 ? "No walking preference." : (bias > 0
                     ? "Rank walking as if " + bias + "s faster."
                     : "Rank walking as if " + (-bias) + "s slower."),
             LIGHT_GRAY_COLOR));
-        body.add(biasSpinner("Prefer walking by (s):",
-            "Positive favors walking. Negative favors other travel methods.",
-            bias, plugin::setWalkPreferenceSeconds));
+        body.add(biasSpinner("walking", bias, plugin::setWalkPreferenceSeconds));
         body.add(sectionNote("walking"));
-        section.add(body);
         return section;
     }
 
@@ -282,7 +286,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         JPanel section = shell("bank", biasChip(bankBias), biasColor(bankBias));
         if (!expanded.contains("bank")) return section;
 
-        JPanel body = body();
+        JPanel body = bodyOf(section);
 
         // What GPS currently knows, and where that knowledge came from: a restored snapshot can be
         // stale if the bank changed on another client since it was saved.
@@ -297,10 +301,7 @@ import static net.runelite.client.ui.ColorScheme.*;
 
         // Ranking bias for via-bank routes: finer control than the method tiers, and separate
         // from the withdrawal time already counted inside those routes' ETAs.
-        body.add(biasSpinner("Prefer bank routes by (s):",
-            "Positive favors bank stops among alternatives. The fastest usable route stays first.",
-            bankBias, plugin::setBankPreferenceSeconds));
-        section.add(body);
+        body.add(biasSpinner("bank", bankBias, plugin::setBankPreferenceSeconds));
         return section;
     }
 
@@ -321,7 +322,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         JPanel section = shell("balloons", balloonState(balloonsOn, !lowTypes.isEmpty()), stateColor);
         if (!expanded.contains("balloons")) return section;
 
-        JPanel body = body();
+        JPanel body = bodyOf(section);
         body.add(toggle("useHotAirBalloons", 0, true));
         body.add(toggle("balloonSmartMode", 18, balloonsOn));
         body.add(spinner("balloonLogWarningThreshold", 0, 100, 1, 28, balloonsOn && smart));
@@ -336,7 +337,6 @@ import static net.runelite.client.ui.ColorScheme.*;
             }
         }
 
-        section.add(body);
         return section;
     }
 
@@ -347,7 +347,7 @@ import static net.runelite.client.ui.ColorScheme.*;
             sailingOn ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR);
         if (!expanded.contains("sailing")) return section;
 
-        JPanel body = body();
+        JPanel body = bodyOf(section);
         body.add(toggle("useSailing", 0, true));
         body.add(toggle("sailingTeleportAbandon", 18, sailingOn));
         body.add(toggle("sailingKeepSailing", 18, sailingOn));
@@ -393,7 +393,6 @@ import static net.runelite.client.ui.ColorScheme.*;
             }
         }
 
-        section.add(body);
         return section;
     }
 
@@ -412,7 +411,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         JPanel section = shell("trees", spiritTreeState(smart, synced, planted.size()), stateColor);
         if (!expanded.contains("trees")) return section;
 
-        JPanel body = body();
+        JPanel body = bodyOf(section);
         body.add(iconRow("spirit_tree", 0, toggle("spiritTreeSmartMode", 0, true)));
 
         if (!smart) body.add(note("All farmable spirit trees assumed available.", MEDIUM_GRAY_COLOR));
@@ -429,17 +428,17 @@ import static net.runelite.client.ui.ColorScheme.*;
             }
         }
 
-        section.add(body);
         return section;
     }
 
     /** The body box of an expanded configuration section. */
-    private static JPanel body() {
+    private static JPanel bodyOf(JPanel section) {
         var body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.setBackground(DARKER_GRAY_COLOR);
         body.setBorder(new EmptyBorder(4, 6, 6, 6));
         body.setAlignmentX(Component.LEFT_ALIGNMENT);
+        section.add(body);
         return body;
     }
 
@@ -511,12 +510,6 @@ import static net.runelite.client.ui.ColorScheme.*;
         return icon;
     }
 
-    /** A config item's stored int, 0 when the store has none (it always has: defaults are written at start). */
-    private int intValue(String key) {
-        Integer value = plugin.configValue(key, Integer.class);
-        return value == null ? 0 : value;
-    }
-
     private static String tooltip(ConfigItem item) {
         return "<html><body style='width:220px'>" + item.description() + "</body></html>";
     }
@@ -557,13 +550,14 @@ import static net.runelite.client.ui.ColorScheme.*;
     /** A config spinner row: the item's name as caption, its description as tooltip. */
     private JPanel spinner(String key, int min, int max, int step, int indent, boolean enabled) {
         ConfigItem item = item(key);
-        return spinnerRow(item.name() + ":", tooltip(item), intValue(key), min, max, step, indent, enabled,
+        int value = Objects.requireNonNullElse(plugin.configValue(key, Integer.class), 0);
+        return spinnerRow(item.name() + ":", tooltip(item), value, min, max, step, indent, enabled,
             v -> plugin.setPanelConfig(key, v));
     }
 
     /** A "Bias (seconds)" spinner row: minus 120 to 120 in steps of 5, wired to the given setter. */
-    private JPanel biasSpinner(String caption, String tooltip, int value, IntConsumer setter) {
-        return spinnerRow(caption, tooltip, value, -120, 120, 5, 0, true, v -> {
+    private JPanel biasSpinner(String section, int value, IntConsumer setter) {
+        return spinnerRow(TEXT.getString(section + ".bias"), TEXT.getString(section + ".biasTip"), value, -120, 120, 5, 0, true, v -> {
             setter.accept(v);
             SwingUtilities.invokeLater(refreshAll);
         });

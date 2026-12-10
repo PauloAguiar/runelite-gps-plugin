@@ -213,7 +213,6 @@ final class PanelWidgets {
         banner.setBackground(ColorScheme.DARKER_GRAY_COLOR);
         banner.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, accent),
             new EmptyBorder(5, 7, 5, 6)));
-        banner.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         // The icon sits vertically centred against the (possibly multi-line) text.
         banner.add(verticallyCentered(new JLabel(icon)), BorderLayout.WEST);
@@ -223,8 +222,7 @@ final class PanelWidgets {
         text.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
         banner.add(text, BorderLayout.CENTER);
 
-        banner.setMaximumSize(new Dimension(Integer.MAX_VALUE, banner.getPreferredSize().height));
-        return banner;
+        return fullWidth(banner);
     }
 
     /**
@@ -251,7 +249,7 @@ final class PanelWidgets {
         section.setBackground(ColorScheme.DARK_GRAY_COLOR);
         section.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        var titleRow = new JPanel(new BorderLayout(5, 0));
+        var titleRow = new JPanel(new BorderLayout(titleLabel.getIcon() == null ? 5 : 2, 0));
         titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
         titleRow.setBorder(new EmptyBorder(0, 0, 4, 0));
         titleRow.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -264,6 +262,7 @@ final class PanelWidgets {
         else titleLabel.setForeground(Color.WHITE);
         titleRow.add(titleLabel, BorderLayout.CENTER);
         var state = new JLabel(stateText);
+        if (titleLabel.getIcon() != null) state.setFont(FontManager.getRunescapeSmallFont());
         state.setForeground(stateColor);
         titleRow.add(state, BorderLayout.EAST);
         titleRow.setToolTipText(tooltip);

@@ -1378,7 +1378,7 @@ import static gps.transport.TransportType.*;
                 : TransportTypePresentation.travelOptionOf(type) + " are off (Travel options)";
         }
         if (TELEPORTATION_PORTAL_POH.equals(type) && !pohPortalBuilt(transport))
-            return pohBuiltPortals == null ? "Rescan your house to confirm its portals"
+            return pohBuiltPortals == null ? "Scan your house to confirm its portals"
                 : isNexusRow(transport) ? "No portal nexus in your house (House section)" : "Not built in your house (House section)";
         boolean inHouse = PlayerOwnedHouse.touches(transport);
         if (inHouse && !usePoh) return "House is off (House section)";
