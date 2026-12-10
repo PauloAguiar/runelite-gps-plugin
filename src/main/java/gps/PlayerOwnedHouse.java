@@ -101,15 +101,24 @@ public final class PlayerOwnedHouse {
         boolean guestNexus() { return guest.getAsBoolean(); }
         boolean isInstance() { return view != null && view.isInstance(); }
         String describeChunks() { return WorldPointUtil.describeInstanceChunks(view); }
-        Set<Integer> objectIds() { return sceneObjectIds(view); }
+
+        /** Includes mounted wall decorations and floor-standing cape hangers. */
+        Set<Integer> objectIds() {
+            Set<Integer> ids = new HashSet<>();
+            var tiles = SceneObjects.tiles(view);
+            if (tiles != null) {
+                for (var floor : tiles) SceneObjects.visitFloor(floor, object -> ids.add(object.getId()));
+            }
+            return ids;
+        }
     }
 
     /** A mapped house chunk with no scene tiles is still loading, even if the entrance is already visible. */
     static boolean houseChunksLoaded(WorldView view) {
-        if (view == null || view.getScene() == null) return false;
+        Tile[][][] tiles = SceneObjects.tiles(view);
+        if (tiles == null) return false;
         int[][][] chunks = view.getInstanceTemplateChunks();
-        Tile[][][] tiles = view.getScene().getTiles();
-        if (chunks == null || tiles == null) return false;
+        if (chunks == null) return false;
         boolean found = false;
         for (int floor = 0; floor < chunks.length; floor++) {
             if (chunks[floor] == null) continue;
@@ -130,24 +139,10 @@ public final class PlayerOwnedHouse {
     }
 
     private static boolean chunkHasTiles(Tile[][] floor, int startX, int startY) {
-        if (floor == null) return false;
-        for (int x = startX; x < startX + Constants.CHUNK_SIZE && x < floor.length; x++) {
-            Tile[] column = floor[x];
-            if (column == null) continue;
-            for (int y = startY; y < startY + Constants.CHUNK_SIZE && y < column.length; y++)
-                if (column[y] != null) return true;
+        for (int x = startX; x < startX + Constants.CHUNK_SIZE; x++) {
+            for (int y = startY; y < startY + Constants.CHUNK_SIZE; y++)
+                if (SceneObjects.tile(floor, x, y) != null) return true;
         }
         return false;
-    }
-
-    /** The tile walk includes mounted wall decorations and floor-standing cape hangers. */
-    private static Set<Integer> sceneObjectIds(WorldView worldView) {
-        Set<Integer> ids = new HashSet<>();
-        Scene scene = worldView == null ? null : worldView.getScene();
-        Tile[][][] tiles = scene == null ? null : scene.getTiles();
-        if (tiles == null) return ids;
-        Consumer<TileObject> collect = object -> ids.add(object.getId());
-        for (var plane : tiles) SceneObjects.visitFloor(plane, collect);
-        return ids;
     }
 }

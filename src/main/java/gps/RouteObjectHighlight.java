@@ -66,11 +66,10 @@ final class RouteObjectHighlight {
     static Supplier<Shape> find(Client client, WorldView world, Transport action, ShortestPathPlugin plugin) {
         Integer id = action.objectId();
         String info = action.getObjectInfo();
-        if (action.getOrigin() == Transport.UNDEFINED_ORIGIN || info == null || info.isBlank() || world.getScene() == null) return null;
-        Tile[][][] tiles = world.getScene().getTiles();
+        if (action.getOrigin() == Transport.UNDEFINED_ORIGIN || info == null || info.isBlank()) return null;
         int plane = world.getPlane();
-        if (tiles == null || plane < 0 || plane >= tiles.length || tiles[plane] == null) return null;
-        Tile[][] floor = tiles[plane];
+        Tile[][] floor = SceneObjects.floor(world, plane);
+        if (floor == null) return null;
         Best best = new Best();
         boolean hosted = action.getOrigin() == HostedHouse.LANDING;
         if (hosted || PlayerOwnedHouse.isInside(action.getOrigin())) {
@@ -106,10 +105,9 @@ final class RouteObjectHighlight {
                 };
                 int x = origin.getSceneX(), y = origin.getSceneY();
                 int radius = id == null ? 1 : 2;
-                for (int col = Math.max(0, x - radius); col <= Math.min(floor.length - 1, x + radius); col++) {
-                    if (floor[col] == null) continue;
-                    for (int row = Math.max(0, y - radius); row <= Math.min(floor[col].length - 1, y + radius); row++)
-                        SceneObjects.visit(floor[col][row], check);
+                for (int col = x - radius; col <= x + radius; col++) {
+                    for (int row = y - radius; row <= y + radius; row++)
+                        SceneObjects.visit(SceneObjects.tile(floor, col, row), check);
                 }
                 if (id == null) continue;
                 for (NPC npc : world.npcs()) {

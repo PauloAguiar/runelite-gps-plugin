@@ -34,10 +34,10 @@ public final class HouseApproach {
     }
 
     private static Map<Integer, Integer> capture(WorldView view, net.runelite.api.coords.LocalPoint player) {
-        if (!PlayerOwnedHouse.isHouseScene(view) || view.getScene() == null) return Map.of();
+        if (!PlayerOwnedHouse.isHouseScene(view)) return Map.of();
         int plane = view.getPlane();
-        Tile[][][] floors = view.getScene().getTiles();
-        if (floors == null || plane < 0 || plane >= floors.length || floors[plane] == null) return Map.of();
+        Tile[][] floor = SceneObjects.floor(view, plane);
+        if (floor == null) return Map.of();
         var maps = view.getCollisionMaps();
         if (maps == null || plane >= maps.length || maps[plane] == null) return Map.of();
         int[][] flags = maps[plane].getFlags();
@@ -45,7 +45,7 @@ public final class HouseApproach {
         if (steps.isEmpty()) return Map.of();
         Map<Integer, Integer> distances = new HashMap<>();
         Set<TileObject> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        SceneObjects.visitFloor(floors[plane], object -> {
+        SceneObjects.visitFloor(floor, object -> {
             if (!seen.add(object) || object.getLocalLocation() == null) return;
             var pos = object.getLocalLocation();
             int x = pos.getSceneX(), y = pos.getSceneY(), maxX = x, maxY = y;
