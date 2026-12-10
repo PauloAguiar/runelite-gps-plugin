@@ -172,9 +172,14 @@
 2837 10128 0	2837 10143 0	Travel Dwarven Ferryman 4896		COINS=2			5	Keldagrim river (north)
 2855 10145 0	2863 10133 0	Travel Dwarven Ferryman 4897		COINS=2			5	Keldagrim river (south)
 								
-# Kathy Corkat boat from Piscatoris to Gnome Stronghold (50 coins before Swan Song varbit 2098=200)								
-2357 3641 0	2368 3486 0	Travel Kathy Corkat 4299				2098<200	10	50 coins (paid from bank)
-2357 3641 0	2368 3486 0	Travel Kathy Corkat 4299				2098=200	10	Gnome Stronghold
+# Kathy Corkat: use the dialogue on the west bank and the spoken return at Piscatoris.
+# Swan Song: accepting Herman's request (stage 10) makes subsequent northbound trips free.
+# OSRS Wiki: Swan Song, Kathy Corkat, Transcript:Kathy Corkat. The ride ends outside the colony.
+2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298		COINS=50		2098<10	10	Piscatoris Fishing Colony		Ask Kathy for a ride downstream and accept the fare.
+2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298		6465=1		2098<10	10	Piscatoris Fishing Colony		Wear your ring of charos (a) and charm Kathy.
+2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298				2098>9	10	Piscatoris Fishing Colony		Ask Kathy for a ride to the colony.
+2357 3641 0	2368 3486 0	Talk-to Kathy Corkat 4299				2098<200	10	West of Gnome Stronghold		Accept Kathy's offer of a lift up the river.
+2357 3641 0	2368 3486 0	Travel Kathy Corkat 4299				2098>199	10	West of Gnome Stronghold
 								
 # Sailing Row Boats Amenities								
 # Vatrachos Island Boat								

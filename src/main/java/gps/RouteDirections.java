@@ -108,6 +108,12 @@ final class RouteDirections {
                 if (SAILING.equals(method.getType())) addSailingSteps(steps, method, duration, i);
                 else {
                     List<String> callouts = itemCallouts(plugin, route, from, to);
+                    // Several methods can share an edge. Only the selected row's advice applies.
+                    String note = to.getTransport() == null ? null : to.getTransport().getNote();
+                    if (note != null && !callouts.contains(note)) {
+                        callouts = new ArrayList<>(callouts);
+                        callouts.add(note);
+                    }
                     String text = methodText(method);
                     // The verb belongs to the item line when there is one: "Amulet of glory:
                     // Draynor Village" over "Use Amulet of glory(4)", not "Use" twice.

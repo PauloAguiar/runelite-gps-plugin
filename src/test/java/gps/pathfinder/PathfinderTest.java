@@ -131,6 +131,71 @@ public class PathfinderTest
 	}
 
 	@Test
+	public void kathyRowsNorthForTheFareCharmOrAcceptedQuest()
+	{
+		int south = WorldPointUtil.packWorldPoint(2368, 3486, 0);
+		int north = WorldPointUtil.packWorldPoint(2357, 3641, 0);
+		Item charm = new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1);
+		setupInventory(new Item(ItemID.COINS, 49), new Item(ItemID.RING_OF_CHAROS, 1));
+		setupEquipment();
+		when(config.includeBankPath()).thenReturn(true);
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY_AND_BANK, Map.of(VarbitID.SWANSONG, 0));
+		assertFalse(kathyOffersPassage(south, north, false));
+		pathfinderConfig.setBankSnapshot(new Item[]{charm});
+		pathfinderConfig.refresh();
+		assertFalse(kathyOffersPassage(south, north, false));
+		assertTrue("a real bank stop can supply the charm", kathyOffersPassage(south, north, true));
+
+		setupInventory(new Item(ItemID.COINS, 50));
+		pathfinderConfig.refresh();
+		Pathfinder trip = runPathfinder(south, north);
+		assertEquals(north, lastTile(trip));
+		Transport boat = trip.getPath().get(trip.getPath().size() - 1).getTransport();
+		assertEquals("Talk-to Kathy Corkat 4298", boat.getObjectInfo());
+		assertEquals(50, pathfinderConfig.effectiveCoinFare(boat));
+
+		setupInventory(charm);
+		pathfinderConfig.refresh();
+		assertTrue("a carried ring can be equipped before speaking", kathyOffersPassage(south, north, false));
+		setupInventory();
+		setupEquipment(charm);
+		pathfinderConfig.refresh();
+		assertTrue(kathyOffersPassage(south, north, false));
+		setupEquipment();
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(10);
+		pathfinderConfig.refresh();
+		assertTrue("Herman has accepted the player's help", kathyOffersPassage(south, north, false));
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(200);
+		pathfinderConfig.refresh();
+		assertTrue(kathyOffersPassage(south, north, false));
+	}
+
+	@Test
+	public void kathyOffersAFreeSpokenReturnBeforeTheQuest()
+	{
+		int north = WorldPointUtil.packWorldPoint(2357, 3641, 0);
+		int south = WorldPointUtil.packWorldPoint(2368, 3486, 0);
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of(VarbitID.SWANSONG, 0));
+		Pathfinder trip = runPathfinder(north, south);
+		assertEquals(south, lastTile(trip));
+		Transport boat = trip.getPath().get(trip.getPath().size() - 1).getTransport();
+		assertEquals("Talk-to Kathy Corkat 4299", boat.getObjectInfo());
+		assertEquals(0, pathfinderConfig.effectiveCoinFare(boat));
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(200);
+		pathfinderConfig.refresh();
+		assertTrue(transportsForStep(north, false).stream().anyMatch(row -> row.getDestination() == south
+			&& "Travel Kathy Corkat 4299".equals(row.getObjectInfo())));
+	}
+
+	private boolean kathyOffersPassage(int from, int to, boolean bankVisited)
+	{
+		return transportsForStep(from, bankVisited).stream().anyMatch(row -> row.getType() == TransportType.BOAT
+			&& row.getDestination() == to && row.getObjectInfo().contains("Kathy Corkat"));
+	}
+
+	@Test
 	public void lunarBankerReturnsToRellekkaOnlyWhenTheCharacterCanBeEjected()
 	{
 		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
