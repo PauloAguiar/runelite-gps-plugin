@@ -22,6 +22,8 @@ public class ShortestPathPanel extends PluginPanel {
     private final DestinationSearchView destinationSearch;
     private final NoticesView notices;
     private final RouteListView routeList;
+    private final JPanel results = new JPanel(new BorderLayout());
+    private final JScrollPane options;
 
     // Cached last render input so expand/collapse can re-render without a round-trip to the plugin.
     private List<RouteOption> cachedRoutes = List.of();
@@ -52,8 +54,11 @@ public class ShortestPathPanel extends PluginPanel {
         var bottom = new ScrollableBox(new BorderLayout());
         bottom.add(travelOptions, BorderLayout.NORTH);
         add(sidebarScroll(top, false), BorderLayout.NORTH);
-        add(routeList, BorderLayout.CENTER);
-        add(sidebarScroll(bottom, true), BorderLayout.SOUTH);
+        options = sidebarScroll(bottom, true);
+        results.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        results.add(routeList, BorderLayout.CENTER);
+        results.add(options, BorderLayout.SOUTH);
+        add(results, BorderLayout.CENTER);
 
         render();
     }
@@ -68,12 +73,14 @@ public class ShortestPathPanel extends PluginPanel {
                 Insets padding = ShortestPathPanel.this.getInsets();
                 int available = ShortestPathPanel.this.getHeight() - padding.top - padding.bottom;
                 if (available > 0) {
-                    int limit = available / 2;
+                    // Reserve only what the route list and settings can use. The warnings get
+                    // the remaining height before their scrollbar appears.
+                    int room = available - (routeList.isVisible() ? Math.min(available / 3, routeList.getPreferredSize().height) : 0);
+                    int limit = room - Math.min(available / 3, travelOptions.getPreferredSize().height);
                     if (footer) {
                         int top = header.getPreferredSize().height + destinationSearch.getPreferredSize().height
                             + notices.getPreferredSize().height;
-                        int routes = Math.min(available / 3, routeList.getPreferredSize().height);
-                        limit = Math.max(available / 3, available - Math.min(top, limit) - routes);
+                        limit = room - Math.min(top, limit);
                     }
                     size.height = Math.min(size.height, limit);
                 }
@@ -144,6 +151,14 @@ public class ShortestPathPanel extends PluginPanel {
     public void focusSearch() { destinationSearch.focusSearch(); }
 
     private void render() {
+        boolean hasRoutes = cachedHasTarget || cachedCalculating || !cachedRoutes.isEmpty();
+        // With no route, place settings directly after the warnings so spare room falls below them.
+        if (routeList.isVisible() != hasRoutes) {
+            routeList.setVisible(hasRoutes);
+            results.remove(options);
+            results.add(options, hasRoutes ? BorderLayout.SOUTH : BorderLayout.NORTH);
+            results.revalidate();
+        }
         header.refresh();
         // The Bank quick button badges itself while a click would add a stop to a route.
         destinationSearch.showBankStop(plugin.bankClickAddsStop());

@@ -216,7 +216,8 @@ public class ConfigSectionsViewTest
 			assertNotNull("Expanded options need a scrolling viewport", options);
 			int searchY = SwingUtilities.convertPoint(label(panel, "Go to a place"), 0, 0, panel).y;
 			int routeY = SwingUtilities.convertPoint(label(panel, "Routes (8)"), 0, 0, panel).y;
-			assertTrue("Destination search and routes precede settings", searchY < routeY && routeY < options.getY());
+			int optionsY = SwingUtilities.convertPoint(options, 0, 0, panel).y;
+			assertTrue("Destination search and routes precede settings", searchY < routeY && routeY < optionsY);
 			assertTrue(options.getVerticalScrollBar().isVisible());
 			assertFalse("Section changes must trigger layout of the sibling route list", options.isValidateRoot());
 			assertFalse(options.getHorizontalScrollBar().isVisible());
@@ -239,6 +240,59 @@ public class ConfigSectionsViewTest
 			press(label(panel, "Travel options").getParent());
 			layoutTree(panel);
 			assertFalse("Collapsed controls fit without a scrollbar", options.getVerticalScrollBar().isVisible());
+		});
+	}
+
+	@Test
+	public void firstRunWarningsUseTheEmptyRouteSpaceAndGiveItBackWhenResultsArrive() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			when(plugin.needsBankSync()).thenReturn(true);
+			when(plugin.getHouseLocationName()).thenReturn("Rimmington");
+			var panel = new ShortestPathPanel(plugin);
+			List<String> actions = List.of("Route to a bank", "Route to my house portal",
+				"Route to the GE spirit tree", "Route to a balloon station");
+			panel.setSize(242, 1050);
+			layoutTree(panel);
+			for (String action : actions)
+			{
+				AbstractButton target = button(panel, action);
+				assertNotNull(action, target);
+				assertTrue(action + " fits without scrolling", target.getHeight() > 0
+					&& target.getVisibleRect().height == target.getHeight());
+			}
+
+			panel.setSize(242, 420);
+			layoutTree(panel);
+			AbstractButton lastWarning = button(panel, "Route to a balloon station");
+			JScrollPane warnings = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, lastWarning);
+			assertTrue("An actually short panel can scroll the warnings", warnings.getVerticalScrollBar().isVisible());
+			lastWarning.scrollRectToVisible(new Rectangle(lastWarning.getSize()));
+			assertEquals(lastWarning.getHeight(), lastWarning.getVisibleRect().height);
+			RouteListView routes = find(panel, RouteListView.class, view -> true);
+			assertTrue("An empty results area must not crowd out warnings", routes == null || !routes.isVisible() || routes.getHeight() <= 2);
+
+			var walk = new RouteOption(List.of(), List.of(), List.of(), List.of(), 20, 20, true, Set.of(), List.of(), 20);
+			panel.displayRoutes(Collections.nCopies(8, walk), List.of(), Map.of(), Set.of(), false, true);
+			layoutTree(panel);
+			JLabel heading = label(panel, "Routes (8)");
+			assertNotNull(heading);
+			assertTrue("A search restores the route list", heading.getHeight() > 0 && heading.getVisibleRect().height == heading.getHeight());
+			press(find(panel, JLabel.class, item -> "Travel options".equals(item.getText())).getParent());
+			layoutTree(panel);
+			assertNull(label(panel, "Player-owned house"));
+			panel.displayRoutes(List.of(), List.of(), Map.of(), Set.of(), false, false);
+			panel.setSize(242, 1050);
+			layoutTree(panel);
+			assertNull("Clearing a target keeps Travel options collapsed", label(panel, "Player-owned house"));
+			lastWarning = button(panel, "Route to a balloon station");
+			assertEquals("Clearing the destination returns space to warnings",
+				lastWarning.getHeight(), lastWarning.getVisibleRect().height);
 		});
 	}
 

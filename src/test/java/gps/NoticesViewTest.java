@@ -1,6 +1,17 @@
 package gps;
 
+import java.awt.Component;
+import java.awt.Container;
+import javax.swing.AbstractButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicHTML;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.View;
 import org.junit.Test;
+
+import static gps.transport.parser.TsvParser.resourceRows;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -15,6 +26,52 @@ import static org.junit.Assert.assertTrue;
  */
 public class NoticesViewTest
 {
+	@Test
+	public void everyNoticeCanDisplayItsTitleInstructionsAndAction() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			for (String[] row : resourceRows("/notice-text.tsv"))
+			{
+				String key = row[0];
+				assertReadable(key, NoticesView.warning(key, row.length > 3 ? () -> { } : null));
+			}
+		});
+	}
+
+	private static void assertReadable(String key, Container parent)
+	{
+		for (Component child : parent.getComponents())
+		{
+			String text = null;
+			if (child instanceof JLabel) text = ((JLabel) child).getText();
+			if (child instanceof AbstractButton) text = ((AbstractButton) child).getText();
+			if (text != null && !text.isEmpty())
+			{
+				// Swing decodes HTML entities before painting. Check what the player sees, including bold text.
+				View view = (View) ((JComponent) child).getClientProperty(BasicHTML.propertyKey);
+				if (view != null)
+				{
+					try
+					{
+						text = view.getDocument().getText(0, view.getDocument().getLength());
+					}
+					catch (BadLocationException e)
+					{
+						throw new AssertionError(e);
+					}
+				}
+				int missing = child.getFont().canDisplayUpTo(text);
+				if (missing >= 0)
+				{
+					throw new AssertionError(String.format("%s: %s cannot draw U+%04X in %s",
+						key, child.getFont().getFontName(), text.codePointAt(missing), text));
+				}
+			}
+			if (child instanceof Container) assertReadable(key, (Container) child);
+		}
+	}
+
 	@Test
 	public void nothingWhileCalculatingOrWhenARouteReaches()
 	{
