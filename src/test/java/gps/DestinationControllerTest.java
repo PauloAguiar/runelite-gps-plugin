@@ -230,6 +230,33 @@ public class DestinationControllerTest
 	}
 
 	@Test
+	public void nearestBankAndMapIconDropUnavailableBoothsAfterRefreshing()
+	{
+		int jack = WorldPointUtil.packWorldPoint(2099, 3919, 0);
+		int blocked = WorldPointUtil.packWorldPoint(2097, 3919, 0);
+		when(pathfinderConfig.getDestinations("bank")).thenReturn(Set.of(jack, blocked));
+		lenient().doAnswer(call ->
+		{
+			Set<Integer> sites = call.getArgument(0);
+			sites.remove(blocked);
+			return null;
+		}).when(pathfinderConfig).filterInaccessibleBanks(any());
+		destination.findClosest("bank");
+		assertEquals(Set.of(jack), destination.targets());
+		destination.goToNearest(nearest("bank"));
+		assertTrue(destination.targets().contains(jack));
+		assertFalse(destination.targets().contains(blocked));
+		destination.goToNearest(nearest("bank_round_trip"));
+		assertTrue(destination.targets().contains(jack));
+		assertFalse(destination.targets().contains(blocked));
+		verify(pathfinderConfig, times(3)).refresh();
+
+		destination.pin(blocked);
+		destination.findClosest("bank");
+		assertTrue("appending bank choices preserves a player's explicit pin", destination.targets().contains(blocked));
+	}
+
+	@Test
 	public void findClosestAppendsTheCategoryToTheCurrentTargets()
 	{
 		when(pathfinderConfig.getDestinations("bank")).thenReturn(Set.of(BANK));

@@ -746,7 +746,7 @@ import static gps.transport.TransportType.*;
         var index = new PrimitiveIntHashMap<Boolean>(Math.max(16, tiles.size() * 2));
         boolean loggedIn = GameState.LOGGED_IN.equals(client.getGameState());
         for (int tile : tiles) {
-            if (!loggedIn || satisfiesBankDestinationRequirements(bankRequirements.get(tile))) index.put(tile, true);
+            if (!loggedIn || satisfiesBankDestinationRequirements(tile)) index.put(tile, true);
         }
         accessibleBankIndex = index;
     }
@@ -754,8 +754,14 @@ import static gps.transport.TransportType.*;
     /**
      * Quest/skill/var gates for bank tiles (not used for transport overlays).
      */
-    private boolean satisfiesBankDestinationRequirements(DestinationRequirements dr) {
+    private boolean satisfiesBankDestinationRequirements(int tile) {
+        DestinationRequirements dr = bankRequirements.get(tile);
         if (dr == null || dr.isEmpty()) return true;
+        // Without their seal, Lunar diplomats can bank only at Jack's eastern booth after Dream Mentor,
+        // or at any booth once they have claimed the elite Fremennik reward.
+        if (dr.getQuests().contains(Quest.LUNAR_DIPLOMACY) && varbitValue(VarbitID.FREMENNIK_ELITE_REWARD) == 0
+            && !itemSnapshot(ItemSource.CARRIED).containsKey(ItemID.LUNAR_SEAL_OF_PASSAGE)
+            && !(tile == WorldPointUtil.packWorldPoint(2099, 3919, 0) && questFinished(Quest.DREAM_MENTOR))) return false;
         if (nextMissingLevel(dr.getSkillLevels(), 0, false) >= 0) return false;
         for (var quest : dr.getQuests()) {
             if (!questFinished(quest)) return false;
@@ -767,6 +773,11 @@ import static gps.transport.TransportType.*;
             if (!req.checkWith(client::getVarpValue)) return false;
         }
         return true;
+    }
+
+    /** Removes known unusable booths while retaining additional amenity-only bank sites. */
+    public void filterInaccessibleBanks(Set<Integer> sites) {
+        sites.removeIf(tile -> bankRequirements.containsKey(tile) && !bankAccessible(tile));
     }
 
     /**

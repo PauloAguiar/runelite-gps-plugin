@@ -84,10 +84,10 @@ import net.runelite.api.*;
             source = "search";
             placeName = place.name;
             if (place.tiles.size() > 1) {
-                setTargets(new HashSet<>(place.tiles), false);
+                setTargets(place.tiles, null);
                 routes.recompute();
             }
-            else setTarget(place.packedPosition, false);
+            else setTarget(place.packedPosition);
         });
     }
 
@@ -96,19 +96,19 @@ import net.runelite.api.*;
     /** "Set GPS Target" from the map menu: the pick is attributed to the map pin. Client thread. */
     void pin(int packed) {
         setSource("map pin");
-        setTarget(packed, false);
+        setTarget(packed);
     }
 
     /** "Find closest" from a world-map icon: every destination of that kind, the nearest wins. */
     void findClosest(String destinationType) {
         setSource("map pin");
-        setTargets(plugin.getPathfinderConfig().getDestinations(destinationType), true);
+        setTargets(plugin.getPathfinderConfig().getDestinations(destinationType), destinationType);
     }
 
     /** Clears the destination and its attribution, on the client thread (a tick, a hotkey, a clear request). */
     void clear() {
         setSource(null);
-        setTarget(WorldPointUtil.UNDEFINED, false);
+        setTarget(WorldPointUtil.UNDEFINED);
     }
 
     /** Clears the destination from another thread (the panel's Clear button). */
@@ -126,7 +126,7 @@ import net.runelite.api.*;
         source = resume.source;
         placeName = resume.placeName;
         if (resume.marker != WorldPointUtil.UNDEFINED) marker.pinNextAt(resume.marker);
-        setTargets(new HashSet<>(resume.targets), false);
+        setTargets(resume.targets, null);
         // After setTargets: it resets the round-trip flag for ordinary destinations.
         roundTrip = resume.roundTrip;
         if (resume.roundTrip) routes.recompute();
@@ -154,7 +154,7 @@ import net.runelite.api.*;
     void setSearched(int packedPosition, String source) {
         plugin.getClientThread().invokeLater(() -> {
             setSource(source);
-            setTarget(packedPosition, false);
+            setTarget(packedPosition);
         });
     }
 
@@ -169,7 +169,7 @@ import net.runelite.api.*;
         if (tiles == null || tiles.isEmpty()) return;
         plugin.getClientThread().invokeLater(() -> {
             setSource(source);
-            setTargets(new HashSet<>(tiles), false);
+            setTargets(tiles, null);
             // After setTargets: it resets the round-trip flag for ordinary destinations.
             this.roundTrip = roundTrip;
             routes.recompute();
@@ -219,7 +219,7 @@ import net.runelite.api.*;
             // Read before the destination changes: setting it forgets any trip under way.
             BankDetour.Route replaced = bankTrip.replacing(BankDetour.Route.of(requestedTargets, source, placeName, roundTrip, marker.pinnedTile()));
             setSource(label);
-            setTargets(new HashSet<>(tiles), false);
+            setTargets(tiles, null);
             // After setTargets: it resets the round-trip flag and forgets the trip.
             roundTrip = trip;
             bankTrip.begin(replaced);
@@ -240,6 +240,10 @@ import net.runelite.api.*;
      * change. Hops to the client thread.
      */
     void set(int newStart, Set<Integer> ends, boolean canReviveFiltered) {
+        set(newStart, ends, canReviveFiltered, null);
+    }
+
+    private void set(int newStart, Set<Integer> ends, boolean canReviveFiltered, String appendedCategory) {
         plugin.getClientThread().invoke(() -> {
             PathfinderConfig pathfinderConfig = plugin.getPathfinderConfig();
             // The panel's method catalog is the single customization surface: methods the user has
@@ -247,10 +251,12 @@ import net.runelite.api.*;
             pathfinderConfig.setExcludedMethods(plugin.getUserExclusions());
             pathfinderConfig.refresh();
             var sites = new HashSet<>(ends);
-            if (canReviveFiltered && ends.equals(targets)) sites.addAll(requestedTargets);
+            if ("bank".equals(appendedCategory)) pathfinderConfig.filterInaccessibleBanks(sites);
+            if (appendedCategory != null || (canReviveFiltered && ends.equals(targets))) sites.addAll(requestedTargets);
             requestedTargets = Set.copyOf(sites);
+            if (BankDetour.isBankSource(source)) pathfinderConfig.filterInaccessibleBanks(sites);
             pathfinderConfig.filterLocations(sites);
-            if (sites.isEmpty()) setTarget(WorldPointUtil.UNDEFINED, false);
+            if (sites.isEmpty()) setTarget(WorldPointUtil.UNDEFINED);
             else {
                 start = newStart;
                 targets = Set.copyOf(sites);
@@ -273,7 +279,7 @@ import net.runelite.api.*;
     }
 
     /** A single tile, expanded to its walkable ring; UNDEFINED clears. Client thread. */
-    private void setTarget(int target, boolean append) {
+    private void setTarget(int target) {
         Set<Integer> expanded = new HashSet<>();
         if (target != WorldPointUtil.UNDEFINED) {
             // A pin on an unwalkable tile (furniture, a fence, an NPC's tile from Quest Helper) can
@@ -284,7 +290,7 @@ import net.runelite.api.*;
             if (ring.size() > 1) marker.pinNextAt(target);
             expanded.addAll(ring);
         }
-        setTargets(expanded, append);
+        setTargets(expanded, null);
     }
 
     private Set<Integer> walkable(int packed) {
@@ -294,7 +300,7 @@ import net.runelite.api.*;
     }
 
     /** The target set as given (already expanded); empty clears. Client thread. */
-    private void setTargets(Set<Integer> newTargets, boolean append) {
+    private void setTargets(Set<Integer> newTargets, String appendedCategory) {
         // Any change of destination forgets a bank trip's saved route; a bank trip re-arms after.
         forgetBankTrip();
         // Ordinary destinations are one-way; the round-trip entry point re-sets this after.
@@ -316,12 +322,10 @@ import net.runelite.api.*;
         if (here == WorldPointUtil.UNDEFINED) return;
         marker.place(newTargets);
         offRoute.reset(here);
-        Set<Integer> destinations = new HashSet<>(newTargets);
-        if (append) destinations.addAll(requestedTargets);
         // Arm the journey timer: it starts counting from the player's first movement.
         journey.arm();
         // The routes themselves come from the tick-level auto-compute (keyed on the target-set
         // change) or the panel's "Find routes" button.
-        set(here, destinations, append);
+        set(here, newTargets, false, appendedCategory);
     }
 }
