@@ -87,10 +87,55 @@ public class RouteWidgetOverlayTest {
 		when(row.getBounds()).thenReturn(new Rectangle(15, 13, 40, 15));
 		RouteWidgetOverlay.frame(graphics, row, Color.YELLOW);
 		assertEquals(0, image.getRGB(30, 13));
+		assertEquals(0, image.getRGB(30, 20));
 		assertEquals(Color.YELLOW.getRGB(), image.getRGB(30, 27));
 		when(row.getBounds()).thenReturn(new Rectangle(15, 64, 40, 12));
 		RouteWidgetOverlay.frame(graphics, row, Color.YELLOW);
 		assertEquals(0, image.getRGB(30, 64));
+		graphics.dispose();
+	}
+
+	@Test public void wideMenuRowsHaveBothSidesOfTheOutlineInsideTheVisibleColumn() {
+		var image = new BufferedImage(80, 80, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D graphics = image.createGraphics();
+		Widget row = mock(Widget.class);
+		Widget column = mock(Widget.class);
+		Widget viewport = mock(Widget.class);
+		when(row.getParent()).thenReturn(column);
+		when(column.getParent()).thenReturn(viewport);
+		when(column.getType()).thenReturn(WidgetType.LAYER);
+		when(viewport.getType()).thenReturn(WidgetType.LAYER);
+		when(row.getBounds()).thenReturn(new Rectangle(5, 20, 70, 20));
+		when(column.getBounds()).thenReturn(new Rectangle(12, 10, 63, 40));
+		when(viewport.getBounds()).thenReturn(new Rectangle(5, 10, 57, 50));
+		RouteWidgetOverlay.frame(graphics, row, Color.YELLOW);
+		graphics.dispose();
+		assertEquals(Color.YELLOW.getRGB(), image.getRGB(13, 30));
+		assertEquals(Color.YELLOW.getRGB(), image.getRGB(60, 30));
+		assertEquals(0, image.getRGB(11, 30));
+		assertEquals(0, image.getRGB(62, 30));
+	}
+
+	@Test public void theFrameLeavesTheNexusKeyboardShortcutUnobscured() {
+		var image = new BufferedImage(80, 40, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D graphics = image.createGraphics();
+		Widget row = mock(Widget.class);
+		Widget viewport = mock(Widget.class);
+		when(row.getType()).thenReturn(WidgetType.TEXT);
+		when(row.getBounds()).thenReturn(new Rectangle(20, 8, 65, 24));
+		when(row.getParent()).thenReturn(viewport);
+		when(viewport.getType()).thenReturn(WidgetType.LAYER);
+		when(viewport.getBounds()).thenReturn(new Rectangle(5, 0, 62, 40));
+		RouteWidgetOverlay.frame(graphics, row, Color.YELLOW);
+		assertEquals(0, image.getRGB(20, 20));
+		assertEquals(Color.YELLOW.getRGB(), image.getRGB(17, 20));
+		assertEquals(Color.YELLOW.getRGB(), image.getRGB(65, 20));
+		for (Rectangle hidden : List.of(new Rectangle(67, 8, 20, 24), new Rectangle(40, 8, 0, 24))) {
+			when(row.getBounds()).thenReturn(hidden);
+			RouteWidgetOverlay.frame(graphics, row, Color.RED);
+		}
+		assertEquals(Color.YELLOW.getRGB(), image.getRGB(65, 20));
+		assertEquals(0, image.getRGB(37, 20));
 		graphics.dispose();
 	}
 

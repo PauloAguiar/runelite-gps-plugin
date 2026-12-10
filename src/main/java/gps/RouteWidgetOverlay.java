@@ -48,18 +48,19 @@ final class RouteWidgetOverlay extends Overlay {
 
     static void frame(Graphics2D graphics, Widget target, Color colour) {
         Rectangle bounds = target.getBounds();
-        if (bounds.isEmpty()) return;
+        Rectangle visible = new Rectangle(bounds);
+        if (target.getType() == WidgetType.TEXT) visible.grow(4, 0);
+        for (Widget parent = target.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent.getType() == WidgetType.LAYER) visible = visible.intersection(parent.getBounds());
+        }
+        if (!visible.intersects(bounds)) return;
         Graphics2D g = (Graphics2D) graphics.create();
         try {
-            for (Widget parent = target.getParent(); parent != null; parent = parent.getParent()) {
-                if (parent.getType() == WidgetType.LAYER) {
-                    g.clip(parent.getBounds());
-                    if (!g.hitClip(bounds.x, bounds.y, bounds.width, bounds.height)) return;
-                }
-            }
+            // Fit the sides to the visible column. Vertically, let scrolled rows slide out of view.
+            g.clip(visible);
             g.setColor(colour);
             g.setStroke(new BasicStroke(2));
-            g.draw(new RoundRectangle2D.Double(bounds.x, bounds.y, bounds.width - 1, bounds.height - 1, 6, 6));
+            g.draw(new RoundRectangle2D.Double(visible.x + 1, bounds.y + 1, visible.width - 2, bounds.height - 2, 6, 6));
         }
         finally {
             g.dispose();
