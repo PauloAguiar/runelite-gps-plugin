@@ -1657,6 +1657,62 @@ public class PathfinderTest
 		return transportsForStep(from, false).stream().anyMatch(t -> isObject(t, id));
 	}
 
+	/** Without a Seal of Passage a Sirsal Banker sends the player to Rellekka, once Lunar Diplomacy reaches the island. */
+	@Test
+	public void lunarBankerReturnsToRellekkaOnlyWhenTheCharacterCanBeEjected()
+	{
+		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
+		Item seal = new Item(ItemID.LUNAR_SEAL_OF_PASSAGE, 1);
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of(2448, 200));
+		assertTrue(lunarInteraction(booth, 3843));
+		int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		Pathfinder walk = runPathfinder(booth, dock);
+		assertEquals(dock, lastTile(walk));
+		assertTrue("ejected onto the Rellekka docks", walk.getPath().stream()
+			.anyMatch(step -> step.getPackedPosition() == WorldPointUtil.packWorldPoint(2630, 3678, 0)));
+
+		setupInventory(seal);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, 3843));
+		setupInventory();
+		setupEquipment(seal);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, 3843));
+		setupEquipment();
+		when(client.getVarbitValue(VarbitID.FREMENNIK_DIARY_ELITE_COMPLETE)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertFalse("the elite diary waives the seal", lunarInteraction(booth, 3843));
+	}
+
+	@Test
+	public void lunarReturnOrbNeedsTheClaimedReward()
+	{
+		final int orbNorth = WorldPointUtil.packWorldPoint(2101, 3918, 0);
+		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
+		setupInventory();
+		setupEquipment(new Item(ItemID.LUNAR_SEAL_OF_PASSAGE, 1));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY,
+			Map.of(2448, 200, VarbitID.FREMENNIK_DIARY_ELITE_COMPLETE, 1));
+		assertFalse("an unclaimed orb is unusable", lunarInteraction(orbNorth, 30160));
+		when(client.getVarbitValue(VarbitID.FREMENNIK_ELITE_REWARD)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertTrue(lunarInteraction(orbNorth, 30160));
+		assertTrue(lunarInteraction(WorldPointUtil.packWorldPoint(2100, 3917, 0), 30160));
+		assertFalse(lunarInteraction(booth, 3843));
+		final int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		assertEquals(dock, lastTile(runPathfinder(orbNorth, dock)));
+		when(client.getVarbitValue(2448)).thenReturn(124);
+		pathfinderConfig.refresh();
+		assertFalse("Lunar Isle has not been reached", lunarInteraction(orbNorth, 30160));
+	}
+
+	private boolean lunarInteraction(int origin, int id)
+	{
+		return transportsForStep(origin, false).stream().anyMatch(t -> isObject(t, id));
+	}
+
 	private static boolean isObject(Transport transport, int id)
 	{
 		return transport.getObjectInfo() != null && transport.getObjectInfo().endsWith(" " + id);

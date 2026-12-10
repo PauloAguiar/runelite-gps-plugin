@@ -53,6 +53,8 @@ public class DistanceFieldTest
 	{
 		// Keep character varbit gates active. In particular, an untouched Lunar quest cannot open the bank return.
 		PathfinderConfig planning = new TestPathfinderConfig(client, config, QuestState.FINISHED, false, true).copyForPlanning();
+		// The "All available" variant: possession is bypassed but character unlocks stay checked.
+		planning.setPlanningMode(false);
 		planning.refresh();
 		planning.rebuildAvailabilityWithExclusions(planning.getMethodCatalog());
 		return planning;
