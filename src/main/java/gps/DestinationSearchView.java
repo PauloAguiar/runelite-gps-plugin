@@ -264,7 +264,11 @@ final class DestinationSearchView extends JPanel {
         if (bankButton == null || addsStop == bankButtonAddsStop) return;
         bankButtonAddsStop = addsStop;
         bankButton.setIcon(bankButtonIcon(addsStop));
-        bankButton.setToolTipText(BankDetour.bankButtonTooltip(addsStop));
+        bankButton.setToolTipText(bankButtonTooltip(addsStop));
+    }
+
+    static String bankButtonTooltip(boolean addsStop) {
+        return sidebarText(addsStop ? "bankStop" : "nearestBank");
     }
 
     /** Runs one nearest-X option, shared by the menu items and the quick buttons (see DestinationController.goToNearest). */
@@ -495,7 +499,7 @@ final class DestinationSearchView extends JPanel {
             int distance = entry.distanceFrom(player);
             if (distance != Integer.MAX_VALUE) {
                 var dist = smallLabel(distance + " tiles", Color.GRAY);
-                dist.setToolTipText("Distance to the nearest target tile in a straight line");
+                dist.setToolTipText(sidebarText("targetDistance"));
                 east.add(dist);
             }
         }

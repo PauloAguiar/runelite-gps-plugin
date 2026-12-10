@@ -1,7 +1,6 @@
 package gps;
 
 import java.awt.*;
-import java.awt.event.*;
 import java.util.List;
 import java.util.*;
 import java.util.function.*;
@@ -99,7 +98,7 @@ final class RouteListView extends JPanel {
             JPanel body = listPanel;
             if (name.equals(primaryTitle) || name.equals("Faster if packed")) {
                 var title = smallLabel(name, BRAND_ORANGE);
-                if ("Recommended".equals(name)) title.setToolTipText("Your travel settings rank this route ahead of a faster option.");
+                if ("Recommended".equals(name)) title.setToolTipText(sidebarText("recommended"));
                 listPanel.add(title);
             }
             else {
@@ -147,7 +146,7 @@ final class RouteListView extends JPanel {
             var busy = smallLabel(longer ? "longer routes…" : "calculating…", Color.GRAY);
             busy.setIcon(BANNER_BUSY.icon);
             busy.setIconTextGap(4);
-            busy.setToolTipText(longer ? sidebarText("longSearch") : "Calculating routes…");
+            busy.setToolTipText(sidebarText(longer ? "longSearch" : "calculating"));
             titleRow.add(busy, BorderLayout.EAST);
         }
         section.add(titleRow);
@@ -156,21 +155,20 @@ final class RouteListView extends JPanel {
         pad(controls, 6, 0, 0, 0);
         fullWidth(controls, Integer.MAX_VALUE);
         if (!calculating && !routes.isEmpty() && plugin.canLoadMoreRoutes())
-            controls.add(controlButton(SHOW_MORE.icon, SHOW_MORE_HOVER.icon, "Search for more routes", plugin::loadMoreRoutes));
+            controls.add(controlButton(SHOW_MORE, SHOW_MORE_HOVER, "moreRoutes", plugin::loadMoreRoutes));
         if (!calculating) {
-            controls.add(controlButton(CTRL_REFRESH.icon, CTRL_REFRESH_HOVER.icon,
-                sidebarText("recalculate"), plugin::recomputeAlternatives));
+            controls.add(controlButton(CTRL_REFRESH, CTRL_REFRESH_HOVER, "recalculate", plugin::recomputeAlternatives));
         }
-        controls.add(controlButton(CTRL_CLEAR.icon, CTRL_CLEAR_HOVER.icon, sidebarText("clear"), plugin::clearTarget));
+        controls.add(controlButton(CTRL_CLEAR, CTRL_CLEAR_HOVER, "clear", plugin::clearTarget));
         section.add(controls);
         return section;
     }
 
     /** A bordered, colour-icon control button (rollover swaps the icon; the panel lifts on hover). */
-    private static JButton controlButton(ImageIcon icon, ImageIcon hover, String tooltip, Runnable action) {
-        var button = subtleButton(new JButton(icon), 12);
-        button.setRolloverIcon(hover);
-        button.setToolTipText(tooltip);
+    private static JButton controlButton(Glyph icon, Glyph hover, String tooltipKey, Runnable action) {
+        var button = subtleButton(new JButton(icon.icon), 12);
+        button.setRolloverIcon(hover.icon);
+        button.setToolTipText(sidebarText(tooltipKey));
         button.addActionListener(e -> action.run());
         return button;
     }
@@ -205,7 +203,7 @@ final class RouteListView extends JPanel {
         eta.setFont(getRunescapeBoldFont());
         eta.setForeground(selected ? BRAND_ORANGE : Color.WHITE);
         String estimate = !reaches ? "closest" : route.isOncePacked() ? "packed" : hypothetical ? "hypothetical" : "eta";
-        eta.setToolTipText(bankHint(route, sidebarText(estimate)));
+        eta.setToolTipText(bankHint(route, estimate));
         left.add(eta);
         // Show the adjustment separately from the elapsed travel time.
         int adjustment = plugin.routeAdjustmentSeconds(route);
@@ -218,8 +216,7 @@ final class RouteListView extends JPanel {
         topRow.add(left, BorderLayout.WEST);
 
         var right = transparentPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
-        boolean needsHost = route.needsHost();
-        if (needsHost) right.add(smallLabel("Needs host", BRAND_ORANGE));
+        if (route.needsHost()) right.add(smallLabel("Needs host", BRAND_ORANGE));
         if (route.isViaBank() || route.isOncePacked())
             // The bank detour as a compact header chip; the coin glyph on the method row below
             // marks WHICH method the detour is for. The tooltip states WHAT gets withdrawn,
@@ -274,10 +271,11 @@ final class RouteListView extends JPanel {
             boolean bank = route.isOncePacked();
             var action = routeButton(bank ? "Bank for this route" : null);
             String hint = bank ? "packAtBank" : !selected ? "mapShow" : route == routes.get(0) ? "mapBest" : "mapHide";
-            action.setToolTipText(bankHint(route, sidebarText(hint)));
-            action.getAccessibleContext().setAccessibleName(action.getToolTipText());
+            String tooltip = bankHint(route, hint);
+            action.setToolTipText(tooltip);
+            action.getAccessibleContext().setAccessibleName(tooltip);
             action.addActionListener(e -> plugin.selectRoute(route, targets));
-            card.setToolTipText(action.getToolTipText());
+            card.setToolTipText(tooltip);
             card.setCursor(action.getCursor());
             onRowClick(card, () -> action.doClick(0));
             if (bank) {
@@ -295,21 +293,23 @@ final class RouteListView extends JPanel {
         return card;
     }
 
-    private String bankHint(RouteOption route, String hint) {
-        if (!route.isViaBank() && !route.isOncePacked()) return hint;
+    private String bankHint(RouteOption route, String key) {
+        return sidebarText(key) + bankStatus(route, " ");
+    }
+
+    private String bankStatus(RouteOption route, String separator) {
+        if (!route.isViaBank() && !route.isOncePacked()) return "";
         String source = plugin.isBankRestored() ? "savedItems" : plugin.needsBankSync() ? "partialItems" : null;
-        if (source == null) return hint;
-        String detail = sidebarText(source);
-        return hint.startsWith("<html>") ? hint.replace("</html>", "<br>" + detail + "</html>") : hint + " " + detail;
+        return source == null ? "" : separator + sidebarText(source);
     }
 
     private static JButton routeButton(String label) {
         var button = new JButton(label);
-        button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, false), "pressed");
-        button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "released");
+        for (String action : List.of("pressed", "released"))
+            button.getInputMap().put(KeyStroke.getKeyStroke(action + " ENTER"), action);
         button.setHorizontalAlignment(SwingConstants.LEADING);
         button.setContentAreaFilled(false);
-        button.setBorder(BorderFactory.createEmptyBorder(1, 0, 1, 0));
+        pad(button, 1, 0, 1, 0);
         button.setForeground(LIGHT_GRAY_COLOR);
         button.setFont(getRunescapeSmallFont());
         button.setCursor(HAND);
@@ -372,12 +372,12 @@ final class RouteListView extends JPanel {
 
     /** Item names resolve on the client thread. Replace the immediate fallback on Swing's thread. */
     private JLabel bankMarker(RouteOption route) {
-        JLabel label = iconLabel(IN_BANK.icon, bankHint(route, sidebarText(route.isOncePacked() ? "packed" : "bankItem")));
+        JLabel label = iconLabel(IN_BANK.icon, bankHint(route, route.isOncePacked() ? "packed" : "bankItem"));
         plugin.getClientThread().invokeLater(() -> {
             var details = new StringJoiner("");
             for (String line : RouteDirections.pickupLines(plugin, route))
                 details.add(sidebarText("pickupLine", escapeHtml(line)));
-            if (details.length() > 0) SwingUtilities.invokeLater(() -> label.setToolTipText(bankHint(route, sidebarText("pickupList", details))));
+            if (details.length() > 0) SwingUtilities.invokeLater(() -> label.setToolTipText(sidebarText("pickupList", details, bankStatus(route, "<br>"))));
         });
         return label;
     }
@@ -392,7 +392,7 @@ final class RouteListView extends JPanel {
         var row = transparentPanel(new BorderLayout(5, 0));
 
         var dot = iconLabel(methodDot(method), method.getType() == TELEPORTATION_ITEM
-            ? (method.isConsumable() ? sidebarText("charged") : "Item (permanent: reusable)") : method.category());
+            ? sidebarText(method.isConsumable() ? "charged" : "permanent") : method.category());
         MethodAvailability status = unavailable.get(method);
         boolean bankGated = route.getBankMethods().contains(method);
         // The dot and any inline glyphs form a left-to-right box, centred against each other; the
@@ -421,7 +421,7 @@ final class RouteListView extends JPanel {
             text = label;
         }
         else onRowClick(west, () -> choice.doClick(0));
-        text.setToolTipText(choice != null && route.isOncePacked() ? bankHint(route, sidebarText("packAtBank")) : methodTooltip(method, walkBefore));
+        text.setToolTipText(choice != null && route.isOncePacked() ? bankHint(route, "packAtBank") : methodTooltip(method, walkBefore));
         row.add(text);
 
         // Shows the method's CURRENT tier: near-invisible dash at rest when normal (so the row

@@ -20,8 +20,8 @@ public class BankStopButtonTest
 	@Test
 	public void theTooltipSaysWhenAClickAddsAStop()
 	{
-		assertEquals("Nearest bank", BankDetour.bankButtonTooltip(false));
-		String stop = BankDetour.bankButtonTooltip(true);
+		assertEquals("Nearest bank", DestinationSearchView.bankButtonTooltip(false));
+		String stop = DestinationSearchView.bankButtonTooltip(true);
 		assertTrue(stop, stop.contains("Add a stop") && stop.contains("resumes after the bank"));
 	}
 

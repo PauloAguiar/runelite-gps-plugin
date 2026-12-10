@@ -44,15 +44,6 @@ final class BankDetour {
     synchronized boolean wouldResume(boolean destinationSet) { return active ? saved != null : destinationSet; }
 
     /**
-     * The Bank quick button's tooltip: "Nearest bank", or while a click would add a stop, what that
-     * does. Bank (and back) keeps its plain tooltip: it returns to where you are anyway.
-     */
-    static String bankButtonTooltip(boolean addsStop) {
-        return addsStop ? "<html><b>Add a stop</b> at the nearest bank<br>Your current route resumes after the bank</html>"
-            : "Nearest bank";
-    }
-
-    /**
      * The directions header's destination line: "Destination set by <source>", or while a bank
      * trip will resume a replaced destination, what happens after the bank ("Bank stop, then the
      * route set by map pin"). Null with nothing to say.
