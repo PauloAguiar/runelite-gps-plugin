@@ -41,11 +41,18 @@ public final class BankPickupRequirements {
         this(collectPlayerItems(client), client, bankItems);
     }
 
-    private BankPickupRequirements(Map<Integer, Integer> carried, Client client, Item[] bankItems) {
+    public BankPickupRequirements(Map<Integer, Integer> carried, Client client, Item[] bankItems) {
         playerHas = carried;
         addItems(bankHas, bankItems);
         bankPouch = pouchIn(bankHas);
-        if (bankPouch != null) readPouch(client, (id, count) -> addCount(pouchRunes, id, count));
+        if (client != null && bankPouch != null && pouchIn(carried) == null) readPouch(client, (id, count) -> addCount(pouchRunes, id, count));
+    }
+
+    public BankPickupRequirements(BankPickupRequirements source) {
+        playerHas = new HashMap<>(source.playerHas);
+        bankHas.putAll(source.bankHas);
+        pouchRunes.putAll(source.pouchRunes);
+        bankPouch = source.bankPouch;
     }
 
     /** What a bank step must supply: one phrase per edge for the labels, and the bank slots to light. */
@@ -185,18 +192,32 @@ public final class BankPickupRequirements {
 
     /** The bank slots and quantities this row still needs. Null means the bank cannot supply it. */
     public Map<Integer, Integer> pickupsFor(Transport transport, int coinPercent) {
+        return pickupsFor(transport, coinPercent, null);
+    }
+
+    private Map<Integer, Integer> pickupsFor(Transport transport, int coinPercent, Map<Integer, Integer> spent) {
         if (transport.getItemRequirements() == null) return Map.of();
         List<ItemRequirement> needs = transport.getItemRequirements().getRequirements();
         Set<Integer> staves = equipmentChoices(needs, ItemRequirement::getStaffIds);
         Set<Integer> offhands = equipmentChoices(needs, ItemRequirement::getOffhandIds);
         Map<Integer, Integer> best = null;
+        int leastSpent = Integer.MAX_VALUE;
         // A cast can use one staff and one offhand. Prefer the fewest distinct bank items.
         for (int staff : staves) {
             for (int offhand : offhands) {
-                Map<Integer, Integer> items = pickupsFor(needs, coinPercent, staff, offhand);
+                Map<Integer, Integer> used = spent == null ? null : new LinkedHashMap<>();
+                Map<Integer, Integer> items = pickupsFor(needs, coinPercent, staff, offhand, used);
                 if (items == null) continue;
-                if (items.isEmpty()) return items;
-                if (best == null || items.size() < best.size()) best = items;
+                if (spent == null && items.isEmpty()) return items;
+                int cost = used == null ? 0 : used.values().stream().mapToInt(Integer::intValue).sum();
+                if (best == null || items.size() < best.size() || (items.size() == best.size() && cost < leastSpent)) {
+                    best = items;
+                    leastSpent = cost;
+                    if (spent != null) {
+                        spent.clear();
+                        spent.putAll(used);
+                    }
+                }
             }
         }
         return best;
@@ -217,36 +238,62 @@ public final class BankPickupRequirements {
         return false;
     }
 
-    private Map<Integer, Integer> pickupsFor(List<ItemRequirement> needs, int coinPercent, int staff, int offhand) {
+    private Map<Integer, Integer> pickupsFor(List<ItemRequirement> needs, int coinPercent, int staff, int offhand, Map<Integer, Integer> spent) {
         Map<Integer, Integer> pickups = new LinkedHashMap<>();
         for (var req : needs) {
             int qty = PathfinderConfig.scaledQuantity(req, coinPercent);
+            int[] ids = req.getItemIds();
             if (qty == 0) {
-                if (hasAnyItem(playerHas, req.getItemIds(), 1)) return null;
+                if (hasAnyItem(playerHas, ids, 1)) return null;
                 continue;
             }
-            if (hasAnyItem(playerHas, req.getItemIds(), qty)) continue;
             boolean useStaff = accepts(req.getStaffIds(), staff), useOffhand = accepts(req.getOffhandIds(), offhand);
             if ((useStaff && playerHas.containsKey(staff)) || (useOffhand && playerHas.containsKey(offhand))) continue;
-            if (useStaff || useOffhand) pickups.put(useStaff ? staff : offhand, 1);
-            else if (!pickupItems(req.getItemIds(), qty, pickups)) return null;
+            int id = firstAvailableId(playerHas, ids, qty);
+            if ((useStaff || useOffhand) && (id < 0 || spent != null)) {
+                pickups.put(useStaff ? staff : offhand, 1);
+                continue;
+            }
+            if (id < 0) id = pickupItem(ids, qty, pickups);
+            if (id < 0) return null;
+            // The same combination runes supply both elements on this cast.
+            if (spent != null) spent.merge(id, qty, Math::max);
         }
         return pickups;
     }
 
-    private boolean pickupItems(int[] ids, int quantity, Map<Integer, Integer> pickups) {
-        if (ids == null) return false;
+    private int pickupItem(int[] ids, int quantity, Map<Integer, Integer> pickups) {
+        if (ids == null) return -1;
         for (int id : ids) {
             int missing = quantity - playerHas.getOrDefault(id, 0);
             int inPouch = pouchRunes.getOrDefault(id, 0);
             int loose = Math.max(0, missing - inPouch);
             if (bankHas.getOrDefault(id, 0) < loose) continue;
             if (inPouch > 0) pickups.put(bankPouch, 1);
-            // A combination rune can supply two elements on the same cast.
             if (loose > 0) pickups.merge(id, loose, Math::max);
-            return true;
+            return id;
         }
-        return false;
+        return -1;
+    }
+
+    /** Debit one cast, keeping reusable gear. A null receipt only checks affordability. */
+    public boolean cast(Transport row, boolean allowBank, Map<Integer, Integer> receipt) {
+        Map<Integer, Integer> spent = receipt == null ? null : new LinkedHashMap<>();
+        Map<Integer, Integer> needed = pickupsFor(row, 100, spent);
+        if (needed == null || (!allowBank && !needed.isEmpty())) return false;
+        if (receipt != null) {
+            needed.forEach((id, qty) -> {
+                bankHas.merge(id, -qty, Integer::sum);
+                addCount(playerHas, id, qty);
+                receipt.merge(id, qty, Integer::sum);
+            });
+            if (bankPouch != null && needed.containsKey(bankPouch)) {
+                pouchRunes.forEach((id, qty) -> addCount(playerHas, id, qty));
+                pouchRunes.clear();
+            }
+            spent.forEach((id, qty) -> playerHas.merge(id, -qty, Integer::sum));
+        }
+        return true;
     }
 
     public static Map<Integer, Integer> collectPlayerItems(Client client) {

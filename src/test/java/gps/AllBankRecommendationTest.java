@@ -21,6 +21,7 @@ import org.junit.Test;
 
 import static gps.AlternativeRoutesMode.ALL_EVERYTHING;
 import static gps.AlternativeRoutesMode.OWNED_INVENTORY;
+import static gps.AlternativeRoutesMode.OWNED_PREPARED;
 import static gps.AlternativeRoutesMode.OWNED_WITH_BANK;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
@@ -31,6 +32,7 @@ public class AllBankRecommendationTest
 	private static final int GE_TREE = WorldPointUtil.packWorldPoint(3185, 3508, 0);
 	private static final int VARROCK_SQUARE = WorldPointUtil.packWorldPoint(3213, 3429, 0);
 	private static final Item TABLET = new Item(8007, 1);
+	private final Client client = mock(Client.class, withSettings().stubOnly());
 	private final ItemContainer inventory = mock(ItemContainer.class);
 	private final ShortestPathConfig config = spy(new ShortestPathConfig() { });
 	private AlternativeRoutesService service;
@@ -39,7 +41,6 @@ public class AllBankRecommendationTest
 	@Before
 	public void setUp()
 	{
-		Client client = mock(Client.class, withSettings().stubOnly());
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(client.getClientThread()).thenAnswer(call -> Thread.currentThread());
 		when(client.getBoostedSkillLevel(any(Skill.class))).thenReturn(99);
@@ -131,6 +132,42 @@ public class AllBankRecommendationTest
 		assertTrue(uses(first, "Portal Nexus: Varrock"));
 	}
 
+	@Test
+	public void faladorFromTheEctofuntusShowsOnlyKnownSuppliesAfterTheRealRecommendation() throws Exception
+	{
+		int start = WorldPointUtil.packWorldPoint(3660, 3522, 0);
+		int falador = WorldPointUtil.packWorldPoint(2964, 3380, 0);
+		Item tablet = new Item(8009, 1);
+		Item cape = new Item(9789, 1);
+		when(inventory.getItems()).thenReturn(new Item[]{cape});
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_6)).thenReturn(3); // Falador
+		TypeOverrides.only(TransportType.TELEPORTATION_ITEM, TransportType.TELEPORTATION_PORTAL_POH, TransportType.TELEPORTATION_SPELL);
+		assertTrue(routes(start, falador, OWNED_PREPARED).stream().noneMatch(r -> uses(r, "Falador tablet")));
+		live.setBankSnapshot(new Item[]{tablet});
+		List<RouteOption> page = routes(start, falador, OWNED_PREPARED);
+		assertTrue(page.get(0).isUsableNow());
+		assertTrue(uses(page.get(0), "Portal Nexus: Falador"));
+		assertFalse(page.get(0).isOncePacked());
+		RouteOption preview = page.stream().filter(r -> uses(r, "Falador tablet")).findFirst().orElseThrow();
+		assertTrue(preview.isOncePacked());
+		assertFalse(preview.isViaBank());
+		assertFalse(preview.getPath().stream().anyMatch(step -> step.isBankVisited()));
+		assertEquals(10, preview.getTotalCost()); // Four game ticks to teleport and two tiles to run.
+		assertTrue(page.stream().noneMatch(r -> uses(r, "Max cape: Tele to POH") || uses(r, "Falador Teleport")));
+		// Banked runes count only if this character can actually cast the spell.
+		live.setBankSnapshot(new Item[]{tablet, new Item(556, 3), new Item(555, 1), new Item(563, 1)});
+		assertTrue(routes(start, falador, OWNED_PREPARED).stream().anyMatch(r -> uses(r, "Falador Teleport") && r.isOncePacked()));
+		when(client.getVarbitValue(VarbitID.SPELLBOOK)).thenReturn(1); // Ancients
+		assertTrue(routes(start, falador, OWNED_PREPARED).stream().noneMatch(r -> uses(r, "Falador Teleport")));
+		live.setBankSnapshot(new Item[]{tablet});
+		when(inventory.getItems()).thenReturn(new Item[]{cape, tablet});
+		page = routes(start, falador, OWNED_PREPARED);
+		assertTrue(page.get(0).isUsableNow());
+		assertTrue(uses(page.get(0), "Falador tablet"));
+		assertEquals(1, page.stream().filter(r -> uses(r, "Falador tablet")).count());
+		assertFalse(page.stream().anyMatch(RouteOption::isOncePacked));
+	}
+
 	private static void assertSameRecommendation(RouteOption planning, List<RouteOption> usable)
 	{
 		RouteOption first = RouteOption.fastestUsable(usable, r -> RouteVerdicts.reachesTarget(r, Set.of(VARROCK_SQUARE), 2));
@@ -142,8 +179,13 @@ public class AllBankRecommendationTest
 
 	private List<RouteOption> routes(int start, AlternativeRoutesMode mode) throws Exception
 	{
+		return routes(start, VARROCK_SQUARE, mode);
+	}
+
+	private List<RouteOption> routes(int start, int target, AlternativeRoutesMode mode) throws Exception
+	{
 		CompletableFuture<List<RouteOption>> result = new CompletableFuture<>();
-		service.generate(start, Set.of(VARROCK_SQUARE), Set.of(), mode, 10, 3, false, 2,
+		service.generate(start, Set.of(target), Set.of(), mode, 10, 3, false, 2,
 			(page, catalog, unavailable, done) -> {
 				if (done) result.complete(page);
 			});

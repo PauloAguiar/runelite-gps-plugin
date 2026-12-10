@@ -125,6 +125,7 @@ import gps.pathfinder.*;
     public List<Transport> getBankTransports() { return bankTransports == null ? List.of() : bankTransports; }
 
     private boolean usableNow;
+    private boolean oncePacked;
     @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
 
     static RouteOption fastestUsable(List<RouteOption> routes, Predicate<RouteOption> reaches) {
@@ -134,6 +135,8 @@ import gps.pathfinder.*;
 
     // Set once on the owned-items search's result, before publishing it to listeners.
     void markUsableNow() { usableNow = true; }
+
+    void markOncePacked() { oncePacked = true; }
 
     List<RouteOption> aheadOf(List<RouteOption> alternatives) {
         List<RouteOption> page = new ArrayList<>();

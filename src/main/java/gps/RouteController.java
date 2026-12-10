@@ -26,8 +26,8 @@ import net.runelite.api.*;
     private final CatalogRefresher catalogRefresh = new CatalogRefresher();
     // The async generator; created at startup with the planning copy, null before and after.
     private AlternativeRoutesService service;
-    // New profiles consider bank stops with optional planning routes hidden. An explicit choice takes precedence on every startup.
-    private static final AlternativeRoutesMode DEFAULT_MODE = AlternativeRoutesMode.OWNED_WITH_BANK;
+    // New profiles show planning alternatives below the fastest usable route.
+    private static final AlternativeRoutesMode DEFAULT_MODE = AlternativeRoutesMode.OWNED_PREPARED;
     private volatile AlternativeRoutesMode mode = DEFAULT_MODE;
     private volatile List<TeleportMethod> catalog = new ArrayList<>();
     // Catalog methods the player cannot use in the current mode, mapped to why (the panel markers).
@@ -55,6 +55,12 @@ import net.runelite.api.*;
 
     AlternativeRoutesMode mode() { return mode; }
 
+    AlternativeRoutesMode bankMode() {
+        if (mode != AlternativeRoutesMode.OWNED_INVENTORY) return mode;
+        AlternativeRoutesMode bank = choices.loadBankMode();
+        return bank == null || bank == AlternativeRoutesMode.OWNED_INVENTORY ? DEFAULT_MODE : bank;
+    }
+
     List<TeleportMethod> catalog() { return catalog; }
 
     Map<TeleportMethod, MethodAvailability> unavailable() { return unavailable; }
@@ -70,8 +76,11 @@ import net.runelite.api.*;
 
     private void changeMode(AlternativeRoutesMode newMode, boolean save) {
         if (newMode == null || mode == newMode) return;
+        if (save) {
+            if (newMode == AlternativeRoutesMode.OWNED_INVENTORY) choices.saveBankMode(mode);
+            choices.saveRoutesMode(newMode);
+        }
         mode = newMode;
-        if (save) choices.saveRoutesMode(newMode);
         trigger(session.lastStart(), session.lastTargetsCopy());
     }
 

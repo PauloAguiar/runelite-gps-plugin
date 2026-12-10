@@ -86,17 +86,31 @@ public class RouteControllerTest
 	}
 
 	@Test
-	public void newProfilesAllowBankStopsAndSavedPlanningChoicesSurviveRestart()
+	public void newProfilesPlanWithMyItemsAndSavedChoicesSurviveRestart()
 	{
-		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", "ALL_EVERYTHING", null);
-		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY,
-			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_WITH_BANK))
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", "ALL_EVERYTHING", "OWNED_PREPARED");
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.OWNED_INVENTORY,
+			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_PREPARED))
 		{
 			controller.start(service);
 			assertEquals(expected, controller.mode());
 			controller.shutdown();
 		}
 		verify(configManager, never()).setConfiguration(eq("gps"), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
+	}
+
+	@Test
+	public void inventoryRemembersThePreviousPlanningChoiceForThisProfile()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("ALL_EVERYTHING", "OWNED_INVENTORY");
+		controller.start(service);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
+		verify(configManager).setConfiguration("gps", ChoiceStore.CONFIG_KEY_BANK_MODE, "ALL_EVERYTHING");
+
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_BANK_MODE)).thenReturn("ALL_EVERYTHING").thenReturn(null);
+		controller.restoreMode();
+		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, controller.bankMode());
+		assertEquals(AlternativeRoutesMode.OWNED_PREPARED, controller.bankMode());
 	}
 
 	@Test
@@ -114,7 +128,7 @@ public class RouteControllerTest
 		ArgumentCaptor<AlternativeRoutesMode> modes = ArgumentCaptor.forClass(AlternativeRoutesMode.class);
 		verify(service, times(2)).generate(eq(START), targets.capture(), any(), modes.capture(), anyInt(), anyInt(),
 			anyBoolean(), anyInt(), any());
-		assertEquals(List.of(AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY), modes.getAllValues());
+		assertEquals(List.of(AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.OWNED_INVENTORY), modes.getAllValues());
 		assertEquals("the same destination, regenerated under the new mode", Set.of(TARGET), targets.getAllValues().get(1));
 		assertEquals(AlternativeRoutesMode.OWNED_INVENTORY, controller.mode());
 	}
@@ -140,7 +154,7 @@ public class RouteControllerTest
 	}
 
 	@Test
-	public void anItemChangeRefreshesTheDefaultBankRouteEvenWithTheSidebarClosed()
+	public void anItemChangeRefreshesTheBankRouteEvenWithTheSidebarClosed()
 	{
 		Client client = org.mockito.Mockito.mock(Client.class);
 		when(plugin.getClient()).thenReturn(client);
@@ -148,6 +162,7 @@ public class RouteControllerTest
 		when(plugin.hasPathTargets()).thenReturn(true);
 		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
 		when(plugin.altStart()).thenReturn(START);
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_WITH_BANK");
 		controller.start(service);
 		controller.itemsChanged(null, null, null);
 		controller.refreshCatalogIfDue();

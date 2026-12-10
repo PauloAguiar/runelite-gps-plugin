@@ -1,6 +1,7 @@
 package gps;
 
 import java.awt.*;
+import java.util.Objects;
 import javax.swing.*;
 import javax.swing.border.*;
 import net.runelite.client.ui.*;
@@ -11,7 +12,7 @@ import static gps.PanelWidgets.control;
 /**
  * The panel header (panel series P5, out of the panel class): the GPS title with the Report an
  * issue button, the GitHub and Discord marks and the burger of occasional actions; the copy box
- * the issue report fills; the two route buttons and optional planning checkbox; and the
+ * the issue report fills; the two route buttons and planning menu; and the
  * bank-contents warning that belongs with the mode it explains. Report, GitHub and Discord stay
  * in the header row by the owner's decision (reverted from the burger on 2026-09-07).
  */
@@ -26,7 +27,12 @@ final class PanelHeaderView extends JPanel {
     // The "bank contents unknown" warning, sitting directly under the mode buttons (it is about
     // the "+ Bank" mode) rather than down in the notices strip. Repopulated on each refresh.
     private final JPanel modeBankWarning = new JPanel();
-    private final JCheckBox planning = new JCheckBox("Show planning routes");
+    private static final AlternativeRoutesMode[] BANK_MODES = {
+        AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.ALL_EVERYTHING
+    };
+    private final JComboBox<String> planning = new JComboBox<>();
+    private final JPanel planningRow = new JPanel(new BorderLayout(2, 0));
+    private boolean refreshing;
     private final JButton inventory = new JButton("Inventory"), bank = new JButton("+ Bank");
 
     PanelHeaderView(ShortestPathPlugin plugin) {
@@ -46,12 +52,21 @@ final class PanelHeaderView extends JPanel {
         JPanel modeRow = modeRow();
         modeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         controls.add(modeRow);
-        planning.setOpaque(false);
+        planningRow.setOpaque(false);
+        planningRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        var label = new JLabel("Planning routes");
+        label.setLabelFor(planning);
+        label.setFont(FontManager.getRunescapeSmallFont());
+        planningRow.add(label, BorderLayout.WEST);
+        for (var option : BANK_MODES) planning.addItem(option.getLabel());
         planning.setFont(FontManager.getRunescapeSmallFont());
-        planning.setToolTipText("Also show trips that need items or unlocks you may be missing.");
-        planning.addActionListener(e -> plugin.setRoutesMode(planning.isSelected()
-            ? AlternativeRoutesMode.ALL_EVERYTHING : AlternativeRoutesMode.OWNED_WITH_BANK));
-        controls.add(planning);
+        planning.setToolTipText("<html>Off: show trips from here, including bank stops.<br>"
+            + "My items: also show times with your bank items packed.<br>Everything: also include missing items and unlocks.</html>");
+        planning.addActionListener(e -> {
+            if (!refreshing) plugin.setRoutesMode(BANK_MODES[planning.getSelectedIndex()]);
+        });
+        planningRow.add(planning, BorderLayout.CENTER);
+        controls.add(planningRow);
 
         // The bank-contents warning belongs with the mode buttons it explains (+ Bank mode).
         modeBankWarning.setLayout(new BoxLayout(modeBankWarning, BoxLayout.Y_AXIS));
@@ -65,14 +80,18 @@ final class PanelHeaderView extends JPanel {
 
     /** The mode buttons' highlight and the bank-contents warning, from the plugin's current state. */
     void refresh() {
-        AlternativeRoutesMode mode = plugin.getRoutesMode();
+        AlternativeRoutesMode mode = Objects.requireNonNullElse(plugin.getRoutesMode(), AlternativeRoutesMode.OWNED_PREPARED);
         boolean allowBank = mode != AlternativeRoutesMode.OWNED_INVENTORY;
         styleModeButton(inventory, !allowBank);
         styleModeButton(bank, allowBank);
-        planning.setSelected(mode == AlternativeRoutesMode.ALL_EVERYTHING);
-        planning.setVisible(allowBank);
+        if (allowBank && !mode.getLabel().equals(planning.getSelectedItem())) {
+            refreshing = true;
+            planning.setSelectedItem(mode.getLabel());
+            refreshing = false;
+        }
+        planningRow.setVisible(allowBank);
 
-        // Both of these modes can recommend a stop at the bank.
+        // All + Bank choices can recommend a stop at the bank.
         modeBankWarning.removeAll();
         if (allowBank && (!plugin.isBankContentsKnown() || plugin.isBankRestored())) {
             String notice = plugin.isBankRestored() ? "bankSaved" : "bank";
@@ -187,21 +206,20 @@ final class PanelHeaderView extends JPanel {
         var modeRow = new JPanel(new GridLayout(1, 2, 4, 0));
         modeRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
         modeRow.setBorder(new EmptyBorder(8, 0, 0, 0));
-        modeRow.add(modeButton(inventory, AlternativeRoutesMode.OWNED_INVENTORY,
+        modeRow.add(modeButton(inventory, () -> plugin.setRoutesMode(AlternativeRoutesMode.OWNED_INVENTORY),
             "Skip bank stops. Use what you carry or wear and travel you have unlocked."));
-        modeRow.add(modeButton(bank, AlternativeRoutesMode.OWNED_WITH_BANK,
-            "<html>Show routes you can use with your own items.<br>Stop at a bank when it saves time.</html>"));
+        modeRow.add(modeButton(bank, () -> {
+            if (plugin.getRoutesMode() == AlternativeRoutesMode.OWNED_INVENTORY)
+                plugin.setRoutesMode(plugin.getBankRoutesMode());
+        }, "Stop at a bank when it saves time."));
         return modeRow;
     }
 
-    private JButton modeButton(JButton button, AlternativeRoutesMode mode, String tooltip) {
+    private JButton modeButton(JButton button, Runnable action, String tooltip) {
         button.setToolTipText(tooltip);
         button.setFont(FontManager.getRunescapeSmallFont());
         button.setFocusPainted(false);
-        button.addActionListener(e -> {
-            if (mode == AlternativeRoutesMode.OWNED_INVENTORY || plugin.getRoutesMode() != AlternativeRoutesMode.ALL_EVERYTHING)
-                plugin.setRoutesMode(mode);
-        });
+        button.addActionListener(e -> action.run());
         return button;
     }
 

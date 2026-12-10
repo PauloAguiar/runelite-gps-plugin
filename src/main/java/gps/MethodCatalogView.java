@@ -142,8 +142,7 @@ final class MethodCatalogView {
      * mode-independent. A banked item counts in modes that can route through a bank.
      */
     static boolean usable(MethodAvailability status, AlternativeRoutesMode mode) {
-        return status == null || (status == MethodAvailability.IN_BANK
-            && (mode == AlternativeRoutesMode.OWNED_WITH_BANK || mode == AlternativeRoutesMode.ALL_EVERYTHING));
+        return status == null || (status == MethodAvailability.IN_BANK && mode != AlternativeRoutesMode.OWNED_INVENTORY);
     }
 
     /**

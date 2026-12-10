@@ -9,9 +9,9 @@ balloon	Balloon log storage not synced	At a balloon station, right-click <b>Log 
 logs	Log storage low	Bring the logs shown and deposit enough to reach your warning threshold.	Route to a balloon station
 bank	Bank items not fully synced	Open your bank and enter your PIN if asked so GPS can check all your bank items.	Route to a bank
 bankSaved	Using saved bank items	Your bank may have changed. Open it and enter your PIN if asked to refresh your items.	Route to a bank
-locked	Not reachable with what you have.	Select <b>+ Bank</b> and turn on <b>Show planning routes</b> to see other options. GPS marks the closest reachable point.
+locked	Not reachable with what you have.	Under <b>+ Bank</b>, set <b>Planning routes</b> to <b>Everything</b> to see other options. GPS marks the closest reachable point.
 lockedAll	Not reachable with what you have.	Check the missing requirements on the route card or choose a nearby entrance.
 unreachable	No known route to this destination.	Choose a walkable tile beside the entrance or across the obstruction. GPS marks the closest reachable point.
-noRoutes	No routes found to the target.	Choose <b>+ Bank</b> and <b>Show planning routes</b>, or try a nearby entrance.
+noRoutes	No routes found to the target.	Under <b>+ Bank</b>, set <b>Planning routes</b> to <b>Everything</b>, or try a nearby entrance.
 noRoutesAll	No routes found to the target.	Choose a nearby entrance or a walkable tile on the world map.
 noTarget	No destination set.	Search for a place, use Find nearest, or right-click a tile on the world map.

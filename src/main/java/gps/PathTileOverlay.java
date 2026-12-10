@@ -602,7 +602,7 @@ public class PathTileOverlay extends Overlay {
                 if (currentStep.isBankVisited() && pathIndex == RouteItemCue.bankStep(route))
                     bankPickupItems = RouteDirections.pickupLines(plugin, route);
             }
-            else if (bankLocations.contains(location)) {
+            else if ((route == null || !route.isOncePacked()) && bankLocations.contains(location)) {
                 bankPickupItems = BankPickupRequirements.compute(client, plugin.getPathfinderConfig().getBankSnapshot(),
                     plugin.getPathfinderConfig(), plugin::transportsForEdge, bankLocations, path, pathIndex).phrases;
             }

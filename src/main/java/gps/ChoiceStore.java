@@ -17,6 +17,7 @@ import net.runelite.client.config.*;
 @Slf4j @RequiredArgsConstructor final class ChoiceStore {
     static final String CONFIG_KEY_EXCLUSIONS = "alternativeRoutesExclusions";
     static final String CONFIG_KEY_MODE = "alternativeRoutesMode";
+    static final String CONFIG_KEY_BANK_MODE = "previousBankRoutesMode";
     // The search box's recent selections (most recent first).
     static final String CONFIG_KEY_SEARCH_HISTORY = "searchHistory";
     static final String CONFIG_KEY_FAVORITES = "favoriteDestinations";
@@ -67,6 +68,14 @@ import net.runelite.client.config.*;
 
     void saveRoutesMode(AlternativeRoutesMode mode) {
         configManager.get().setConfiguration(configGroup, CONFIG_KEY_MODE, mode.name());
+    }
+
+    void saveBankMode(AlternativeRoutesMode mode) {
+        configManager.get().setConfiguration(configGroup, CONFIG_KEY_BANK_MODE, mode.name());
+    }
+
+    AlternativeRoutesMode loadBankMode() {
+        return decodeRoutesMode(configManager.get().getConfiguration(configGroup, CONFIG_KEY_BANK_MODE));
     }
 
     /** The persisted routes mode, or null when none was saved (the plugin keeps its default). */

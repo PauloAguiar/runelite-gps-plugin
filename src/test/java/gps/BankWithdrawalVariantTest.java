@@ -43,6 +43,30 @@ public class BankWithdrawalVariantTest
 	}
 
 	@Test
+	public void roundTripDirectionsListTheTotalLawRunesOnce()
+	{
+		Client client = mock(Client.class);
+		ItemComposition law = mock(ItemComposition.class);
+		when(client.getItemDefinition(563)).thenReturn(law);
+		when(law.getName()).thenReturn("Law rune");
+		ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+		when(plugin.getClient()).thenReturn(client);
+		PathfinderConfig config = mock(PathfinderConfig.class);
+		when(config.getBankSnapshot()).thenReturn(new Item[]{new Item(563, 2)});
+		when(plugin.getPathfinderConfig()).thenReturn(config);
+		Transport out = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+			.displayInfo("Varrock Teleport").destination(2).itemRequirements("LAW_RUNE=1").build();
+		Transport back = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+			.displayInfo("Falador Teleport").destination(1).itemRequirements("LAW_RUNE=1").build();
+		List<PathStep> path = List.of(new PathStep(1, true), new PathStep(2, true, 4, false, out),
+			new PathStep(1, true, 8, false, back));
+		RouteOption route = new RouteOption(path, List.of(out.method(), back.method()), List.of(1, 2), List.of(4, 4),
+			8, 8, true, Set.of(out.method(), back.method()), List.of(0, 0), 0, 1);
+		route.setRoundTripPickups(Map.of(563, 2));
+		assertEquals(List.of("2 × Law rune"), RouteDirections.pickupLines(plugin, route));
+	}
+
+	@Test
 	public void aCombinationRuneCountsOnceAcrossBothElements()
 	{
 		check(TransportType.TELEPORTATION_SPELL, "AIR_RUNE=3&&FIRE_RUNE=1&&LAW_RUNE=1", "Varrock Teleport",

@@ -139,6 +139,8 @@ import net.runelite.client.*;
         routeJson.put("rawCost", route.getRawCost());
         routeJson.put("reached", route.isReached());
         routeJson.put("viaBank", route.isViaBank());
+        routeJson.put("oncePacked", route.isOncePacked());
+        routeJson.put("usableNow", route.isUsableNow());
         List<String> methods = new ArrayList<>();
         for (var method : route.getMethods()) methods.add(methodKey(method));
         routeJson.put("methods", methods);

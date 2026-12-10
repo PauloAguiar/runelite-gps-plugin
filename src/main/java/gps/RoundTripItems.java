@@ -7,6 +7,7 @@ import gps.pathfinder.PathStep;
 import gps.transport.BankPickupRequirements;
 import gps.transport.Transport;
 import gps.transport.TransportType;
+import net.runelite.api.Client;
 import net.runelite.api.Item;
 import static gps.transport.parser.TsvParser.resourceRows;
 
@@ -26,7 +27,18 @@ public final class RoundTripItems {
     @Getter private final Set<TeleportMethod> withdrawals = new LinkedHashSet<>();
     private final Map<Integer, Integer> pickups = new LinkedHashMap<>();
 
+    private final BankPickupRequirements spells;
+
+    public RoundTripItems(Client client, Item[] bankItems) {
+        this(BankPickupRequirements.collectPlayerItems(client), bankItems, client::getVarbitValue, client);
+    }
+
     public RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit) {
+        this(carried, bankItems, readVarbit, null);
+    }
+
+    private RoundTripItems(Map<Integer, Integer> carried, Item[] bankItems, IntUnaryOperator readVarbit, Client client) {
+        spells = new BankPickupRequirements(new HashMap<>(carried), client, bankItems);
         carried.forEach((id, count) -> heldUses.put(id, (long) count * PER_COPY.getOrDefault(id, 1)));
         BankPickupRequirements.addItems(bank, bankItems);
         for (int id = 5672; id <= 5684; id++) balances.put(id, readVarbit.applyAsInt(id));
@@ -35,6 +47,7 @@ public final class RoundTripItems {
     }
 
     RoundTripItems(RoundTripItems source) {
+        spells = new BankPickupRequirements(source.spells);
         heldUses.putAll(source.heldUses);
         bank.putAll(source.bank);
         unmeasuredUsed.addAll(source.unmeasuredUsed);
@@ -52,6 +65,12 @@ public final class RoundTripItems {
             ? items.getRequirements().get(0).getItemIds() : null;
     }
 
+    private static boolean spell(Transport row) {
+        return row != null && row.getType() == TransportType.TELEPORTATION_SPELL && row.getItemRequirements() != null;
+    }
+
+    public static boolean tracks(Transport row) { return spell(row) || chargeItems(row) != null; }
+
     private int counter(Transport row) {
         for (var gate : row.getVarRequirements())
             if (gate.isVarbit() && balances.containsKey(gate.getId())) return gate.getId();
@@ -59,17 +78,28 @@ public final class RoundTripItems {
     }
 
     public boolean available(Transport row, boolean atBank) {
+        if (spell(row)) return spells.cast(row, atBank, null);
         int[] ids = chargeItems(row);
         return ids == null || (balances.getOrDefault(counter(row), 1) > 0 && select(ids, atBank) >= 0);
     }
 
     /** A bank visit lets the player take supplies for every later step, including the return. */
-    TeleportMethod spend(List<PathStep> path) {
+    TeleportMethod spend(List<PathStep> path) { return spend(path, false); }
+
+    TeleportMethod spend(List<PathStep> path, boolean packed) {
         for (var step : path) {
-            int[] ids = chargeItems(step.getTransport());
+            Transport row = step.getTransport();
+            if (spell(row)) {
+                Map<Integer, Integer> needed = new LinkedHashMap<>();
+                if (!spells.cast(row, packed || step.isBankVisited(), needed)) return row.method();
+                if (!needed.isEmpty()) withdrawals.add(row.method());
+                needed.forEach((id, qty) -> pickups.merge(id, qty, Integer::sum));
+                continue;
+            }
+            int[] ids = chargeItems(row);
             if (ids == null) continue;
             int key = counter(step.getTransport());
-            int id = select(ids, step.isBankVisited());
+            int id = select(ids, packed || step.isBankVisited());
             if (id < 0 || balances.getOrDefault(key, 1) == 0) return step.getTransport().method();
             long held = heldUses.getOrDefault(id, 0L);
             if (held == 0) {

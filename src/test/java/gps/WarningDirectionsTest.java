@@ -8,6 +8,7 @@ import java.awt.Container;
 import java.util.List;
 import java.util.Set;
 import javax.swing.AbstractButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -75,12 +76,22 @@ public class WarningDirectionsTest
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
-			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.ALL_EVERYTHING);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
 			PanelHeaderView view = new PanelHeaderView(plugin);
 			for (String label : List.of("Inventory", "+ Bank")) assertNotNull(button(view, label));
 			assertNull(button(view, "All"));
-			assertTrue(button(view, "Show planning routes").isSelected());
-			button(view, "Show planning routes").doClick(0);
+			JComboBox<?> menu = (JComboBox<?>) label(view, "Planning routes").getLabelFor();
+			assertEquals(List.of("Off", "My items", "Everything"),
+				List.of(menu.getItemAt(0), menu.getItemAt(1), menu.getItemAt(2)));
+			assertEquals("My items", menu.getSelectedItem());
+			view.setSize(192, view.getPreferredSize().height);
+			layout(view);
+			assertTrue("Menu width " + menu.getWidth() + " must fit the widest choice (" + menu.getPreferredSize().width + ")",
+				menu.getWidth() >= menu.getPreferredSize().width);
+			assertTrue(SwingUtilities.convertPoint(menu, menu.getWidth(), 0, view).x <= view.getWidth());
+			button(view, "+ Bank").doClick(0);
+			verify(plugin, never()).setRoutesMode(any());
+			menu.setSelectedItem("Off");
 			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
 			button(view, "Route to a bank").doClick(0);
 			verify(plugin).goToNearestBank(false);
@@ -89,18 +100,27 @@ public class WarningDirectionsTest
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
 			view.refresh();
 			assertNull(button(view, "Route to a bank"));
-			assertFalse(button(view, "Show planning routes").isVisible());
+			assertFalse(menu.getParent().isVisible());
+			when(plugin.getBankRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
+			button(view, "+ Bank").doClick(0);
+			verify(plugin, times(2)).setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
 			view.refresh();
-			assertFalse(button(view, "Show planning routes").isSelected());
+			assertEquals("Off", menu.getSelectedItem());
 			assertNotNull(button(view, "Route to a bank"));
-			button(view, "Show planning routes").doClick(0);
+			menu.setSelectedItem("Everything");
 			verify(plugin).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
-			assertTrue(hasLabel(view, "Bank items not fully synced"));
+			menu.setSelectedItem("My items");
+			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.ALL_EVERYTHING);
+			view.refresh();
+			assertEquals("Everything", menu.getSelectedItem());
+			verify(plugin, times(1)).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
+			assertNotNull(label(view, "Bank items not fully synced"));
 			when(plugin.isBankContentsKnown()).thenReturn(true);
 			when(plugin.isBankRestored()).thenReturn(true);
 			view.refresh();
-			assertTrue(hasLabel(view, "Using saved bank items"));
+			assertNotNull(label(view, "Using saved bank items"));
 			assertNotNull(button(view, "Route to a bank"));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
 			view.refresh();
@@ -135,14 +155,25 @@ public class WarningDirectionsTest
 		return WorldPointUtil.packWorldPoint(x, y, 0);
 	}
 
-	private static boolean hasLabel(Container root, String text)
+	private static void layout(Container parent)
+	{
+		parent.doLayout();
+		for (Component child : parent.getComponents())
+			if (child instanceof Container) layout((Container) child);
+	}
+
+	private static JLabel label(Container root, String text)
 	{
 		for (Component child : root.getComponents())
 		{
-			if (child instanceof JLabel && ((JLabel) child).getText() != null && ((JLabel) child).getText().contains(text)) return true;
-			if (child instanceof Container && hasLabel((Container) child, text)) return true;
+			if (child instanceof JLabel && ((JLabel) child).getText() != null && ((JLabel) child).getText().contains(text)) return (JLabel) child;
+			if (child instanceof Container)
+			{
+				JLabel found = label((Container) child, text);
+				if (found != null) return found;
+			}
 		}
-		return false;
+		return null;
 	}
 
 	private static AbstractButton button(Container root, String label)

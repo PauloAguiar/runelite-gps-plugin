@@ -211,16 +211,18 @@ final class RouteListView extends JPanel {
         rank.setFont(FontManager.getRunescapeSmallFont());
         rank.setForeground(Color.GRAY);
         left.add(rank);
-        // The ETA includes travel, bank detours and configured transport costs.
-        var eta = new JLabel(formatDuration(routeEtaSeconds(route)), RouteIcons.CLOCK, SwingConstants.LEADING);
+        AlternativeRoutesMode mode = plugin.getRoutesMode();
+        boolean hypothetical = mode == AlternativeRoutesMode.ALL_EVERYTHING && !route.isUsableNow();
+        String time = formatDuration(routeEtaSeconds(route));
+        var eta = new JLabel(route.isOncePacked() ? time + " once packed" : time, RouteIcons.CLOCK, SwingConstants.LEADING);
         eta.setIconTextGap(3);
         eta.setBorder(new EmptyBorder(0, 12, 0, 0));
         eta.setFont(FontManager.getRunescapeBoldFont());
         eta.setForeground(selected ? ColorScheme.BRAND_ORANGE : Color.WHITE);
-        eta.setToolTipText("<html>Estimated time, assuming you run" + (route.isViaBank() ? " (includes the bank detour)" : "")
-            + ".<br>Includes your cost modifiers: real-world corrections for the clicks and"
-            + "<br>menus a method costs beyond raw travel (charged items, transport type,"
-            + "<br>currency). Priority chips adjust the order of alternatives.</html>");
+        String estimate = "Estimated running time including any bank stop and configured transport costs.";
+        if (route.isOncePacked()) estimate = "Travel time from here after packing the items from your bank.";
+        if (hypothetical) estimate = "Planning estimate with the required items packed and travel unlocked.";
+        eta.setToolTipText(estimate);
         if (!reaches) eta.setToolTipText("The target can't be reached; this ends at the closest reachable tile");
         left.add(eta);
         // Show how priorities rank alternatives after the fastest usable recommendation.
@@ -237,8 +239,8 @@ final class RouteListView extends JPanel {
 
         var right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
         right.setOpaque(false);
-        boolean planning = plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING;
-        if (index == 0 && (planning || (plugin.getRoutesMode() == AlternativeRoutesMode.OWNED_WITH_BANK && plugin.routeReachesTarget(route)))) {
+        boolean planning = mode != null && mode.showsPlanningRoutes();
+        if (index == 0 && (planning || (mode == AlternativeRoutesMode.OWNED_WITH_BANK && reaches))) {
             boolean usable = !planning || route.isUsableNow();
             var status = new JLabel(usable ? (route.isViaBank() ? "Via bank" : "Usable now") : "Planning only");
             status.setFont(FontManager.getRunescapeSmallFont());

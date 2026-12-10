@@ -2,6 +2,7 @@ package gps;
 
 import gps.pathfinder.TestPathfinderConfig;
 import gps.pathfinder.PathStep;
+import gps.pathfinder.PathfinderConfig;
 import gps.transport.Transport;
 import gps.transport.parser.TsvParser;
 import java.util.HashSet;
@@ -137,6 +138,87 @@ public class RoundTripConsumableTest
 		assertEquals(Map.of(RING_TWO, 1), charged.getRoundTripPickups());
 		live.setBankSnapshot(items(RING_ONE));
 		assertEquals(1, uses(loops(CASTLE_WARS, ARENA, ALL_EVERYTHING).get(0), "Ring of dueling"));
+	}
+
+	@Test
+	public void aReturnCastNeedsASecondLawRune() throws Exception
+	{
+		int falador = WorldPointUtil.packWorldPoint(2964, 3378, 0);
+		TypeOverrides.only(TransportType.TELEPORTATION_SPELL);
+		when(worn.getItems()).thenReturn(items(1381)); // staff of air
+		when(bag.getItems()).thenReturn(new Item[]{new Item(554, 1), new Item(555, 1)});
+		for (int count : new int[]{1, 2})
+		{
+			live.setBankSnapshot(new Item[]{new Item(563, count)});
+			List<RouteOption> page = loops(falador, VARROCK, OWNED_PREPARED);
+			assertTrue("Each cast must spend its own law rune", page.stream().allMatch(r -> castCount(r) <= count));
+			assertEquals(count, castCount(page.get(0)));
+			assertEquals(Map.of(563, count), page.get(0).getRoundTripPickups());
+			assertTrue(page.stream().anyMatch(r -> r.isOncePacked() && castCount(r) == count));
+		}
+		when(bag.getItems()).thenReturn(new Item[]{new Item(554, 1), new Item(555, 1), new Item(563, 1)});
+		live.setBankSnapshot(items(563));
+		RouteOption split = loops(falador, VARROCK, OWNED_WITH_BANK).get(0);
+		assertEquals(2, castCount(split));
+		assertEquals(Map.of(563, 1), split.getRoundTripPickups());
+		live.setBankSnapshot(new Item[0]);
+		List<RouteOption> all = loops(falador, VARROCK, ALL_EVERYTHING);
+		assertEquals(1, castCount(all.get(0)));
+		assertTrue("Everything still includes faster trips with supplies this character lacks",
+			all.stream().skip(1).anyMatch(r -> r.getTotalCost() < all.get(0).getTotalCost()));
+	}
+
+	@Test
+	public void combinationRunesPayForBothElementsOncePerCast()
+	{
+		RoundTripItems items = new RoundTripItems(Map.of(563, 2), new Item[]{new Item(4695, 6)}, id -> 0);
+		PathStep spell = cast("AIR_RUNE=3&&WATER_RUNE=1&&LAW_RUNE=1");
+		assertNull(items.spend(List.of(spell, spell), true));
+		assertFalse(items.available(spell.getTransport(), true));
+		assertEquals(Map.of(4695, 6), items.pickups());
+	}
+
+	@Test
+	public void aBankedPouchAndStaffAreEachPackedOnce()
+	{
+		int pouch = net.runelite.api.gameval.ItemID.BH_RUNE_POUCH;
+		EnumComposition types = mock(EnumComposition.class);
+		when(client.getEnum(EnumID.RUNEPOUCH_RUNE)).thenReturn(types);
+		when(types.getIntValue(1)).thenReturn(563);
+		when(client.getVarbitValue(PathfinderConfig.RUNE_POUCH_RUNE_VARBITS[0])).thenReturn(1);
+		when(client.getVarbitValue(PathfinderConfig.RUNE_POUCH_AMOUNT_VARBITS[0])).thenReturn(2);
+		RoundTripItems items = new RoundTripItems(client, new Item[]{new Item(pouch, 1), new Item(11998, 1)});
+		PathStep spell = cast("AIR_RUNE=3&&FIRE_RUNE=1&&LAW_RUNE=1");
+		assertFalse(items.available(spell.getTransport(), false));
+		assertNull(items.spend(List.of(spell, spell), true));
+		assertFalse(items.available(spell.getTransport(), true));
+		assertEquals(Map.of(pouch, 1, 11998, 1), items.pickups());
+	}
+
+	private static PathStep cast(String requirements)
+	{
+		Transport spell = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+			.destination(VARROCK).itemRequirements(requirements).build();
+		return new PathStep(VARROCK, false, 4, false, spell);
+	}
+
+	private static long castCount(RouteOption route)
+	{
+		return route.getMethods().stream().filter(m -> m.getType() == TransportType.TELEPORTATION_SPELL).count();
+	}
+
+	@Test
+	public void packedRingsAreLimitedToTheChargesInTheKnownBank() throws Exception
+	{
+		for (int charges : new int[]{1, 2})
+		{
+			live.setBankSnapshot(items(charges == 1 ? RING_ONE : RING_TWO));
+			List<RouteOption> page = loops(CASTLE_WARS, ARENA, OWNED_PREPARED);
+			assertTrue(page.get(0).isUsableNow());
+			assertTrue(page.stream().allMatch(route -> uses(route, "Ring of dueling") <= charges));
+			assertTrue(page.stream().anyMatch(route -> route.isOncePacked() && !route.isViaBank()
+				&& route.getRoundTripPickups().isEmpty() && uses(route, "Ring of dueling") == charges));
+		}
 	}
 
 	@Test

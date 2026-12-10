@@ -125,7 +125,7 @@ import static gps.transport.TransportType.*;
                 if (gen != generation.get()) return;
                 int limit = Math.max(1, Math.min(maxRoutes, MAX_ROUTES_CAP));
                 RouteOption usable = null;
-                if (mode == AlternativeRoutesMode.ALL_EVERYTHING && arrivalTolerance >= 0 && !targetsCopy.isEmpty()) {
+                if (mode.showsPlanningRoutes() && arrivalTolerance >= 0 && !targetsCopy.isEmpty()) {
                     if (canResume(start, targetsCopy, userExclusionsCopy, mode, limit, costMultiple, roundTrip)
                         && resumeState.arrivalTolerance == arrivalTolerance) {
                         usable = resumeState.recommendation;
@@ -258,35 +258,21 @@ import static gps.transport.TransportType.*;
     private Generation prepare(int gen, int start, Set<Integer> targets,
         Set<TeleportMethod> userExclusions, AlternativeRoutesMode mode, int limit, int costMultiple,
         boolean roundTrip, ResultListener listener) {
-        Set<Integer> rawTargets = new HashSet<>(targets);
         Set<Integer> ends = new HashSet<>(targets);
-        Map<String, Integer> chainTailCounts;
-        var timer = new GenTimer();
-        long wallStart = clock.getAsLong();
+        var g = new Generation(gen, start, ends, userExclusions, mode, limit, costMultiple, roundTrip, listener);
+        g.rawTargets = new HashSet<>(targets);
 
         // A widened re-request for the SAME query ("+ more routes": limit/multiple grew, nothing else
         // changed) CONTINUES the previous generation instead of starting over: the exclusion chain's
         // state is resumable, and widening only ever appends costlier routes. The already-found routes
         // go out in the very first update, so the panel never blanks while the extra ones compute.
         ResumeState prior = resumeState;
-        boolean resumed = canResume(start, rawTargets, userExclusions, mode, limit, costMultiple, roundTrip);
-
-        Set<TeleportMethod> excluded;
-        List<TeleportMethod> catalog;
-        Map<TeleportMethod, MethodAvailability> unavailable;
-        List<Transport> seedCandidates;
-        List<RouteOption> routes;
-        Set<String> seenSignatures;
-        // Remaining distance to the target of the first route's endpoint; -1 until known. For an
-        // unreachable exact target (e.g. an NPC tile) every route ends at the closest reachable area,
-        // so later routes are only accepted while they get equally close (small tolerance).
-        int bestRemaining;
+        g.resumed = canResume(start, g.rawTargets, userExclusions, mode, limit, costMultiple, roundTrip);
 
         // Water targets: synthesize the final sea legs (board at a nearby mooring, sail
         // straight out) so a pin on the ocean is a real destination. Set for EVERY branch —
         // the resumed path reuses the prior snapshot and previously lost the legs entirely,
         // leaving water pins to detour via whatever static landing the search could reach.
-        List<Transport> seaLegs = new ArrayList<>();
         // Wet = sailable terrain AND collision-blocked: stilt-deck tiles (the Pandemonium
         // dock) sit on water-family terrain but are walkable pier cells — functionally land.
         // Sea legs to those said "sail to the destination" where mooring + walking is the
@@ -304,45 +290,45 @@ import static gps.transport.TransportType.*;
             // A place's water tiles always; a category's only for a player already aboard.
             Set<Integer> wetTargets = SailingSea.waterPins(planningConfig.getMap(), ends, planningConfig.isOnSailingBoat());
             for (int target : wetTargets)
-                seaLegs.addAll(SailingSea.seaLegTransports(target, 6, planningConfig.gatedBoatMoorings()));
+                g.seaLegs.addAll(SailingSea.seaLegTransports(target, 6, planningConfig.gatedBoatMoorings()));
             // Player aboard: the start tile is sealed ocean with no walk edges — without legs
             // FROM it (disembark at nearby ports, or sail straight to a water pin), every search
             // dies on the start node and the whole generation reports unreachable. Gated on the
             // BOARDED varbit, not tile wateriness: stilt decks (the Pandemonium) are sailable
             // tiles a player stands on afoot, and offering "sail from here" there was wrong.
-            if (planningConfig.isOnSailingBoat()) seaLegs.addAll(SailingSea.aboardLegTransports(start, wetTargets));
-            planningConfig.setExtraTransports(seaLegs);
+            if (planningConfig.isOnSailingBoat()) g.seaLegs.addAll(SailingSea.aboardLegTransports(start, wetTargets));
+            planningConfig.setExtraTransports(g.seaLegs);
         };
 
-        if (resumed) {
+        if (g.resumed) {
             synthesizeSeaLegs.run();
             // No client-thread refresh: the cached routes were computed against the previous snapshot,
             // and mixing a fresh one into a continued chain would make the page inconsistent. A real
             // re-read happens on any non-widening regeneration (new target, Find routes, recompute).
             ends.clear();
             ends.addAll(prior.filteredEnds);
-            excluded = new HashSet<>(prior.excluded);
-            catalog = prior.catalog;
-            unavailable = prior.unavailable;
-            seedCandidates = prior.seedCandidates;
-            routes = new ArrayList<>(prior.routes);
-            seenSignatures = new HashSet<>(prior.seenSignatures);
-            chainTailCounts = new HashMap<>(prior.chainTailCounts);
-            bestRemaining = prior.bestRemaining;
+            g.excluded = new HashSet<>(prior.excluded);
+            g.catalog = prior.catalog;
+            g.unavailable = prior.unavailable;
+            g.seedCandidates = prior.seedCandidates;
+            g.routes.addAll(prior.routes);
+            g.seenSignatures.addAll(prior.seenSignatures);
+            g.chainTailCounts.putAll(prior.chainTailCounts);
+            g.bestRemaining = prior.bestRemaining;
             // First update: the routes the user is already looking at, unchanged.
-            emit(gen, listener, new ArrayList<>(routes), catalog, unavailable, false);
+            g.publishOneWays();
             log.debug("[alt-routes] resuming: {} route(s), limit {} -> {}, multiple {} -> {}",
-                routes.size(), prior.limit, limit, prior.costMultiple, costMultiple);
+                g.routes.size(), prior.limit, limit, prior.costMultiple, costMultiple);
         }
         else {
             resumeState = null;
-            excluded = new HashSet<>(userExclusions);
+            g.excluded = new HashSet<>(userExclusions);
             // Single client-thread pass per generation, with NO exclusions: snapshots the game state and
             // builds the full availability (the complete method catalog, and the base lists that per-search
             // availability is rebuilt from off-thread), and drops targets the avoid-wilderness setting forbids.
             long clientStart = System.nanoTime();
             boolean refreshed = refreshOnClientThread(planningConfig, Collections.emptySet(), ends, mode, roundTrip);
-            timer.clientNanos += System.nanoTime() - clientStart;
+            g.timer.clientNanos += System.nanoTime() - clientStart;
             if (!refreshed) {
                 emit(gen, listener, List.of(), List.of(), Map.of(), true);
                 return null;
@@ -354,31 +340,27 @@ import static gps.transport.TransportType.*;
             // are generated (that removal is WHY they appear), so a live-availability check
             // found nothing (capture 20260823-215617, on the first cut of this filter).
             hopBaselineTeleports = teleportHopBaseline(planningConfig, userExclusions);
-            catalog = new ArrayList<>(planningConfig.getMethodCatalog());
-            unavailable = notUsable(catalog);
+            g.catalog = new ArrayList<>(planningConfig.getMethodCatalog());
+            g.unavailable = notUsable(g.catalog);
             if (ends.isEmpty()) {
-                emit(gen, listener, List.of(), catalog, unavailable, true);
+                g.publish(List.of(), true);
                 return null;
             }
-            routes = new ArrayList<>();
-            seenSignatures = new HashSet<>();
-            chainTailCounts = new HashMap<>();
-            bestRemaining = -1;
             // Show the catalog right away while the routes are still computing.
-            emit(gen, listener, List.of(), catalog, unavailable, false);
+            g.publish(List.of(), false);
 
             log.debug("[alt-routes] searching: start={}, target={}, mode={}, usableTeleports={}, catalog={}",
                 WorldPointUtil.unpackWorldPoint(start),
                 WorldPointUtil.unpackWorldPoint(ends.iterator().next()),
-                mode, planningConfig.getUsableTeleports(false).length, catalog.size());
+                mode, planningConfig.getUsableTeleports(false).length, g.catalog.size());
 
             // Snapshot the global-teleport candidates now, while availability reflects no exclusions; used
             // to seed extra routes if the exclusion loop dries up before the limit.
-            seedCandidates = new ArrayList<>(Arrays.asList(
+            g.seedCandidates = new ArrayList<>(Arrays.asList(
                 planningConfig.getUsableTeleports(mode == AlternativeRoutesMode.OWNED_WITH_BANK)));
             // Abandonment forbidden: teleport-FIRST seeds would cast from the helm — the
             // search itself blocks that (teleportsBlockedAt), so the seeds are dead weight.
-            if (planningConfig.teleportsBlockedAt(start)) seedCandidates.clear();
+            if (planningConfig.teleportsBlockedAt(start)) g.seedCandidates.clear();
             // Aboard: EVERY disembark port gets its own seeded search — nearest first. With
             // abandonment forbidden this is the whole diversity engine (teleport-first seeds
             // are barred, and one port seed + chains produced exactly one route in the
@@ -386,37 +368,20 @@ import static gps.transport.TransportType.*;
             // properly" options ride alongside the teleport routes.
             if (planningConfig.isOnSailingBoat()) {
                 List<Transport> ports = new ArrayList<>();
-                for (var leg : seaLegs) {
+                for (var leg : g.seaLegs) {
                     if (leg.getOrigin() == start && leg.getDisplayInfo() != null && leg.getDisplayInfo().startsWith("Disembark"))
                         ports.add(leg);
                 }
                 ports.sort(Comparator.comparingInt(Transport::getDuration));
-                for (int i = 0; i < ports.size(); i++)
-                    seedCandidates.add(Math.min(i, seedCandidates.size()), ports.get(i));
+                g.seedCandidates.addAll(0, ports);
             }
         }
 
-        var g = new Generation(gen, start, ends, userExclusions, mode, limit, costMultiple, roundTrip,
-            listener, timer, catalog, unavailable, seedCandidates, routes, seenSignatures);
-        g.excluded = excluded;
-        g.chainTailCounts = chainTailCounts;
-        g.bestRemaining = bestRemaining;
-        g.seaLegs = seaLegs;
-        g.rawTargets = rawTargets;
-        g.resumed = resumed;
-        g.wallStart = wallStart;
         return g;
     }
 
     /** Builds (or reuses) the generation's distance field and its unreachable verdict. */
     private void buildField(Generation g) {
-        int start = g.start;
-        Set<Integer> ends = g.ends;
-        Set<TeleportMethod> userExclusions = g.userExclusions;
-        int costMultiple = g.costMultiple;
-        GenTimer timer = g.timer;
-        List<Transport> seaLegs = g.seaLegs;
-        Set<TeleportMethod> excluded = g.excluded;
         // Per-generation preprocessing: one multi-source reverse flood from the target set builds a
         // walking+transport distance field — the near-exact A* heuristic every search of this
         // generation shares (chain, walk, seeds). Compact target sets only; a map-wide nearest-X
@@ -430,24 +395,22 @@ import static gps.transport.TransportType.*;
         // previous chain's exclusions, and a field flooded over that smaller availability is not
         // a lower bound for the seed and tail searches, which run with the user exclusions alone
         // (a reverse flood over fewer transports can only overestimate).
-        planningConfig.rebuildAvailabilityWithExclusions(userExclusions);
-        boolean availabilityCurrent = excluded.equals(userExclusions);
+        planningConfig.rebuildAvailabilityWithExclusions(g.userExclusions);
+        g.availabilityCurrent = g.excluded.equals(g.userExclusions);
         long fieldStart = System.nanoTime();
         // The horizon matches the searches' sanity ceiling (2x the display band), so the fill region
         // past the band edge still gets exact heuristic guidance. Same inputs as the last
         // generation: the previous field is reused instead of flooded again (plan step N4).
-        var fieldKey = new FieldKey(planningConfig.getUsableFingerprint(), userExclusions, extrasFingerprint(seaLegs), ends, costMultiple);
-        boolean fieldReused = cachedField != null && fieldKey.sameInputs(cachedFieldKey, cachedField.horizon() == Integer.MAX_VALUE);
-        DistanceField field;
-        if (fieldReused) field = cachedField;
-        else {
-            field = DistanceField.buildIfCompact(planningConfig, ends, 2 * costMultiple);
-            cachedField = field;
-            cachedFieldKey = field != null ? fieldKey : null;
+        var fieldKey = new FieldKey(planningConfig.getUsableFingerprint(), new HashSet<>(g.userExclusions),
+            extrasFingerprint(g.seaLegs), new HashSet<>(g.ends), g.costMultiple);
+        lastFieldReused = cachedField != null && fieldKey.sameInputs(cachedFieldKey, cachedField.horizon() == Integer.MAX_VALUE);
+        if (!lastFieldReused) {
+            cachedField = DistanceField.buildIfCompact(planningConfig, g.ends, 2 * g.costMultiple);
+            cachedFieldKey = cachedField != null ? fieldKey : null;
         }
-        lastFieldReused = fieldReused;
+        DistanceField field = cachedField;
         g.field = field;
-        timer.fieldNanos = System.nanoTime() - fieldStart;
+        g.timer.fieldNanos = System.nanoTime() - fieldStart;
         // A complete reverse field that never reached the start, with no usable teleport landing
         // inside its flooded pocket, proves the target unreachable for EVERY search of this
         // generation (exclusions only shrink availability) - exactly the condition under which
@@ -459,20 +422,13 @@ import static gps.transport.TransportType.*;
         // runs over BOTH bank states (reverse transport index, teleport landings, blocked-landing
         // patch), so a route that needs a banked item is part of the proof (plan step N7; the
         // former "+ Bank" exclusion predated that and left bank mode with a one-route page).
-        boolean targetProvablyUnreachable = field != null && field.horizon() == Integer.MAX_VALUE
-            && field.distance(start) == DistanceField.UNREACHED && SearchHeuristic.buildWithField(planningConfig, field) != null
-            && SearchHeuristic.buildWithField(planningConfig, field, start) == null;
-        g.availabilityCurrent = availabilityCurrent;
-        g.targetProvablyUnreachable = targetProvablyUnreachable;
+        g.targetProvablyUnreachable = field != null && field.horizon() == Integer.MAX_VALUE
+            && field.distance(g.start) == DistanceField.UNREACHED && SearchHeuristic.buildWithField(planningConfig, field) != null
+            && SearchHeuristic.buildWithField(planningConfig, field, g.start) == null;
     }
 
     /** Starts the concurrent walk-only search (none for single-route pages or a sealed target). */
     private void startWalkSearch(Generation g) {
-        boolean resumed = g.resumed;
-        List<RouteOption> routes = g.routes;
-        int costMultiple = g.costMultiple;
-        int limit = g.limit;
-        boolean targetProvablyUnreachable = g.targetProvablyUnreachable;
         // Walk-only search, run concurrently on the seed pool (its own config copy — the chain
         // mutates planningConfig per iteration): its cost is a rigorous expansion cap for every
         // search that starts after it finishes (routes costlier than walking are never shown, so a
@@ -484,15 +440,14 @@ import static gps.transport.TransportType.*;
         // dropped to that route's cost band so the walk stops flooding the map when walking is
         // uncompetitive — which is most queries, since a teleport route usually wins.
         var walkCeiling = new AtomicInteger(Integer.MAX_VALUE);
-        if (resumed && !routes.isEmpty() && costMultiple > 0)
+        if (g.resumed && !g.routes.isEmpty() && g.costMultiple > 0)
             // The best route is already known, so the walk search starts pre-capped at the (widened)
             // sanity ceiling instead of waiting for the chain's in-loop drop (which only fires on the
             // FIRST route — already found on a resume).
-            walkCeiling.set((int) Math.min(Integer.MAX_VALUE, (long) routes.get(0).getTotalCost() * 2 * costMultiple));
-        Future<WalkResult> walkFuture = limit > 1 && !targetProvablyUnreachable
+            walkCeiling.set((int) Math.min(Integer.MAX_VALUE, (long) g.routes.get(0).getTotalCost() * 2 * g.costMultiple));
+        g.walkFuture = g.limit > 1 && !g.targetProvablyUnreachable
             ? seedExecutor.submit(() -> runWalkSearch(g, walkCeiling)) : null;
         g.walkCeiling = walkCeiling;
-        g.walkFuture = walkFuture;
     }
 
     /**
@@ -501,44 +456,25 @@ import static gps.transport.TransportType.*;
      * one mid-chain (nothing more is emitted for it).
      */
     private boolean runChain(Generation g) {
-        int start = g.start;
-        Set<Integer> ends = g.ends;
-        int limit = g.limit;
         int costMultiple = g.costMultiple;
         List<RouteOption> routes = g.routes;
-        Set<String> seenSignatures = g.seenSignatures;
         GenTimer timer = g.timer;
         Set<TeleportMethod> excluded = g.excluded;
         Map<String, Integer> chainTailCounts = g.chainTailCounts;
-        DistanceField field = g.field;
-        boolean targetProvablyUnreachable = g.targetProvablyUnreachable;
-        Future<WalkResult> walkFuture = g.walkFuture;
-        AtomicInteger walkCeiling = g.walkCeiling;
-        boolean availabilityCurrent = g.availabilityCurrent;
-        int bestRemaining = g.bestRemaining;
-        // Whether the cost cap (best * costMultiple, below the walk ceiling) held a route back — a
-        // search couldn't reach within the band. If so, "show more" (a higher multiple) can surface
-        // it. Set only for cost-cap truncations, not method exhaustion or the walk ceiling.
-        boolean cappedByCost = false;
-        // Set when the chain stops on its own terms (methods exhausted, a duplicate signature, a
-        // walk-only route, or the target drifting out of reach). If it stays false the loop simply ran
-        // out of route-count budget — the count was binding, so a higher limit can surface more.
-        boolean chainExhausted = false;
-
-        for (int i = routes.size(); i < limit; i++) {
+        for (int i = routes.size(); i < g.limit; i++) {
             if (g.stale()) return false;
-            if (chainBudgetNanos > 0 && !routes.isEmpty() && routes.get(0).isReached() && !targetProvablyUnreachable
+            if (chainBudgetNanos > 0 && !routes.isEmpty() && routes.get(0).isReached() && !g.targetProvablyUnreachable
                 && clock.getAsLong() - g.wallStart > chainBudgetNanos) {
                 // The chain is cut, not exhausted: the page can be continued. The walk search is
                 // bounded by the first route's ceiling: let it finish so the seeds keep its cap.
                 log.debug("[alt-routes] chain stopped at the {} ms budget after {} routes", chainBudgetNanos / 1_000_000, routes.size());
-                walkResult(walkFuture);
+                walkResult(g.walkFuture);
                 break;
             }
-            if (targetProvablyUnreachable && routes.size() >= UNREACHABLE_ESCAPE_ROUTES) {
+            if (g.targetProvablyUnreachable && routes.size() >= UNREACHABLE_ESCAPE_ROUTES) {
                 // The escape menu is full; every further search would flood the same world to
                 // the same verdict.
-                chainExhausted = true;
+                g.chainExhausted = true;
                 break;
             }
             // Rebuild availability for the current exclusion set — pure computation over the base lists
@@ -546,12 +482,12 @@ import static gps.transport.TransportType.*;
             long rebuildStart = System.nanoTime();
             // The pre-field rebuild covered the first iteration's exclusion set; later
             // iterations rebuild because the chain grows the set between them.
-            if (!availabilityCurrent) planningConfig.rebuildAvailabilityWithExclusions(excluded);
-            availabilityCurrent = false;
-            timer.rebuildNanos += System.nanoTime() - rebuildStart;
+            if (!g.availabilityCurrent) planningConfig.rebuildAvailabilityWithExclusions(excluded);
+            g.availabilityCurrent = false;
+            timer.recordRebuild(rebuildStart, System.nanoTime());
 
             long searchStart = System.nanoTime();
-            int walkCap = capOf(walkFuture);
+            int walkCap = capOf(g.walkFuture);
             // Searches run under the hard sanity ceiling (twice the display band): the band itself is
             // no longer a hard cut — past it the page keeps FILLING while each next route stays within
             // a modest gap of the acceptance region (see the accept check below), so the first page
@@ -564,20 +500,15 @@ import static gps.transport.TransportType.*;
             // with them the field floor — excluding the good teleports raises it, so the heuristic
             // gets stronger exactly when the searches get expensive. Null field (map-wide target
             // sets) means uninformed, which those cheap searches don't need anyway.
-            SearchHeuristic heuristic = SearchHeuristic.buildWithField(planningConfig, field, start);
-            var pathfinder = new Pathfinder(planningConfig, start, ends, chainCap, heuristic);
-            pathfinder.run();
-            long searchNanos = System.nanoTime() - searchStart;
-            timer.searchNanos += searchNanos;
-            timer.searches++;
-            record(timer, "chain#" + i, searchNanos, pathfinder, chainCap);
-            PathfinderResult result = pathfinder.getResult();
+            SearchHeuristic heuristic = SearchHeuristic.buildWithField(planningConfig, g.field, g.start);
+            var pathfinder = new Pathfinder(planningConfig, g.start, g.ends, chainCap, heuristic);
+            PathfinderResult result = runProfiled(timer, "chain#" + i, searchStart, pathfinder, chainCap, false);
             List<PathStep> path = (result != null) ? result.getPathSteps() : List.of();
             if (result == null || path.isEmpty()) {
                 log.debug("[alt-routes] search #{} produced no path: result={}, reason={}", i, result == null ? "null" : "empty",
                     result == null ? "n/a" : result.getTerminationReason());
-                cappedByCost |= costLimited;
-                chainExhausted = true;
+                g.cappedByCost |= costLimited;
+                g.chainExhausted = true;
                 break;
             }
 
@@ -587,15 +518,15 @@ import static gps.transport.TransportType.*;
             // route at cost 28 under a 27 band was shown once); with an unreachable target, routes
             // are accepted while they end about as close as the best approach. Either way the
             // route is beyond the band, and "more routes" reveals it by widening.
-            int remaining = reached ? 0 : remainingDistance(path, ends);
-            if (RouteAcceptance.tooFar(reached, remaining, bestRemaining)) {
+            int remaining = reached ? 0 : remainingDistance(path, g.ends);
+            if (RouteAcceptance.tooFar(reached, remaining, g.bestRemaining)) {
                 log.debug("[alt-routes] search #{} ends {} tiles from target (best {}); stopping with {} route(s)",
-                    i, remaining, bestRemaining, routes.size());
-                cappedByCost |= costLimited;
-                chainExhausted = true;
+                    i, remaining, g.bestRemaining, routes.size());
+                g.cappedByCost |= costLimited;
+                g.chainExhausted = true;
                 break;
             }
-            if (bestRemaining < 0) bestRemaining = remaining;
+            if (g.bestRemaining < 0) g.bestRemaining = remaining;
 
             // Hybrid band edge: routes inside the display band are always accepted; past it the page
             // keeps filling while the next cost stays within a modest gap of max(band, costliest
@@ -604,10 +535,10 @@ import static gps.transport.TransportType.*;
             // A minimum page overrides the cliff: one super-cheap route (a direct minigame teleport)
             // otherwise produced a single-entry page with no alternatives at all (user capture).
             int totalCost = result.getTotalCost();
-            if (RouteAcceptance.beyondBand(totalCost, routes, costMultiple, limit)) {
+            if (RouteAcceptance.beyondBand(totalCost, routes, costMultiple, g.limit)) {
                 // A route exists beyond what this page shows: "+" (a wider band) can reveal it.
-                cappedByCost = true;
-                chainExhausted = true;
+                g.cappedByCost = true;
+                g.chainExhausted = true;
                 break;
             }
 
@@ -617,7 +548,7 @@ import static gps.transport.TransportType.*;
             // A kept route nested inside this one (detour + same ending): skip it WITHOUT burning
             // its signature, and keep the chain moving by excluding its primary like any accepted
             // route — the next iteration can still find genuinely different endings.
-            if (RouteAcceptance.nestsAKeptRoute(methods, !scan.bankGated.isEmpty(), routes)) {
+            if (RouteAcceptance.nestsAKeptRoute(methods, scan.viaBank(), routes)) {
                 excluded.add(methods.get(0));
                 continue;
             }
@@ -627,15 +558,10 @@ import static gps.transport.TransportType.*;
             // one filtered variant per whistle site would eat the whole budget - the probe run
             // came back with 2 routes of 10). Excluding its primary keeps the chain moving to
             // genuinely different methods; the growing exclusion set bounds the extra turns.
-            if (RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, methods)) {
-                excluded.add(methods.get(0));
-                i--;
-                continue;
-            }
-            // Prefix twin of a saturated tail: same treatment as a hop variant. Counted over
-            // CHAIN acceptances only (resumable), so a widened resume replays the exact
-            // saturation sequence of a from-scratch run.
-            if (methods.size() >= 2 && chainTailCounts.getOrDefault(tailSignature(methods), 0) >= TAIL_DOMINANCE) {
+            // Saturated tails count chain acceptances only, so widening replays the same sequence.
+            String tail = tailSignature(methods);
+            if (RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, methods)
+                || (tail != null && chainTailCounts.getOrDefault(tail, 0) >= TAIL_DOMINANCE)) {
                 excluded.add(methods.get(0));
                 i--;
                 continue;
@@ -643,19 +569,19 @@ import static gps.transport.TransportType.*;
 
             // Distinct method-signature gate: if this route uses the same ordered methods as a previous
             // one, excluding more would only reshuffle, so stop.
-            if (!seenSignatures.add(signature(methods))) {
-                chainExhausted = true;
+            if (!g.seenSignatures.add(signature(methods))) {
+                g.chainExhausted = true;
                 break;
             }
             routes.add(scan.route(path, totalCost, reached));
-            if (methods.size() >= 2) chainTailCounts.merge(tailSignature(methods), 1, Integer::sum);
+            if (tail != null) chainTailCounts.merge(tail, 1, Integer::sum);
             // The chain's first route is the cheapest; drop the concurrent walk search's ceiling to the
             // search sanity ceiling (twice the display band). A walk costlier than that can never be
             // shown, so a walk to an unreachable/far target stops instead of flooding the map. Only when
             // route 0 actually reached — an unreachable-target run keeps the walk uncapped so it can be
             // the last resort.
             if (routes.size() == 1 && reached && costMultiple > 0)
-                walkCeiling.set((int) Math.min(Integer.MAX_VALUE, (long) totalCost * 2 * costMultiple));
+                g.walkCeiling.set((int) Math.min(Integer.MAX_VALUE, (long) totalCost * 2 * costMultiple));
             // Stream the route we just found so the panel shows it immediately. Round-trip mode
             // streams only the merged results — one-way costs would reorder once returns are added.
             g.publishOneWays();
@@ -665,8 +591,8 @@ import static gps.transport.TransportType.*;
             // sweep. Time-boxed rather than counted: the page holds whatever the search budget
             // affords, and "+" resumes with a fresh budget.
             if (!reached && searchBudgetExhausted(timer)) {
-                cappedByCost = true;
-                chainExhausted = true;
+                g.cappedByCost = true;
+                g.chainExhausted = true;
                 break;
             }
 
@@ -674,15 +600,11 @@ import static gps.transport.TransportType.*;
             if (primary == null) {
                 // Walk-only route: the exclusion strategy has nothing left to remove. Seeding below can
                 // still surface teleport routes that lost to walking on cost.
-                chainExhausted = true;
+                g.chainExhausted = true;
                 break;
             }
             excluded.add(primary);
         }
-        g.bestRemaining = bestRemaining;
-        g.availabilityCurrent = availabilityCurrent;
-        g.cappedByCost = cappedByCost;
-        g.chainExhausted = chainExhausted;
         return true;
     }
 
@@ -690,10 +612,7 @@ import static gps.transport.TransportType.*;
     private void fillPage(Generation g) {
         List<RouteOption> routes = g.routes;
         int costMultiple = g.costMultiple;
-        boolean targetProvablyUnreachable = g.targetProvablyUnreachable;
         Future<WalkResult> walkFuture = g.walkFuture;
-        boolean cappedByCost = g.cappedByCost;
-        boolean chainExhausted = g.chainExhausted;
         // Stop at the pure-walk option: once walking there is on the list, anything more expensive than
         // just walking isn't worth showing. Seeding only ever surfaces teleports that lost to walking on
         // cost (i.e. routes MORE expensive than walk-only), so skip it entirely when a walk-only route was
@@ -701,11 +620,11 @@ import static gps.transport.TransportType.*;
         // cheaper seed evicts the costliest route — the safety net for anything the chain missed must not
         // be silenced by a low route limit (the exact failure a user capture showed at limit 10).
         boolean hasWalkOnly = routes.stream().anyMatch(RouteOption::isWalkOnly);
-        if (!hasWalkOnly && !routes.isEmpty() && !targetProvablyUnreachable)
+        if (!hasWalkOnly && !routes.isEmpty() && !g.targetProvablyUnreachable)
             seedTeleportRoutes(g, RouteAcceptance.cappedByBestCost(capOf(walkFuture), routes, 2 * costMultiple));
         // Tail-diversity pass: when the page is dominated by one shared method TAIL, surface a
         // variant with a different middle. Runs after seeds so eviction sees the full page.
-        if (!g.stale() && !targetProvablyUnreachable)
+        if (!g.stale() && !g.targetProvablyUnreachable)
             diversifySharedTails(g, RouteAcceptance.cappedByBestCost(capOf(walkFuture), routes, 2 * costMultiple));
 
         // More routes are worth polling for when the count budget was the binding limit (the chain kept
@@ -713,21 +632,17 @@ import static gps.transport.TransportType.*;
         // latter only while it sat below the walk ceiling, since once it reaches walking there's nothing
         // cheaper-than-walk left to reveal.
         int moreWalkCap = capOf(walkFuture);
-        boolean costHeldBack = cappedByCost && RouteAcceptance.cappedByBestCost(moreWalkCap, routes, costMultiple) < moreWalkCap;
-        lastGenerationMoreLikely = !chainExhausted || costHeldBack;
+        boolean costHeldBack = g.cappedByCost && RouteAcceptance.cappedByBestCost(moreWalkCap, routes, costMultiple) < moreWalkCap;
+        lastGenerationMoreLikely = !g.chainExhausted || costHeldBack;
     }
 
     /** The walk-only and keep-sailing baselines, the final ordering, and the cut at walking. */
     private void appendBaselines(Generation g) {
         List<RouteOption> routes = g.routes;
-        int limit = g.limit;
-        Set<String> seenSignatures = g.seenSignatures;
-        int bestRemaining = g.bestRemaining;
-        Future<WalkResult> walkFuture = g.walkFuture;
         // The walk-only route from the concurrent search is the last resort: append it when the
         // chain didn't derive it (signature dedup skips it when it did), under the same closeness
         // guard as every other route. Blocking here is fine — the generation is finishing anyway.
-        WalkResult walk = walkResult(walkFuture);
+        WalkResult walk = walkResult(g.walkFuture);
         // Ties lose to walking: a method route costing the same as (or more than) plain walking
         // isn't worth a slot. The searches race the concurrent walk search, and now that they're
         // heuristic-directed they can finish before its cap exists — under f-ordering an
@@ -741,38 +656,13 @@ import static gps.transport.TransportType.*;
             boolean sailWalk = walk.route.isPureSail();
             routes.removeIf(r -> !r.isWalkOnly() && r.getTotalCost() >= walkCost
                 && !(sailWalk && r.isPureSail() && r.getTotalCost() == walkCost));
+            // Even a full page keeps the walk baseline when it reaches as close as the other routes.
+            if (g.bestRemaining < 0 || walk.remaining <= g.bestRemaining + RouteAcceptance.CLOSEST_DISTANCE_TOLERANCE)
+                addBaseline(g, walk.route);
         }
-        // Always surface walking as the baseline option (when the target is reachable on foot and the
-        // chain didn't already derive it), even at the route limit — the player should always see
-        // "…or just walk N tiles" as a complete-picture fallback, whatever teleports were found.
-        if (walk != null && walk.cap != Integer.MAX_VALUE
-            && (bestRemaining < 0 || walk.remaining <= bestRemaining + RouteAcceptance.CLOSEST_DISTANCE_TOLERANCE)
-            && seenSignatures.add(signature(walk.route.getMethods()))) {
-            routes.add(walk.route);
-            // Keep it within the limit by dropping the costliest teleport route it displaces. Never
-            // the baseline itself: at the helm it is a pure-sail route (not walk-only), and with a
-            // full page of port-first routes it was the costliest unprotected entry, so the page
-            // evicted the very route this block exists to surface (plan step N10).
-            while (routes.size() > limit) {
-                int drop = RouteAcceptance.evictionIndex(routes, -1, r -> r != walk.route && !r.isWalkOnly());
-                if (drop < 0) break;
-                routes.remove(drop);
-            }
-        }
-
-        // The keep-sailing baseline joins the page when aboard and no pure-sail route survived
-        // the band: signature-deduped, evicting the costliest teleport chain when full - the
-        // walk baseline's exact shape. The plugin ranks it first at the helm.
+        // At the helm, also keep the cheapest pure-sail continuation if the band removed it.
         RouteOption sailBaseline = g.bestSail.get();
-        if (sailBaseline != null && routes.stream().noneMatch(RouteOption::isPureSail)
-            && seenSignatures.add(signature(sailBaseline.getMethods()))) {
-            routes.add(sailBaseline);
-            while (routes.size() > limit) {
-                int drop = RouteAcceptance.evictionIndex(routes, -1, r -> !r.isWalkOnly() && !r.isPureSail());
-                if (drop < 0) break;
-                routes.remove(drop);
-            }
-        }
+        if (sailBaseline != null && routes.stream().noneMatch(RouteOption::isPureSail)) addBaseline(g, sailBaseline);
 
         routes.sort(Comparator.comparingInt(RouteOption::getTotalCost));
         // Drop anything after the pure-walk option (belt-and-braces alongside the skipped seeding above).
@@ -781,6 +671,17 @@ import static gps.transport.TransportType.*;
                 routes.subList(i + 1, routes.size()).clear();
                 break;
             }
+        }
+    }
+
+    /** Make room on a full page without evicting the baseline itself or the walking option. */
+    private void addBaseline(Generation g, RouteOption baseline) {
+        if (!g.seenSignatures.add(signature(baseline.getMethods()))) return;
+        g.routes.add(baseline);
+        while (g.routes.size() > g.limit) {
+            int drop = RouteAcceptance.evictionIndex(g.routes, -1, r -> r != baseline && !r.isWalkOnly());
+            if (drop < 0) break;
+            g.routes.remove(drop);
         }
     }
 
@@ -897,20 +798,12 @@ import static gps.transport.TransportType.*;
     /** Whether the last generation reused the previous generation's distance field. */
     boolean lastFieldReused() { return lastFieldReused; }
 
-    private static final class FieldKey {
+    @RequiredArgsConstructor private static final class FieldKey {
         private final long usableFingerprint;
         private final Set<TeleportMethod> userExclusions;
         private final long extrasFingerprint;
         private final Set<Integer> ends;
         private final int costMultiple;
-
-        FieldKey(long usableFingerprint, Set<TeleportMethod> userExclusions, long extrasFingerprint, Set<Integer> ends, int costMultiple) {
-            this.usableFingerprint = usableFingerprint;
-            this.userExclusions = new HashSet<>(userExclusions);
-            this.extrasFingerprint = extrasFingerprint;
-            this.ends = new HashSet<>(ends);
-            this.costMultiple = costMultiple;
-        }
 
         /** Same inputs; a complete field (horizon at MAX) serves any cost multiple. */
         boolean sameInputs(FieldKey cached, boolean cachedComplete) {
@@ -946,6 +839,8 @@ import static gps.transport.TransportType.*;
         private long fieldNanos;
         private int searches;
         private final List<SearchRecord> records = new ArrayList<>();
+
+        synchronized void recordRebuild(long start, long end) { rebuildNanos += end - start; }
     }
 
     /**
@@ -964,24 +859,24 @@ import static gps.transport.TransportType.*;
         final int costMultiple;
         final boolean roundTrip;
         final ResultListener listener;
-        final GenTimer timer;
-        final List<TeleportMethod> catalog;
-        final Map<TeleportMethod, MethodAvailability> unavailable;
-        final List<Transport> seedCandidates;
-        final List<RouteOption> routes;
-        final Set<String> seenSignatures;
+        final GenTimer timer = new GenTimer();
+        List<TeleportMethod> catalog;
+        Map<TeleportMethod, MethodAvailability> unavailable;
+        List<Transport> seedCandidates;
+        final List<RouteOption> routes = new ArrayList<>();
+        final Set<String> seenSignatures = new HashSet<>();
         // State written by one phase and read by the next (generation thread only).
         /** The chain's exclusion set: the user's, grown by one primary per accepted route. */
         Set<TeleportMethod> excluded;
         /** Chain acceptances per shared tail, for the saturation filter (resumable). */
-        Map<String, Integer> chainTailCounts;
+        final Map<String, Integer> chainTailCounts = new HashMap<>();
         /** The synthesized sea legs of this generation (water pins, the helm). */
-        List<Transport> seaLegs;
+        final List<Transport> seaLegs = new ArrayList<>();
         /** The caller's targets before wilderness filtering (the resume key). */
         Set<Integer> rawTargets;
         /** Whether this generation continues a previous one ("+ more routes"). */
         boolean resumed;
-        long wallStart;
+        final long wallStart = clock.getAsLong();
         /** Whether the availability already matches {@link #excluded} for the chain's first search. */
         boolean availabilityCurrent;
         /** A complete field that never reached the start: every search would find nothing. */
@@ -1030,8 +925,10 @@ import static gps.transport.TransportType.*;
 
     }
 
-    /** Appends one search's profile to the generation's records (seed workers call concurrently). */
-    private static void record(GenTimer timer, String label, long searchNanos, Pathfinder pathfinder, int cap) {
+    /** Timing starts before building the heuristic. Worker and generation searches share one set of counters. */
+    private static PathfinderResult runProfiled(GenTimer timer, String label, long start, Pathfinder pathfinder, int cap, boolean banked) {
+        pathfinder.run(banked);
+        long searchNanos = System.nanoTime() - start;
         PathfinderResult result = pathfinder.getResult();
         Pathfinder.PathfinderStats stats = pathfinder.getStats();
         List<PathStep> path = result != null ? result.getPathSteps() : null;
@@ -1043,20 +940,20 @@ import static gps.transport.TransportType.*;
             cap != Integer.MAX_VALUE,
             pathfinder.isAstar());
         synchronized (timer) {
+            timer.searchNanos += searchNanos;
+            timer.searches++;
             timer.records.add(searchRecord);
         }
+        return result;
     }
 
     /**
      * The last completed generation's per-search profiles, slowest first. Empty before the first
      * generation. For the benchmark report.
      */
-    List<SearchRecord> getLastSearchRecords() {
-        List<SearchRecord> records = lastSearchRecords;
-        return records == null ? List.of() : records;
-    }
+    List<SearchRecord> getLastSearchRecords() { return lastSearchRecords; }
 
-    private volatile List<SearchRecord> lastSearchRecords;
+    private volatile List<SearchRecord> lastSearchRecords = List.of();
 
     /** Why the last generation's routes all stop short of the target (plan step N12). */
     public enum UnreachableCause {
@@ -1102,19 +999,9 @@ import static gps.transport.TransportType.*;
      * signature, walk-only results, or endpoints meaningfully further than the best route are skipped.
      */
     private void seedTeleportRoutes(Generation g, int costCap) {
-        int start = g.start;
-        Set<Integer> ends = g.ends;
-        Set<TeleportMethod> userExclusions = g.userExclusions;
-        AlternativeRoutesMode mode = g.mode;
         int limit = g.limit;
-        int costMultiple = g.costMultiple;
         List<Transport> seedCandidates = g.seedCandidates;
         List<RouteOption> routes = g.routes;
-        Set<String> seenSignatures = g.seenSignatures;
-        int bestRemaining = g.bestRemaining;
-        DistanceField field = g.field;
-        GenTimer timer = g.timer;
-        AtomicReference<RouteOption> bestSail = g.bestSail;
         // Every global teleport is excluded from each seed search except the seed itself, so the
         // exclusion universe must span ALL candidates — including ones that don't get an attempt.
         Set<TeleportMethod> allSeedMethods = new HashSet<>();
@@ -1123,7 +1010,7 @@ import static gps.transport.TransportType.*;
         // A floor of attempts even when the chain filled every slot: the best-ranked seeds are the
         // safety net against a missed-cheap-route bug, and cost nearly nothing when they lose.
         int maxAttempts = Math.max(6, (limit - routes.size()) * 3);
-        List<Transport> attempts = rankSeedCandidates(seedCandidates, ends, userExclusions, maxAttempts);
+        List<Transport> attempts = rankSeedCandidates(seedCandidates, g.ends, g.userExclusions, maxAttempts);
         String nearestPortInfo = null;
         // Aboard, the closest-port disembark is ALWAYS attempted: cheap teleports outrank
         // every port seed and the ranking silently dropped them all (field capture 225140 —
@@ -1197,20 +1084,20 @@ import static gps.transport.TransportType.*;
                 // while cheap disembark-teleport chains fill the page (capture 20260829-204334),
                 // leaving a sailor mid-task with no sea route at all.
                 if (planningConfig.isOnSailingBoat() && seedResult.reached && isPureSail(seedResult.scan.methods)) {
-                    RouteOption prior = bestSail.get();
+                    RouteOption prior = g.bestSail.get();
                     if (prior == null || seedResult.totalCost < prior.getTotalCost()) {
-                        bestSail.set(seedResult.scan.route(seedResult.path, seedResult.totalCost, seedResult.reached));
+                        g.bestSail.set(seedResult.scan.route(seedResult.path, seedResult.totalCost, seedResult.reached));
                     }
                 }
-                if (!portPromise && RouteAcceptance.beyondBand(seedResult.totalCost, routes, costMultiple)) continue;
+                if (!portPromise && RouteAcceptance.beyondBand(seedResult.totalCost, routes, g.costMultiple)) continue;
                 // The port promise IS a detour with the same ending (Disembark + the teleport
                 // the bare route uses) — the nesting filter would always drop it.
                 if (!portPromise && RouteAcceptance.nestsAKeptRoute(seedResult.scan.methods,
-                    !seedResult.scan.bankGated.isEmpty(), routes)) {
+                    seedResult.scan.viaBank(), routes)) {
                     continue;
                 }
                 if (RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, seedResult.scan.methods)) continue;
-                if (!seenSignatures.add(signature(seedResult.scan.methods))) continue;
+                if (!g.seenSignatures.add(signature(seedResult.scan.methods))) continue;
                 // A full list doesn't end the pass: a strictly cheaper seed evicts the costliest
                 // teleport route — the seeds are the safety net for anything the chain missed.
                 if (routes.size() >= limit) {
@@ -1262,20 +1149,14 @@ import static gps.transport.TransportType.*;
         List<Transport> ranked = new ArrayList<>(seedCandidates);
         // Long arithmetic: a cross-plane landing has straight-line distance Integer.MAX_VALUE, which
         // must rank last rather than overflow into ranking first.
-        var targetArray = new int[targets.size()];
-        int t = 0;
-        for (int target : targets) targetArray[t++] = target;
+        int[] targetArray = targets.stream().mapToInt(Integer::intValue).toArray();
         ranked.sort(Comparator.comparingLong(candidate -> (long) CostUnits.fromTicks(candidate.getDuration())
                 + distanceToNearest(candidate.getDestination(), targetArray)));
-        Map<Integer, Transport> byDestination = new LinkedHashMap<>();
+        Set<Integer> destinations = new HashSet<>();
+        List<Transport> attempts = new ArrayList<>();
         for (var transport : ranked) {
-            if (userExclusions.contains(transport.method())) continue;
-            byDestination.putIfAbsent(transport.getDestination(), transport);
-        }
-        List<Transport> attempts = new ArrayList<>(Math.max(0, Math.min(maxAttempts, byDestination.size())));
-        for (var seed : byDestination.values()) {
             if (attempts.size() >= maxAttempts) break;
-            attempts.add(seed);
+            if (!userExclusions.contains(transport.method()) && destinations.add(transport.getDestination())) attempts.add(transport);
         }
         return attempts;
     }
@@ -1310,16 +1191,7 @@ import static gps.transport.TransportType.*;
      * the costliest member of the dominant family when the page is full.
      */
     private void diversifySharedTails(Generation g, int costCap) {
-        int start = g.start;
-        Set<Integer> ends = g.ends;
-        Set<TeleportMethod> userExclusions = g.userExclusions;
-        int limit = g.limit;
-        int costMultiple = g.costMultiple;
         List<RouteOption> routes = g.routes;
-        Set<String> seenSignatures = g.seenSignatures;
-        int bestRemaining = g.bestRemaining;
-        DistanceField field = g.field;
-        GenTimer timer = g.timer;
         // The dominant tail among the kept routes.
         Map<String, List<RouteOption>> byTail = new LinkedHashMap<>();
         for (var route : routes) {
@@ -1341,40 +1213,26 @@ import static gps.transport.TransportType.*;
         int searches = 0;
         for (var shared : sharedTail) {
             if (searches >= TAIL_DIVERSITY_SEARCHES || g.stale()) break;
-            if (userExclusions.contains(shared)) continue;
+            if (g.userExclusions.contains(shared)) continue;
             searches++;
             PathfinderConfig config = planningConfig.copyForParallelSearch();
-            Set<TeleportMethod> exclusions = new HashSet<>(userExclusions);
+            Set<TeleportMethod> exclusions = new HashSet<>(g.userExclusions);
             exclusions.add(shared);
-            long rebuildStart = System.nanoTime();
-            config.rebuildAvailabilityWithExclusions(exclusions);
-            long searchStart = System.nanoTime();
-            SearchHeuristic heuristic = SearchHeuristic.buildWithField(config, field, start);
-            var pathfinder = new Pathfinder(config, start, ends, costCap, heuristic);
-            pathfinder.run();
-            long searchEnd = System.nanoTime();
-            synchronized (timer) {
-                timer.rebuildNanos += searchStart - rebuildStart;
-                timer.searchNanos += searchEnd - searchStart;
-                timer.searches++;
-            }
-            record(timer, "tail:" + shared.label(), searchEnd - searchStart, pathfinder, costCap);
-
-            PathfinderResult result = pathfinder.getResult();
-            List<PathStep> path = (result != null) ? result.getPathSteps() : List.of();
-            if (result == null || path.isEmpty()) continue;
+            PathfinderResult result = searchAlternative(g, config, exclusions, costCap, null, "tail:" + shared.label());
+            if (result == null || result.getPathSteps().isEmpty()) continue;
+            List<PathStep> path = result.getPathSteps();
             boolean reached = result.isReached();
-            int remaining = reached ? 0 : remainingDistance(path, ends);
-            if (RouteAcceptance.tooFar(reached, remaining, bestRemaining)) continue;
+            int remaining = reached ? 0 : remainingDistance(path, g.ends);
+            if (RouteAcceptance.tooFar(reached, remaining, g.bestRemaining)) continue;
             int totalCost = result.getTotalCost();
-            if (RouteAcceptance.beyondBand(totalCost, routes, costMultiple)) continue;
+            if (RouteAcceptance.beyondBand(totalCost, routes, g.costMultiple)) continue;
             MethodScan scan = scanMethods(config, path);
-            if (scan.methods.isEmpty() || RouteAcceptance.nestsAKeptRoute(scan.methods, !scan.bankGated.isEmpty(), routes)
+            if (scan.methods.isEmpty() || RouteAcceptance.nestsAKeptRoute(scan.methods, scan.viaBank(), routes)
                 || RouteAcceptance.hasRedundantTeleportHop(hopBaselineTeleports, scan.methods)
-                || !seenSignatures.add(signature(scan.methods))) {
+                || !g.seenSignatures.add(signature(scan.methods))) {
                 continue;
             }
-            if (routes.size() >= limit) {
+            if (routes.size() >= g.limit) {
                 // The whole point: the slot comes out of the over-represented family.
                 String familyTail = dominantTail;
                 int evict = RouteAcceptance.evictionIndex(routes, -1,
@@ -1387,18 +1245,26 @@ import static gps.transport.TransportType.*;
         }
     }
 
+    /** Run and profile one search on a worker's config after applying that alternative's exclusions. */
+    private PathfinderResult searchAlternative(Generation g, PathfinderConfig config, Set<TeleportMethod> exclusions,
+        int costCap, IntSupplier dynamicCap, String label) {
+        long rebuildStart = System.nanoTime();
+        config.rebuildAvailabilityWithExclusions(exclusions);
+        long searchStart = System.nanoTime();
+        SearchHeuristic heuristic = SearchHeuristic.buildWithField(config, g.field, g.start);
+        var pathfinder = new Pathfinder(config, g.start, g.ends, costCap, heuristic);
+        pathfinder.setDynamicCostCap(dynamicCap);
+        g.timer.recordRebuild(rebuildStart, searchStart);
+        return runProfiled(g.timer, label, searchStart, pathfinder, costCap, false);
+    }
+
     private SeedResult runSeedSearch(Generation g, AtomicBoolean stop, Set<TeleportMethod> allSeedMethods,
         Transport seed, boolean portPromiseSeed, int costCap, Queue<PathfinderConfig> configPool) {
-        int start = g.start;
-        Set<Integer> ends = g.ends;
-        Set<TeleportMethod> userExclusions = g.userExclusions;
         int bestRemaining = g.bestRemaining;
-        DistanceField field = g.field;
-        GenTimer timer = g.timer;
         if (g.stale() || stop.get()) return null;
         // Unreached-target seeds are uninformed sweeps too — same budget as the chain, checked as
         // each queued seed comes up so a long tail of pending seeds drains cheaply.
-        if (bestRemaining > 0 && searchBudgetExhausted(timer)) return null;
+        if (bestRemaining > 0 && searchBudgetExhausted(g.timer)) return null;
         PathfinderConfig config = configPool.poll();
         if (config == null)
             // Should not happen (pool size == max concurrency), but never block on it.
@@ -1407,7 +1273,7 @@ import static gps.transport.TransportType.*;
             // Exclude every other global teleport so the search is forced onto (at most) this one.
             Set<TeleportMethod> seedExclusions = new HashSet<>(allSeedMethods);
             seedExclusions.remove(seed.method());
-            seedExclusions.addAll(userExclusions);
+            seedExclusions.addAll(g.userExclusions);
             // The port-promise seed forces its port by excluding only the OTHER sailing
             // seeds; teleports stay usable but position-gated off the water start, so the
             // route is 'Disembark at the nearest port, then the best of everything'.
@@ -1419,30 +1285,14 @@ import static gps.transport.TransportType.*;
                     if (!method.getType().isTeleport()) effectiveExclusions.add(method);
                 }
             }
-            long rebuildStart = System.nanoTime();
-            config.rebuildAvailabilityWithExclusions(effectiveExclusions);
-            long searchStart = System.nanoTime();
-            // Seed searches exclude every other global teleport, so the floor comes from the seed
-            // itself and the search's own optimal route uses it — strongly directed by
-            // construction, and the walk-cost cap bounds any residue.
-            SearchHeuristic heuristic = SearchHeuristic.buildWithField(config, field, start);
-            var pathfinder = new Pathfinder(config, start, ends, costCap, heuristic);
-            pathfinder.run();
-            long searchEnd = System.nanoTime();
-            synchronized (timer) {
-                timer.rebuildNanos += searchStart - rebuildStart;
-                timer.searchNanos += searchEnd - searchStart;
-                timer.searches++;
-            }
             String seedLabel = seed.getDisplayInfo() != null && !seed.getDisplayInfo().isEmpty() ? seed.getDisplayInfo()
                 : WorldPointUtil.unpackWorldX(seed.getDestination()) + "," + WorldPointUtil.unpackWorldY(seed.getDestination());
-            record(timer, "seed:" + seedLabel, searchEnd - searchStart, pathfinder, costCap);
-
-            PathfinderResult result = pathfinder.getResult();
-            List<PathStep> path = (result != null) ? result.getPathSteps() : List.of();
-            if (result == null || path.isEmpty()) return null;
+            // With other global teleports excluded, the seed supplies the heuristic's floor.
+            PathfinderResult result = searchAlternative(g, config, effectiveExclusions, costCap, null, "seed:" + seedLabel);
+            if (result == null || result.getPathSteps().isEmpty()) return null;
+            List<PathStep> path = result.getPathSteps();
             boolean reached = result.isReached();
-            int remaining = reached ? 0 : remainingDistance(path, ends);
+            int remaining = reached ? 0 : remainingDistance(path, g.ends);
             if (RouteAcceptance.tooFar(reached, remaining, bestRemaining)) return null;
             MethodScan scan = scanMethods(config, path);
             if (scan.methods.isEmpty())
@@ -1463,36 +1313,14 @@ import static gps.transport.TransportType.*;
      * searches, on its own config copy.
      */
     private WalkResult runWalkSearch(Generation g, AtomicInteger walkCeiling) {
-        int start = g.start;
-        Set<Integer> ends = g.ends;
-        Set<TeleportMethod> userExclusions = g.userExclusions;
-        List<TeleportMethod> catalog = g.catalog;
-        DistanceField field = g.field;
-        GenTimer timer = g.timer;
         if (g.stale()) return null;
         PathfinderConfig config = planningConfig.copyForParallelSearch();
-        Set<TeleportMethod> walkExclusions = new HashSet<>(catalog);
-        walkExclusions.addAll(userExclusions);
-        long rebuildStart = System.nanoTime();
-        config.rebuildAvailabilityWithExclusions(walkExclusions);
-        long searchStart = System.nanoTime();
-        // With every method excluded the floor is effectively unbounded, so h is the raw field —
-        // the walk search (the biggest disc of the generation) collapses to a corridor.
-        SearchHeuristic heuristic = SearchHeuristic.buildWithField(config, field, start);
-        var pathfinder = new Pathfinder(config, start, ends, Integer.MAX_VALUE, heuristic);
-        pathfinder.setDynamicCostCap(walkCeiling::get);
-        pathfinder.run();
-        long searchEnd = System.nanoTime();
-        synchronized (timer) {
-            timer.rebuildNanos += searchStart - rebuildStart;
-            timer.searchNanos += searchEnd - searchStart;
-            timer.searches++;
-        }
-        record(timer, "walk", searchEnd - searchStart, pathfinder, Integer.MAX_VALUE);
-
-        PathfinderResult result = pathfinder.getResult();
-        List<PathStep> path = (result != null) ? result.getPathSteps() : List.of();
-        if (result == null || path.isEmpty()) return null;
+        Set<TeleportMethod> walkExclusions = new HashSet<>(g.catalog);
+        walkExclusions.addAll(g.userExclusions);
+        // Excluding all methods makes the heuristic use the raw distance field.
+        PathfinderResult result = searchAlternative(g, config, walkExclusions, Integer.MAX_VALUE, walkCeiling::get, "walk");
+        if (result == null || result.getPathSteps().isEmpty()) return null;
+        List<PathStep> path = result.getPathSteps();
         MethodScan scan = scanMethods(config, path);
         if (!scan.methods.isEmpty()) {
             // Aboard, the catalog-wide exclusion leaves the SAILING legs untouched (sea legs are
@@ -1509,7 +1337,7 @@ import static gps.transport.TransportType.*;
         // Only a walk that actually reaches the target is a valid cost ceiling; a closest-tile
         // partial walk (island target) must not constrain teleport routes that can truly get there.
         int cap = reached ? result.getTotalCost() : Integer.MAX_VALUE;
-        return new WalkResult(route, cap, reached ? 0 : remainingDistance(path, ends));
+        return new WalkResult(route, cap, reached ? 0 : remainingDistance(path, g.ends));
     }
 
     /**
@@ -1529,7 +1357,7 @@ import static gps.transport.TransportType.*;
         // distance estimate must see the same restored set of usable transports.
         long rebuildStart = System.nanoTime();
         planningConfig.rebuildAvailabilityWithExclusions(userExclusions);
-        timer.rebuildNanos += System.nanoTime() - rebuildStart;
+        timer.recordRebuild(rebuildStart, System.nanoTime());
         long fieldStart = System.nanoTime();
         DistanceField returnField = DistanceField.buildIfCompact(planningConfig, home, 0);
         timer.fieldNanos += System.nanoTime() - fieldStart;
@@ -1550,25 +1378,18 @@ import static gps.transport.TransportType.*;
     private RouteOption completeRoundTrip(Generation g, RouteOption outward, Set<Integer> home, DistanceField field) {
         int endpoint = outward.getPath().get(outward.getPath().size() - 1).getPackedPosition();
         RoundTripItems remaining = g.mode.isOwned() ? new RoundTripItems(planningConfig.getRoundTripItems()) : null;
-        if (remaining != null && remaining.spend(outward.getPath()) != null) return null;
+        if (remaining != null && remaining.spend(outward.getPath(), planningConfig.isItemsPacked()) != null) return null;
         Set<TeleportMethod> exhausted = new HashSet<>();
         while (!g.stale()) {
             PathfinderConfig config = remaining == null ? planningConfig : planningConfig.forReturn(remaining, exhausted);
             long begin = System.nanoTime();
             var back = new Pathfinder(config, endpoint, home, Integer.MAX_VALUE, SearchHeuristic.buildWithField(config, field));
-            back.run(outward.isViaBank());
-            long elapsed = System.nanoTime() - begin;
-            synchronized (g.timer) {
-                g.timer.searchNanos += elapsed;
-                g.timer.searches++;
-            }
-            record(g.timer, "return:" + WorldPointUtil.unpackWorldX(endpoint) + "," + WorldPointUtil.unpackWorldY(endpoint),
-                elapsed, back, Integer.MAX_VALUE);
-            PathfinderResult result = back.getResult();
+            String label = "return:" + WorldPointUtil.unpackWorldX(endpoint) + "," + WorldPointUtil.unpackWorldY(endpoint);
+            PathfinderResult result = runProfiled(g.timer, label, begin, back, Integer.MAX_VALUE, outward.isViaBank());
             if (result == null || !result.isReached() || result.getPathSteps().isEmpty()) return null;
             List<PathStep> path = result.getPathSteps();
             RoundTripItems complete = remaining == null ? null : new RoundTripItems(remaining);
-            TeleportMethod missing = complete == null ? null : complete.spend(path);
+            TeleportMethod missing = complete == null ? null : complete.spend(path, config.isItemsPacked());
             if (missing != null) {
                 // Several hops can use the same item even within a single leg.
                 if (!exhausted.add(missing)) return null;
@@ -1584,7 +1405,7 @@ import static gps.transport.TransportType.*;
             if (complete != null) scan.bankGated.addAll(complete.getWithdrawals());
             RouteOption route = scan.route(loop,
                 outward.getTotalCost() + result.getTotalCost(), outward.isReached(), turn);
-            if (complete != null) route.setRoundTripPickups(complete.pickups());
+            if (complete != null && !config.isItemsPacked()) route.setRoundTripPickups(complete.pickups());
             return route;
         }
         return null;
@@ -1625,19 +1446,8 @@ import static gps.transport.TransportType.*;
     }
 
     private static int capOf(Future<WalkResult> walkFuture) {
-        if (walkFuture == null || !walkFuture.isDone()) return Integer.MAX_VALUE;
-        try {
-            WalkResult walk = walkFuture.get();
-            return walk == null ? Integer.MAX_VALUE : walk.cap;
-        }
-        catch (InterruptedException e) {
-            // Shutdown/cancellation: uncapped is always safe. (Hub rule: no Thread::interrupt.)
-            return Integer.MAX_VALUE;
-        }
-        catch (ExecutionException e) {
-            log.warn("Walk search failed", e);
-            return Integer.MAX_VALUE;
-        }
+        WalkResult walk = walkFuture != null && walkFuture.isDone() ? walkResult(walkFuture) : null;
+        return walk == null ? Integer.MAX_VALUE : walk.cap;
     }
 
     /** The finished walk search's result, waiting for it if needed (used once, at generation end). */
@@ -1704,7 +1514,8 @@ import static gps.transport.TransportType.*;
             try {
                 target.setPlanningMode(mode == AlternativeRoutesMode.ALL_EVERYTHING);
                 target.setBypassItemPossession(!mode.isOwned());
-                target.setConsiderBank(mode == AlternativeRoutesMode.OWNED_WITH_BANK);
+                target.setItemsPacked(mode == AlternativeRoutesMode.OWNED_PREPARED);
+                target.setConsiderBank(mode == AlternativeRoutesMode.OWNED_WITH_BANK || target.isItemsPacked());
                 target.setExcludedMethods(excludedSnapshot);
                 target.refresh();
                 if (roundTrip && mode.isOwned()) target.snapshotRoundTripItems();
@@ -1757,7 +1568,7 @@ import static gps.transport.TransportType.*;
             PathfinderConfig config = i <= turn ? outbound : returning;
             PathStep from = path.get(i - 1);
             PathStep to = path.get(i);
-            boolean bankVisited = from.isBankVisited() || to.isBankVisited();
+            boolean bankVisited = config.isItemsPacked() || from.isBankVisited() || to.isBankVisited();
             Transport edgeTransport = to.getTransport();
             boolean methodEdge = edgeTransport != null && (TeleportMethod.isMethodType(edgeTransport.getType()) || edgeTransport.getType() == SAILING);
             if (methodEdge) {
@@ -1784,7 +1595,7 @@ import static gps.transport.TransportType.*;
             rawCost += edgeCost;
             if (!methodEdge) legSteps += edgeCost;
         }
-        return new MethodScan(methods, methodEdges, methodDurations, bankGated, bankGatedTransports, rawCost, walkBefore, legSteps);
+        return new MethodScan(methods, methodEdges, methodDurations, bankGated, bankGatedTransports, rawCost, walkBefore, legSteps, outbound.isItemsPacked());
     }
 
     /**
@@ -1805,8 +1616,9 @@ import static gps.transport.TransportType.*;
     }
 
     private static boolean availableWithoutBank(PathfinderConfig config, int origin, Transport transport) {
-        Transport[] candidates = transport.getOrigin() == Transport.UNDEFINED_ORIGIN ? config.getUsableTeleports(false)
-            : config.getTransportsPacked(false).getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS);
+        TransportAvailability carried = config.getTransportAvailability(false);
+        Transport[] candidates = transport.getOrigin() == Transport.UNDEFINED_ORIGIN ? carried.getUsableTeleports()
+            : carried.getTransportsPacked().getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS);
         for (var candidate : candidates) if (candidate == transport) return true;
         return false;
     }
@@ -1827,14 +1639,19 @@ import static gps.transport.TransportType.*;
         // Tiles walked before each method (parallel to methods) and after the last one.
         private final List<Integer> walkBefore;
         private final int trailingWalk;
+        private final boolean packed;
+
+        boolean viaBank() { return !packed && !bankGated.isEmpty(); }
 
         RouteOption route(List<PathStep> path, int cost, boolean reached) {
             return route(path, cost, reached, -1);
         }
 
         RouteOption route(List<PathStep> path, int cost, boolean reached, int turnaround) {
-            return new RouteOption(withoutIdleBankFlip(path, this), methods, methodEdges, methodDurations, cost, rawCost,
-                reached, bankGated, bankGatedTransports, walkBefore, trailingWalk, turnaround);
+            RouteOption route = new RouteOption(withoutIdleBankFlip(path, this), methods, methodEdges, methodDurations, cost, rawCost,
+                reached, packed ? Set.of() : bankGated, packed ? List.of() : bankGatedTransports, walkBefore, trailingWalk, turnaround);
+            if (packed && (!bankGated.isEmpty() || !bankGatedTransports.isEmpty())) route.markOncePacked();
+            return route;
         }
 
     }

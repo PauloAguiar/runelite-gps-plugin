@@ -4,6 +4,7 @@ import gps.*;
 import java.util.*;
 
 import lombok.Getter;
+import lombok.Setter;
 import net.runelite.api.*;
 import net.runelite.api.gameval.*;
 import net.runelite.api.gameval.InventoryID;
@@ -303,7 +304,7 @@ import static gps.transport.TransportType.*;
 
     /** Captured alongside the owned-mode refresh, on the client thread. */
     public void snapshotRoundTripItems() {
-        roundTripItems = new RoundTripItems(BankPickupRequirements.collectPlayerItems(client), includeBankPath ? resolveBankItems() : null, this::varbitValue);
+        roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null);
     }
 
     public PathfinderConfig forReturn(RoundTripItems remaining, Set<TeleportMethod> exhausted) {
@@ -317,6 +318,7 @@ import static gps.transport.TransportType.*;
      * planning copy offers teleport items in the bank and routes through a bank to pick them up.
      */
     private boolean considerBank = false;
+    @Getter @Setter private boolean itemsPacked;
     /**
      * Teleport methods the user has switched off in the alternative-routes panel; excluded from the
      * next search so a different method is forced.
@@ -423,6 +425,7 @@ import static gps.transport.TransportType.*;
         copy.planningMode = planningMode;
         copy.bypassItemPossession = bypassItemPossession;
         copy.considerBank = considerBank;
+        copy.itemsPacked = itemsPacked;
         copy.excludedMethods = excludedMethods;
         // Boat-location state rides along: inner per-search copies never re-read varbits.
         copy.boatSeen = boatSeen;
@@ -577,11 +580,11 @@ import static gps.transport.TransportType.*;
     }
 
     public PrimitiveIntHashMap<Transport[]> getTransportsPacked(boolean bankVisited) {
-        return getTransportAvailability(bankVisited).getTransportsPacked();
+        return getTransportAvailability(bankVisited || itemsPacked).getTransportsPacked();
     }
 
     public Transport[] getUsableTeleports(boolean bankVisited) {
-        return getTransportAvailability(bankVisited).getUsableTeleports();
+        return getTransportAvailability(bankVisited || itemsPacked).getUsableTeleports();
     }
 
     /**
@@ -627,7 +630,7 @@ import static gps.transport.TransportType.*;
         return bankVisited ? transportAvailabilityWithBank : transportAvailabilityWithoutBank;
     }
 
-    public boolean isBankPathEnabled() { return includeBankPath; }
+    public boolean isBankPathEnabled() { return includeBankPath && !itemsPacked; }
 
     public boolean hasDestination(String destinationType) { return destinations.containsKey(destinationType); }
 
@@ -871,7 +874,7 @@ import static gps.transport.TransportType.*;
         // so the panel can show — and explain — the methods the player can't use right now in any mode.
         Map<TeleportMethod, MethodAvailability> catalog = planningCopy ? new LinkedHashMap<>() : null;
         Map<TeleportMethod, String> catalogDetail = planningCopy ? new HashMap<>() : null;
-        long fingerprint = 0;
+        long fingerprint = itemsPacked ? 1 : 0;
         for (int index = 0; index < allTransports.length; index++) {
             Transport transport = allTransports[index];
             for (var quest : transport.getQuests())

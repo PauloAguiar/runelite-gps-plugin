@@ -132,31 +132,38 @@ public class RoutePreferencesTest
 		assertEquals(direct, preferences.sorted(List.of(viaBank, direct)).get(0));
 	}
 
-	@Test
-	public void switchingRuneLiteProfilesRestoresEachChoiceWithoutSavingOverIt()
+	private void runClientThreadCallsInline()
 	{
 		doAnswer(call -> {
 			((Runnable) call.getArgument(0)).run();
 			return null;
 		}).when(clientThread).invoke(any(Runnable.class));
+	}
+
+	@Test
+	public void switchingRuneLiteProfilesRestoresEachChoiceWithoutSavingOverIt()
+	{
+		runClientThreadCallsInline();
 		when(configManager.getConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE))
-			.thenReturn(null, "ALL_EVERYTHING", "OWNED_INVENTORY");
+			.thenReturn(null, "OWNED_WITH_BANK", "OWNED_INVENTORY");
 		EventBus events = new EventBus();
 		events.register(plugin);
-		plugin.setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
-		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK,
-			AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_INVENTORY))
+		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_PREPARED,
+			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY))
 		{
 			events.post(new ProfileChanged());
 			assertEquals(expected, plugin.getRoutesMode());
 		}
-		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "ALL_EVERYTHING");
+		verify(configManager).setConfiguration(GROUP, ChoiceStore.CONFIG_KEY_MODE, "OWNED_WITH_BANK");
 		verify(configManager).setConfiguration(eq(GROUP), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
 	}
 
 	@Test
 	public void changingBankPreferenceKeepsTheFastestRecommendationAndManualPick()
 	{
+		runClientThreadCallsInline();
+		plugin.setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
 		plugin.clearConfigOverrides();
 		TeleportMethod tab = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Varrock tablet", 10);
 		RouteOption walk = route(100);

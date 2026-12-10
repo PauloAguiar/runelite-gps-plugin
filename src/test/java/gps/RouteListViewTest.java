@@ -1,12 +1,19 @@
 package gps;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.*;
 
 /**
  * Panel series P4: the route list's text rules, out of the panel class. A duration reads as
@@ -28,6 +35,37 @@ public class RouteListViewTest
 		assertEquals("59s", RouteListView.formatDuration(59));
 		assertEquals("1m 0s", RouteListView.formatDuration(60));
 		assertEquals("2m 5s", RouteListView.formatDuration(125));
+	}
+
+	@Test
+	public void onlyThePreparedEstimateSaysOncePackedEvenWhenItIsSelected() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			RouteOption actual = costing(16);
+			actual.markUsableNow();
+			RouteOption prepared = costing(10);
+			prepared.markOncePacked();
+			RouteListView view = new RouteListView(plugin, (parent, method) -> { });
+			view.show(List.of(actual, prepared), prepared, false, true, Map.of());
+			List<String> labels = new ArrayList<>();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("Usable now"));
+			assertTrue(labels.contains("5s"));
+			assertTrue(labels.contains("3s once packed"));
+			assertFalse(labels.contains("3s"));
+		});
+	}
+
+	private static void collectLabels(Container container, List<String> labels)
+	{
+		for (Component child : container.getComponents())
+		{
+			if (child instanceof JLabel) labels.add(((JLabel) child).getText());
+			if (child instanceof Container) collectLabels((Container) child, labels);
+		}
 	}
 
 	@Test

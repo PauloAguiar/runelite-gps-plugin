@@ -444,7 +444,7 @@ final class RouteDirections {
             if (path == null || edge <= 0 || edge >= path.size()) continue;
             Transport chosen = path.get(edge).getTransport();
             if (chosen != null) {
-                if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.chargeItems(chosen) != null) continue;
+                if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(chosen)) continue;
                 return pickupLine(plugin, List.of(chosen), method.label());
             }
             List<Transport> rows = plugin.getPathfinderConfig().transportsOnEdge(

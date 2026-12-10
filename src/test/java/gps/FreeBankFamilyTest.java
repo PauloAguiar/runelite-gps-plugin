@@ -98,6 +98,11 @@ public class FreeBankFamilyTest
 
 	private List<RouteOption> generate(int start, int target, Item[] bankItems) throws Exception
 	{
+		return generate(start, target, bankItems, AlternativeRoutesMode.OWNED_WITH_BANK);
+	}
+
+	private List<RouteOption> generate(int start, int target, Item[] bankItems, AlternativeRoutesMode mode) throws Exception
+	{
 		doReturn(bankItems).when(bank).getItems();
 		TestPathfinderConfig base = new TestPathfinderConfig(client, config);
 		base.bank = bank;
@@ -107,7 +112,7 @@ public class FreeBankFamilyTest
 		service = new AlternativeRoutesService(clientThread, planning);
 		CountDownLatch latch = new CountDownLatch(1);
 		AtomicReference<List<RouteOption>> out = new AtomicReference<>();
-		service.generate(start, Set.of(target), Set.of(), AlternativeRoutesMode.OWNED_WITH_BANK, 10, 3, false,
+		service.generate(start, Set.of(target), Set.of(), mode, 10, 3, false,
 			(routes, catalog, unavailable, done) ->
 			{
 				if (done)
@@ -130,6 +135,16 @@ public class FreeBankFamilyTest
 			}
 		}
 		return false;
+	}
+
+	@Test
+	public void planningWithABankedMacheteMarksTheConnectorAsPreparation() throws Exception
+	{
+		List<RouteOption> options = generate(CAMELOT, KHARAZI, new Item[]{new Item(ItemID.MACHETTE, 1)},
+			AlternativeRoutesMode.OWNED_PREPARED);
+		assertTrue(options.stream().anyMatch(RouteOption::isReached));
+		assertTrue(options.stream().filter(RouteOption::isReached).allMatch(r -> r.isOncePacked() && !r.isViaBank()
+			&& r.getPath().stream().noneMatch(step -> step.isBankVisited())));
 	}
 
 	@Test

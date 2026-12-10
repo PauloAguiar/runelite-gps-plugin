@@ -173,7 +173,8 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             }
         }
 
-        String etaText = "ETA: " + formatTime((int) Math.ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
+        String time = formatTime((int) Math.ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
+        String etaText = route.isOncePacked() ? time + " once packed" : "ETA: " + time;
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
         // content is neither wrapped nor needlessly clipped; only lines beyond MAX_WIDTH truncate.
@@ -182,6 +183,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // "Destination set by ...", or during a bank trip what resumes after it (BankDetour.headerLine).
         // The compact overlay shows the steps only, without their times.
         boolean compact = plugin.display().compactOverlay;
+        if (compact && route.isOncePacked()) lines.add(new Line("Pack your bank items first", fontOther, UPCOMING, null, null));
         String destinationLine = plugin.getDestinationLine();
         if (destinationLine != null && !compact) lines.add(new Line(destinationLine, fontOther, UPCOMING, null, null));
         // Drifting off the drawn path: warn before the route is recomputed (the middle of the three

@@ -734,7 +734,7 @@ public class ShortestPathPlugin extends Plugin {
             if (bank >= 0 && snapshot != null && displayedRouteProgress() <= bank) {
                 List<PathStep> path = route.getPath();
                 pickupIds = BankPickupRequirements.compute(client, snapshot, pathfinderConfig,
-                    (a, b) -> !route.getRoundTripPickups().isEmpty() && RoundTripItems.chargeItems(b.getTransport()) != null
+                    (a, b) -> !route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(b.getTransport())
                         ? Set.of() : transportsForEdge(a, b),
                     Set.of(path.get(bank).getPackedPosition()), path, bank).itemIds;
                 pickupIds.addAll(route.getRoundTripPickups().keySet());
@@ -1298,6 +1298,8 @@ public class ShortestPathPlugin extends Plugin {
     public boolean isRouteListStale() { return exclusions.isStale(); }
 
     public AlternativeRoutesMode getRoutesMode() { return routes.mode(); }
+
+    AlternativeRoutesMode getBankRoutesMode() { return routes.bankMode(); }
 
     /**
      * Whether the bank's contents are known this session (false until the bank has been opened once).

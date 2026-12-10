@@ -36,6 +36,7 @@ public class MethodCatalogViewTest
 		assertTrue(MethodCatalogView.usable(null, AlternativeRoutesMode.OWNED_INVENTORY));
 		assertTrue(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.OWNED_WITH_BANK));
 		assertTrue(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.ALL_EVERYTHING));
+		assertTrue(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.OWNED_PREPARED));
 		assertFalse(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.OWNED_INVENTORY));
 		assertFalse(MethodCatalogView.usable(MethodAvailability.MISSING_LEVEL, AlternativeRoutesMode.OWNED_WITH_BANK));
 		assertFalse(MethodCatalogView.usable(MethodAvailability.MISSING_ITEM, AlternativeRoutesMode.ALL_EVERYTHING));
