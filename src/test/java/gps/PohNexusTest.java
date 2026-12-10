@@ -18,6 +18,26 @@ import static org.mockito.Mockito.when;
 public class PohNexusTest
 {
 	@Test
+	public void readsVisibleBonusRowsInGameOrderWithoutCountingHiddenOrEmptyChoices()
+	{
+		Client client = mock(Client.class);
+		Widget group = mock(Widget.class);
+		Widget ge = mock(Widget.class);
+		Widget seers = mock(Widget.class);
+		Widget hidden = mock(Widget.class);
+		when(client.getWidget(InterfaceID.TelenexusTeleport.EXTRAS)).thenReturn(group);
+		when(group.getDynamicChildren()).thenReturn(new Widget[]{ge, null, hidden, seers});
+		when(ge.getText()).thenReturn("<col=ffffff>7</col> :  Grand Exchange");
+		when(hidden.isHidden()).thenReturn(true);
+		when(hidden.getText()).thenReturn("Yanille");
+		when(seers.getText()).thenReturn("Seers' Village");
+		assertEquals(List.of("Grand Exchange", "Seers' Village"),
+			PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS));
+		when(group.isHidden()).thenReturn(true);
+		assertTrue(PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS).isEmpty());
+	}
+
+	@Test
 	public void onlyAVisibleMenuWithDifferentSlotsCanIdentifyAGuestHouse()
 	{
 		Client client = mock(Client.class);

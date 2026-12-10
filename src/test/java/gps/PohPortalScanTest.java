@@ -125,6 +125,33 @@ public class PohPortalScanTest
 	}
 
 	@Test
+	public void nexusMenuAlternatesNeedTheirOwnDiaryRewardAndAnInstalledPrimary()
+	{
+		Map<Integer, Integer> values = new HashMap<>();
+		values.put(VarbitID.POH_NEXUS_TELE_1, 1); // Varrock
+		values.put(VarbitID.POH_NEXUS_TELE_2, 4); // Camelot
+		values.put(VarbitID.POH_NEXUS_TELE_3, 6); // Watchtower
+		values.put(VarbitID.POH_NEXUS_LEFT_CLICK, 151);
+		PathfinderConfig config = catalog(Set.of(), true, values);
+		String ge = "Portal Nexus: Grand Exchange";
+		String seers = "Portal Nexus: Seers' Village";
+		String yanille = "Portal Nexus: Yanille";
+		assertEquals(MethodAvailability.AVAILABLE, availability(config, "Portal Nexus: Varrock"));
+		for (String extra : java.util.List.of(ge, seers, yanille))
+			assertEquals(extra, MethodAvailability.LOCKED, availability(config, extra));
+		values.put(VarbitID.VARROCK_MEDIUM_REWARD, 1);
+		values.put(VarbitID.KANDARIN_HARD_REWARD, 1);
+		values.put(VarbitID.ARDOUGNE_ELITE_REWARD, 1);
+		config.refresh();
+		assertEquals(1, duration(config, ge));
+		assertEquals(3, duration(config, seers));
+		assertEquals(3, duration(config, yanille));
+		values.remove(VarbitID.POH_NEXUS_TELE_1);
+		config.refresh();
+		assertEquals(MethodAvailability.LOCKED, availability(config, ge));
+	}
+
+	@Test
 	public void theLeftClickTeleportIsQuicker()
 	{
 		PathfinderConfig config = catalog(null, false,

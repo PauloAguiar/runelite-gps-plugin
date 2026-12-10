@@ -147,6 +147,9 @@ import static gps.PanelWidgets.wrappedLabel;
         List<String> nexus = plugin.nexusDestinations();
         if (nexus != null) body.add(note(nexus.isEmpty() ? "No destinations installed in your nexus."
             : "Your nexus (" + nexus.size() + ")<br>" + PanelWidgets.escapeHtml(String.join(", ", nexus)), ColorScheme.LIGHT_GRAY_COLOR));
+        List<String> extras = plugin.nexusMenuExtras();
+        if (!extras.isEmpty()) body.add(note("Also in the open menu<br>"
+            + PanelWidgets.escapeHtml(String.join(", ", extras)), ColorScheme.LIGHT_GRAY_COLOR));
 
         ConfigItem tier = item("pohJewelleryBoxTier");
         var tierInner = new JPanel(new BorderLayout(5, 0));

@@ -2,16 +2,20 @@ package gps;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import net.runelite.api.Client;
 import net.runelite.api.EnumComposition;
 import net.runelite.api.StructComposition;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
+import net.runelite.client.util.Text;
 import static net.runelite.api.gameval.VarbitID.*;
 
 /** The personal slot order and destination names used by the game's nexus menu. */
 final class PohNexus {
     private static final int DESTINATION_STRUCTS = 1377;
     private static final int DESTINATION_NAME = 660;
+    private static final Pattern MENU_SHORTCUT = Pattern.compile("^[A-Za-z0-9]\\s*:\\s*");
     private static final int[] SLOTS = {
         POH_NEXUS_TELE_1, POH_NEXUS_TELE_2, POH_NEXUS_TELE_3, POH_NEXUS_TELE_4, POH_NEXUS_TELE_5,
         POH_NEXUS_TELE_6, POH_NEXUS_TELE_7, POH_NEXUS_TELE_8, POH_NEXUS_TELE_9, POH_NEXUS_TELE_10,
@@ -40,6 +44,24 @@ final class PohNexus {
     static boolean menuOpen(Client client) {
         var menu = client.getWidget(InterfaceID.TelenexusTeleport.UNIVERSE);
         return menu != null && !menu.isHidden();
+    }
+
+    /** The game renders installed and bonus menu rows in separate lists (client script 2674). */
+    static List<String> visibleEntries(Client client, int component) {
+        Widget group = client.getWidget(component);
+        if (group == null || group.isHidden()) return List.of();
+        Widget[] rows = group.getDynamicChildren();
+        if (rows == null) return List.of();
+        List<String> names = new ArrayList<>();
+        for (Widget row : rows) {
+            if (row == null || row.isHidden()) continue;
+            String text = row.getText();
+            if (text == null) continue;
+            String label = Text.removeTags(text).replace('\u00a0', ' ').trim();
+            String name = MENU_SHORTCUT.matcher(label).replaceFirst("");
+            if (!name.isEmpty()) names.add(name);
+        }
+        return List.copyOf(names);
     }
 
     /** A different open teleport menu is positive evidence of a guest house. Closed menus can retain stale values. */

@@ -89,6 +89,7 @@ public class ShortestPathPlugin extends Plugin {
     private PohDetectionService pohDetection;
     private PohFurnitureSettings houseFurniture;
     private volatile List<String> nexusDestinations;
+    private volatile List<String> nexusMenuExtras = List.of();
 
     // The persisted choices (exclusions, mode, history, favourites; see ChoiceStore). Suppliers:
     // the injected services arrive after field initialisation.
@@ -601,6 +602,10 @@ public class ShortestPathPlugin extends Plugin {
 
     @Subscribe public void onWidgetClosed(WidgetClosed event) {
         fairyRingLog.widgetClosed(event.getGroupId());
+        if (event.getGroupId() == InterfaceID.TELENEXUS_TELEPORT && !nexusMenuExtras.isEmpty()) {
+            nexusMenuExtras = List.of();
+            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+        }
         // Bank closed: one regeneration per bank session, so items withdrawn or deposited are
         // reflected in the method availability (and the catalog counts) — recomputing on every
         // in-bank container change would run a generation per deposit. NOT during a round trip:
@@ -999,6 +1004,8 @@ public class ShortestPathPlugin extends Plugin {
     private void applyPohPortalScan(boolean changed) {
         if (pathfinderConfig == null || pohDetection == null) return;
         nexusDestinations = pohDetection.hasNexus() && client.getGameState() == GameState.LOGGED_IN ? PohNexus.destinations(client) : null;
+        nexusMenuExtras = nexusDestinations != null && PohNexus.menuOpen(client) && !PohNexus.differentOpenMenu(client)
+            ? PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS) : List.of();
         pathfinderConfig.setPohPortalScan(pohDetection.isConfirmed() ? pohDetection.builtPortals() : null, pohDetection.hasNexus());
         if (changed) {
             pathfinderConfig.refresh();
@@ -1019,6 +1026,8 @@ public class ShortestPathPlugin extends Plugin {
     public boolean isPohRescanPending() { return pohDetection != null && pohDetection.isRescanPending(); }
 
     List<String> nexusDestinations() { return nexusDestinations; }
+
+    List<String> nexusMenuExtras() { return nexusMenuExtras; }
 
     boolean hasConfirmedHouse() { return pohDetection != null && pohDetection.isConfirmed(); }
 

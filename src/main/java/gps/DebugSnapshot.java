@@ -5,11 +5,10 @@ import java.io.*;
 import java.nio.charset.*;
 import java.text.*;
 import java.util.*;
-import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
-import net.runelite.api.*;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.client.*;
 
 /**
@@ -66,7 +65,13 @@ import net.runelite.client.*;
         snapshot.put("pohMappedRoomsLoaded", PlayerOwnedHouse.houseChunksLoaded(client.getTopLevelWorldView()));
         snapshot.put("pohScanned", plugin.isPohScanned());
         snapshot.put("pohNexusDestinations", plugin.nexusDestinations());
-        snapshot.put("pohNexusMenuOpen", PohNexus.menuOpen(client));
+        boolean menuOpen = PohNexus.menuOpen(client);
+        snapshot.put("pohNexusMenuOpen", menuOpen);
+        if (menuOpen) {
+            snapshot.put("pohNexusMenuDestinations", PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.TEXT1));
+            snapshot.put("pohNexusMenuExtras", PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS));
+            snapshot.put("pohNexusPanelExtras", plugin.nexusMenuExtras());
+        }
         snapshot.put("pohRescanConfirmed", plugin.pohDetection().isConfirmed());
         snapshot.put("pohRescannedThisVisit", plugin.pohDetection().isConfirmedHere());
         snapshot.put("pohRescanMessage", plugin.pohDetection().rescanMessage());
