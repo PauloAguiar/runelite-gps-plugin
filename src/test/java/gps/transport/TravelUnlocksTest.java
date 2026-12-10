@@ -1,0 +1,68 @@
+package gps.transport;
+
+import gps.Destination;
+import gps.DestinationRequirements;
+import gps.WorldPointUtil;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.gameval.VarPlayerID;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class TravelUnlocksTest
+{
+	private List<Transport> itemAndHouseMethods(int x, int y, int plane)
+	{
+		int destination = WorldPointUtil.packWorldPoint(x, y, plane);
+		return TransportLoader.loadAllFromResources().values().stream().flatMap(Set::stream)
+			.filter(t -> t.getDestination() == destination)
+			.filter(t -> t.getType() == TransportType.TELEPORTATION_ITEM || t.getType() == TransportType.TELEPORTATION_BOX)
+			.collect(Collectors.toList());
+	}
+
+	@Test
+	public void bothColosseumTeleportsUnlockAtTwelveThousandGlory()
+	{
+		List<Transport> methods = itemAndHouseMethods(1793, 3107, 0);
+		assertEquals(2, methods.size());
+		for (Transport method : methods)
+		{
+			assertFalse(method.getVarPlayers().stream().allMatch(r -> r.check(Map.of(VarPlayerID.COLOSSEUM_GLORY, 11999))));
+			assertTrue(method.getVarPlayers().stream().allMatch(r -> r.check(Map.of(VarPlayerID.COLOSSEUM_GLORY, 12000))));
+			assertTrue(method.getVarbits().isEmpty());
+		}
+	}
+
+	@Test
+	public void bothLithkrenPendantsRequireActivatingTheMachine()
+	{
+		List<Transport> methods = itemAndHouseMethods(3549, 10456, 0);
+		assertEquals(2, methods.size());
+		for (Transport method : methods)
+		{
+			assertFalse(method.getVarbits().stream().allMatch(r -> r.checkWith(id -> 0)));
+			assertTrue(method.getVarbits().stream().allMatch(r -> r.check(Map.of(VarbitID.LITHKREN_RUBY_NECKLACE_REDIRECT, 1))));
+		}
+	}
+
+	@Test
+	public void necklaceAndHouseBoxLandOnTheChasmOfTearsLedge()
+	{
+		assertEquals(2, itemAndHouseMethods(3245, 9500, 2).size());
+		assertTrue(itemAndHouseMethods(3245, 9500, 0).isEmpty());
+	}
+
+	@Test
+	public void aBankDetourRequiresTheMuseumCampChestToBeBuilt()
+	{
+		DestinationRequirements req = Destination.loadBankRequirementsFromResources().get(WorldPointUtil.packWorldPoint(3741, 3805, 0));
+		assertFalse(req.getVarbits().stream().allMatch(r -> r.checkWith(id -> 0)));
+		assertTrue(req.getVarbits().stream().allMatch(r -> r.check(Map.of(VarbitID.FOSSIL_BANK, 1))));
+	}
+}
