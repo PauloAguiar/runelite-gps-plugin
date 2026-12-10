@@ -39,7 +39,7 @@ final class DestinationSearchView extends JPanel {
     private static final Color RESULT_SELECTED_BG = new Color(0x2E3E5E);
 
     private final ShortestPathPlugin plugin;
-    private final IconTextField searchField = new IconTextField();
+    private final IconTextField searchField = searchBox(this::renderResults);
     private final JPanel results = column(DARKER_GRAY_COLOR);
     // The search results float over the panel in a non-focusable popup anchored under the search
     // field (autocomplete-style).
@@ -47,11 +47,10 @@ final class DestinationSearchView extends JPanel {
     // The name-search index (places + dungeons + minigames), built once the transport data is
     // available: it is session-static, so caching avoids rescanning transports on every keystroke.
     private List<Entry> index;
-    // The currently-shown search result rows and their entries (parallel), plus the keyboard-
+    // The currently shown result rows, plus the keyboard-
     // selected index into them (-1 = none). Up/Down move it, Enter picks it; mouse hover keeps it
     // in sync so both input methods share one highlight.
     private final List<JPanel> resultRows = new ArrayList<>();
-    private final List<Entry> resultEntries = new ArrayList<>();
     private int selectedResult = -1;
     // The inline favourite editor.
     private final JPanel favoriteEditor = column(DARK_GRAY_COLOR);
@@ -61,23 +60,15 @@ final class DestinationSearchView extends JPanel {
 
     DestinationSearchView(ShortestPathPlugin plugin) {
         this.plugin = plugin;
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-        setBackground(DARK_GRAY_COLOR);
+        configureColumn(this, DARK_GRAY_COLOR);
         pad(this, 10, 0, 0, 0);
-
-        // Header: the section label plus the favourite-saving heart on the right.
-        var header = panel(new BorderLayout(), DARK_GRAY_COLOR);
-        header.add(sectionLabel("Go to a place"), BorderLayout.CENTER);
-        var saveFavorite = new IconActionLabel(FAVORITE.icon, FAVORITE_HOVER.icon,
-            sidebarText("favoritePosition"),
-            this::toggleFavoriteEditor);
-        header.add(verticallyCentered(control(saveFavorite)), BorderLayout.EAST);
 
         buildFavoriteEditor();
         // Above the "Go to a place" header: saving a favourite is its own little task, not part
         // of the search flow below it.
         add(fullWidth(favoriteEditor));
-        add(fullWidth(header));
+        add(searchHeader("Go to a place", new IconActionLabel(FAVORITE.icon, FAVORITE_HOVER.icon,
+            sidebarText("favoritePosition"), this::toggleFavoriteEditor)));
         buildSearchField();
         add(searchField);
 
@@ -85,7 +76,7 @@ final class DestinationSearchView extends JPanel {
         // so typing stays in the search field while the popup is showing.
         popup.setFocusable(false);
         popup.setLayout(new BorderLayout());
-        popup.add(results, BorderLayout.CENTER);
+        popup.add(results);
 
         // "Find nearest": a single button opening a menu of amenity types; picking one routes to the
         // closest of that type using available teleports.
@@ -143,8 +134,7 @@ final class DestinationSearchView extends JPanel {
             }
         }
         Comparator<Entry> byScore = Comparator.comparingInt(e -> -scores.getOrDefault(e, 0));
-        if (player != UNDEFINED)
-            matches.sort(byScore.thenComparingInt(e -> distanceBetween(player, e.packedPosition)));
+        if (player != UNDEFINED) matches.sort(byScore.thenComparingInt(e -> e.distanceFrom(player)));
         else matches.sort(byScore.thenComparing(e -> e.name));
         return matches.size() > MAX_DESTINATION_RESULTS ? matches.subList(0, MAX_DESTINATION_RESULTS) : matches;
     }
@@ -172,8 +162,8 @@ final class DestinationSearchView extends JPanel {
         favoriteSave.setMargin(new Insets(2, 8, 2, 8));
         favoriteSave.setFont(getRunescapeSmallFont());
         favoriteSave.addActionListener(e -> attemptSaveFavorite());
-        var positionRow = panel(new BorderLayout(4, 0), DARK_GRAY_COLOR);
-        positionRow.add(favoritePositionInput, BorderLayout.CENTER);
+        var positionRow = row(4);
+        positionRow.add(favoritePositionInput);
         positionRow.add(favoriteSave, BorderLayout.EAST);
         favoriteError.setForeground(PROGRESS_ERROR_COLOR);
         favoriteError.setFont(getRunescapeSmallFont());
@@ -182,12 +172,8 @@ final class DestinationSearchView extends JPanel {
         favoriteEditor.setAlignmentX(LEFT_ALIGNMENT);
         favoriteError.setAlignmentX(LEFT_ALIGNMENT);
         // Title row: the section label plus a red cross to close (the heart also toggles, Esc too).
-        var titleRow = panel(new BorderLayout(), DARK_GRAY_COLOR);
-        titleRow.add(sectionLabel("Save a favourite"), BorderLayout.CENTER);
-        var close = new IconActionLabel(CROSS_RED.icon, CROSS_RED_HOVER.icon,
-            "Close without saving", () -> favoriteEditor.setVisible(false));
-        titleRow.add(verticallyCentered(control(close)), BorderLayout.EAST);
-        favoriteEditor.add(fullWidth(titleRow));
+        favoriteEditor.add(searchHeader("Save a favourite", new IconActionLabel(CROSS_RED.icon, CROSS_RED_HOVER.icon,
+            "Close without saving", () -> favoriteEditor.setVisible(false))));
         favoriteEditor.add(favoriteFieldRow("Name", favoriteLabelInput));
         favoriteEditor.add(Box.createVerticalStrut(3));
         favoriteEditor.add(favoriteFieldRow("At", positionRow));
@@ -195,19 +181,21 @@ final class DestinationSearchView extends JPanel {
         favoriteEditor.setVisible(false);
     }
 
+    private static JPanel searchHeader(String title, IconActionLabel action) {
+        var header = row(0);
+        header.add(sectionLabel(title));
+        header.add(verticallyCentered(control(action)), BorderLayout.EAST);
+        return fullWidth(header);
+    }
+
     private void buildSearchField() {
-        searchField.setIcon(IconTextField.Icon.SEARCH);
-        searchField.setBackground(DARKER_GRAY_COLOR);
-        searchField.setHoverBackgroundColor(DARK_GRAY_HOVER_COLOR);
         searchField.setToolTipText(sidebarText("search"));
         // Taller than the default field height for an easier click target and more presence: it
         // is the section's primary control.
         int searchHeight = 32;
         searchField.setPreferredSize(new Dimension(searchField.getPreferredSize().width, searchHeight));
         searchField.setMinimumSize(new Dimension(0, searchHeight));
-        searchField.setMaximumSize(new Dimension(Integer.MAX_VALUE, searchHeight));
-        searchField.setAlignmentX(LEFT_ALIGNMENT);
-        onTextChanged(searchField.getDocument(), this::renderResults);
+        fullWidth(searchField, searchHeight);
         // Clicking into the empty box offers the recent searches; IconTextField does not expose its
         // inner text field, so find it in the component tree to hear focus.
         JTextField inner = innerTextField(searchField);
@@ -226,8 +214,8 @@ final class DestinationSearchView extends JPanel {
                     case KeyEvent.VK_DOWN: moveSelection(1); break;
                     case KeyEvent.VK_UP: moveSelection(-1); break;
                     case KeyEvent.VK_ENTER:
-                        if (selectedResult < 0 || selectedResult >= resultEntries.size()) return;
-                        selectEntry(resultEntries.get(selectedResult));
+                        if (selectedResult < 0 || selectedResult >= resultRows.size()) return;
+                        selectEntry((Entry) resultRows.get(selectedResult).getClientProperty(Entry.class));
                         break;
                     case KeyEvent.VK_ESCAPE: popup.setVisible(false); break;
                     default: return;
@@ -243,14 +231,14 @@ final class DestinationSearchView extends JPanel {
      * search box above, the section's primary control.
      */
     private JPanel buildNearestRow() {
-        var row = panel(new BorderLayout(4, 0), DARK_GRAY_COLOR);
+        var row = row(4);
         pad(row, 4, 0, 0, 0);
 
         JButton menuButton = subtleButton(new JButton("Find nearest…"));
         menuButton.setHorizontalAlignment(SwingConstants.CENTER);
         menuButton.setToolTipText(sidebarText("nearest"));
         menuButton.addActionListener(e -> showNearestMenu(menuButton));
-        row.add(menuButton, BorderLayout.CENTER);
+        row.add(menuButton);
 
         var quick = panel(new FlowLayout(FlowLayout.LEADING, 4, 0), DARK_GRAY_COLOR);
         for (var option : Destinations.NEAREST_OPTIONS) {
@@ -309,7 +297,6 @@ final class DestinationSearchView extends JPanel {
     private void renderResults() {
         results.removeAll();
         resultRows.clear();
-        resultEntries.clear();
         String query = searchField.getText().trim();
         int player = plugin.getLastKnownPlayerLocation();
         if (query.isEmpty()) {
@@ -317,14 +304,14 @@ final class DestinationSearchView extends JPanel {
             // reopening a frequent destination without retyping it.
             addGroup("Favourites", plugin.getFavoriteDestinations(), player);
             addGroup("Recent searches", plugin.getSearchHistory(), player);
-            if (resultEntries.isEmpty()) {
+            if (resultRows.isEmpty()) {
                 popup.setVisible(false);
                 return;
             }
         }
         else {
             addMatches(query, player);
-            if (resultEntries.isEmpty()) results.add(resultsHeader("No matching destination"));
+            if (resultRows.isEmpty()) results.add(resultsHeader("No matching destination"));
         }
         selectedResult = resultRows.isEmpty() ? -1 : 0;
         applySelectionHighlight();
@@ -343,8 +330,7 @@ final class DestinationSearchView extends JPanel {
         int coordinate = parseCoordinateQuery(query);
         if (coordinate != UNDEFINED) {
             int plane = unpackWorldPlane(coordinate);
-            addResultRow(new Entry("coordinates",
-                "Tile (" + unpackWorldX(coordinate) + ", " + unpackWorldY(coordinate)
+            addResultRow(new Entry("coordinates", "Tile (" + unpackWorldX(coordinate) + ", " + unpackWorldY(coordinate)
                     + (plane > 0 ? ", plane " + plane : "") + ")",
                 coordinate), player);
         }
@@ -365,14 +351,6 @@ final class DestinationSearchView extends JPanel {
 
     }
 
-    /** Builds a result row, adds it to the popup and tracks it for keyboard navigation. */
-    private void addResultRow(Entry entry, int player) {
-        JPanel row = destinationRow(entry, player);
-        resultEntries.add(entry);
-        resultRows.add(row);
-        results.add(row);
-    }
-
     /** A small grey group header inside the results popup ("Favourites", "Recent searches"). */
     private static JLabel resultsHeader(String text) {
         var header = smallLabel(text, Color.GRAY);
@@ -382,12 +360,12 @@ final class DestinationSearchView extends JPanel {
 
     /** A small captioned row for the favourite editor (caption west, component center). */
     private static JPanel favoriteFieldRow(String caption, Component component) {
-        var row = panel(new BorderLayout(6, 0), DARK_GRAY_COLOR);
+        var row = row(6);
         row.setAlignmentX(LEFT_ALIGNMENT);
         var label = smallLabel(caption, LIGHT_GRAY_COLOR);
         label.setPreferredSize(new Dimension(34, label.getPreferredSize().height));
         row.add(label, BorderLayout.WEST);
-        row.add(component, BorderLayout.CENTER);
+        row.add(component);
         return fullWidth(row, component.getPreferredSize().height + 4);
     }
 
@@ -423,8 +401,7 @@ final class DestinationSearchView extends JPanel {
         String positionText = favoritePositionInput.getText().trim();
         int position = positionText.isEmpty() ? plugin.getLastKnownPlayerLocation() : parseCoordinateQuery(positionText);
         if (position == UNDEFINED) {
-            favoriteInputError(positionText.isEmpty() ? sidebarText("missingPosition")
-                : sidebarText("invalidPosition"));
+            favoriteInputError(positionText.isEmpty() ? sidebarText("missingPosition") : sidebarText("invalidPosition"));
             favoritePositionInput.requestFocusInWindow();
             return;
         }
@@ -491,23 +468,22 @@ final class DestinationSearchView extends JPanel {
         int width = Math.max(searchField.getWidth(), 180);
         popup.setPreferredSize(new Dimension(width, results.getPreferredSize().height + 2));
         if (popup.isVisible()) {
-            popup.revalidate();
-            popup.repaint();
+            relayout(popup);
             popup.pack();
         }
         else popup.show(searchField, 0, searchField.getHeight());
     }
 
-    private JPanel destinationRow(Entry entry, int player) {
-        var row = panel(new BorderLayout(6, 0), DARKER_GRAY_COLOR);
+    private void addResultRow(Entry entry, int player) {
+        var row = row(6, DARKER_GRAY_COLOR);
         pad(row, 3, 4, 3, 4);
-        row.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        row.setCursor(HAND);
 
         var name = new JLabel(entry.name, destinationIcon(entry.category), SwingConstants.LEADING);
         name.setIconTextGap(3);
         name.setForeground(Color.WHITE);
         name.setFont(getRunescapeSmallFont());
-        row.add(name, BorderLayout.CENTER);
+        row.add(name);
 
         var east = transparentPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         if (entry.nearest == null && entry.tiles.size() > 1) {
@@ -516,9 +492,10 @@ final class DestinationSearchView extends JPanel {
             east.add(chip);
         }
         if (player != UNDEFINED && entry.packedPosition != UNDEFINED) {
-            int distance = distanceBetween(player, entry.packedPosition);
+            int distance = entry.distanceFrom(player);
             if (distance != Integer.MAX_VALUE) {
                 var dist = smallLabel(distance + " tiles", Color.GRAY);
+                dist.setToolTipText("Distance to the nearest target tile in a straight line");
                 east.add(dist);
             }
         }
@@ -541,6 +518,8 @@ final class DestinationSearchView extends JPanel {
                 applySelectionHighlight();
             }
         });
-        return row;
+        row.putClientProperty(Entry.class, entry);
+        resultRows.add(row);
+        results.add(row);
     }
 }

@@ -32,19 +32,20 @@ public class RouteCardGroupTest
 	}
 
 	@Test
-	public void packedGeAlternativesShareOneCardAndKeepTheirOriginalIndexes()
+	public void packedGeAlternativesShareOneCardAndKeepTheirOriginalRoutes()
 	{
 		RouteOption spell = direct(SPELL), tablet = direct(TABLET);
 		spell.markOncePacked();
 		tablet.markOncePacked();
-		var cards = RouteCardGroup.of(List.of(direct(NEXUS), tablet, direct(NEXUS), spell),
+		var original = List.of(direct(NEXUS), tablet, direct(NEXUS), spell);
+		var cards = RouteCardGroup.of(original,
 			Map.of(SPELL, MethodAvailability.IN_BANK, TABLET, MethodAvailability.IN_BANK), r -> 0);
 		assertEquals(3, cards.size());
-		assertEquals(-1, cards.get(0).alternateIndex());
-		assertEquals(1, cards.get(1).firstIndex());
-		assertEquals(3, cards.get(1).alternateIndex());
-		assertEquals("Varrock teleport to GE", cards.get(1).label());
-		assertEquals(2, cards.get(2).firstIndex());
+		assertNull(cards.get(0).alternate);
+		assertSame(tablet, cards.get(1).first);
+		assertSame(spell, cards.get(1).alternate);
+		assertEquals("Varrock teleport to GE", cards.get(1).label);
+		assertSame(original.get(2), cards.get(2).first);
 	}
 
 	@Test

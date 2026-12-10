@@ -20,16 +20,9 @@ import lombok.RequiredArgsConstructor;
         return NONE;
     }
 
-    public boolean supports(JewelleryBoxTier required) {
-        return required != NONE && ordinal() >= required.ordinal();
-    }
+    public boolean supports(JewelleryBoxTier required) { return required != NONE && ordinal() >= required.ordinal(); }
 
-    public static JewelleryBoxTier fromType(String type) {
-        for (var tier : values()) {
-            if (tier.type.equals(type)) return tier;
-        }
-        return null;
-    }
+    public static JewelleryBoxTier fromType(String type) { return ConfigOverrides.byLabel(values(), type, null); }
 
     @Override public String toString() {
         return type;

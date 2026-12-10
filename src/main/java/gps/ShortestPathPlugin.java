@@ -139,14 +139,12 @@ public class ShortestPathPlugin extends Plugin {
     private final DestinationController destination = new DestinationController(this, session, routes, mapMarker, offRoute, journey);
     // The hotkeys and the arrival-panel click (see PluginHotkeys); registered at startup. The
     // bindings are read on each press (config is injected after field initialisation).
-    private final PluginHotkeys hotkeys = new PluginHotkeys(() -> config.clearPathHotkey(), destination::clear,
-        () -> config.focusSearchHotkey(), this::focusSearch,
-        point -> routeDirectionsOverlay != null && routeDirectionsOverlay.dismissArrivalAt(point));
-    // The panel's nearest-bank quick buttons as hotkeys (see NearestBankHotkeys); registered at
-    // startup, bindings read on each press.
-    private final NearestBankHotkeys nearestBankHotkeys = new NearestBankHotkeys(
-        () -> config.nearestBankHotkey(), () -> goToNearestBank(false),
-        () -> config.nearestBankAndBackHotkey(), () -> goToNearestBank(true));
+    private final PluginHotkeys hotkeys = new PluginHotkeys(
+        point -> routeDirectionsOverlay != null && routeDirectionsOverlay.dismissArrivalAt(point),
+        PluginHotkeys.hotkey(() -> config.clearPathHotkey(), destination::clear),
+        PluginHotkeys.hotkey(() -> config.focusSearchHotkey(), this::focusSearch),
+        PluginHotkeys.hotkey(() -> config.nearestBankHotkey(), () -> goToNearestBank(false)),
+        PluginHotkeys.hotkey(() -> config.nearestBankAndBackHotkey(), () -> goToNearestBank(true)));
     private SpiritTreeSync spiritTrees;
     private BalloonLogStorage balloonStorage;
     private Set<Integer> balloonStations;
@@ -187,11 +185,10 @@ public class ShortestPathPlugin extends Plugin {
         spiritTrees = new SpiritTreeSync(configManager, CONFIG_GROUP, pathfinderConfig, () -> {
             // The panel's Spirit trees section shows the detected planted trees / sync state.
             refreshTravelOptions();
-            if (hasPathTargets()) {
+            if (hasPathTargets())
                 // Spirit-tree availability just became known: refresh the live config and
                 // regenerate so the displayed route can use (or drop) spirit trees accordingly.
                 setDestination(destination.start(), new HashSet<>(destination.targets()));
-            }
             recomputeAlternatives();
         });
         if (GameState.LOGGED_IN.equals(client.getGameState())) clientThread.invokeLater(pathfinderConfig::refresh);
@@ -225,8 +222,6 @@ public class ShortestPathPlugin extends Plugin {
         }
 
         hotkeys.register(keyManager, mouseManager);
-        keyManager.registerKeyListener(nearestBankHotkeys.bank());
-        keyManager.registerKeyListener(nearestBankHotkeys.bankAndBack());
         // Plugins enabled later are caught by the PluginChanged/ExternalPluginsChanged events.
         companions = new CompanionPlugins(pluginManager, configManager, this, () -> routes.refreshPanel(session.inFlight()));
         companions.refresh();
@@ -249,8 +244,6 @@ public class ShortestPathPlugin extends Plugin {
         routes.shutdown();
 
         hotkeys.unregister(keyManager, mouseManager);
-        keyManager.unregisterKeyListener(nearestBankHotkeys.bank());
-        keyManager.unregisterKeyListener(nearestBankHotkeys.bankAndBack());
         destination.forgetBankTrip();
     }
 
@@ -446,6 +439,7 @@ public class ShortestPathPlugin extends Plugin {
         // character's snapshots are restored at the next login.
         if (GameState.LOGIN_SCREEN.equals(event.getGameState()) && pathfinderConfig != null) {
             bankSnapshots.forget();
+            destination.cancelPacking();
             spiritTrees.reset();
             fossilTravel.reset();
             pathfinderConfig.setFossilUnlocks(0);
@@ -510,6 +504,7 @@ public class ShortestPathPlugin extends Plugin {
             pohDetection.reset();
             spiritTrees.reset();
             bankSnapshots.forget();
+            destination.cancelPacking();
             boatBannerService.reset();
             boolean loggedIn = client.getGameState() == GameState.LOGGED_IN;
             if (loggedIn) {
@@ -613,6 +608,7 @@ public class ShortestPathPlugin extends Plugin {
         // The journey clock starts on the first move or animation after arming (JourneyTracker).
         journey.tick(currentLocation, localPlayer.getAnimation() != -1, System.currentTimeMillis());
         if (!hasArrived(currentLocation)) return false;
+        if (!destination.packingList().isEmpty()) return true; // Resume when the player finishes at the bank.
         long elapsed = journey.elapsedMillis(System.currentTimeMillis());
         if (routeDirectionsOverlay != null) routeDirectionsOverlay.markArrived(getDestinationLine(), elapsed);
         if (altPanel != null) altPanel.markArrived(elapsed);
@@ -694,7 +690,8 @@ public class ShortestPathPlugin extends Plugin {
         // in-bank container change would run a generation per deposit. NOT during a round trip:
         // banking mid-trip is the whole point, and regenerating would discard the way back.
         if (event.getGroupId() == InterfaceID.BANKMAIN) {
-            if (bankSnapshots.isKnown() && !destination.isRoundTrip()) recomputeAlternatives();
+            if (!destination.packingList().isEmpty() && !bankSnapshots.needsOpenRead()) destination.arrived();
+            else if (bankSnapshots.isKnown() && !destination.isRoundTrip()) recomputeAlternatives();
             bankSnapshots.bankClosed();
         }
     }
@@ -709,12 +706,12 @@ public class ShortestPathPlugin extends Plugin {
         // A boost or drain across a level a transport asks for changes what is usable: re-read the
         // levels and reroute (a route planned at Agility 80 looped around the slayer dungeon's 81
         // Agility strange floors after a boost, 2026-10-20).
-        if (pathfinderConfig != null && pathfinderConfig.levelGateCrossed(event.getSkill(), event.getBoostedLevel())) {
+        if (pathfinderConfig != null && pathfinderConfig.levelGateCrossed(event.getSkill(), event.getBoostedLevel()))
             refreshTravelNetwork();
-        }
     }
 
     @Subscribe public void onVarbitChanged(VarbitChanged event) {
+        if (event.getVarpId() == VarPlayerID.OPTION_RUN && hasPathTargets()) recomputeAlternatives();
         if (pohDetection != null) pohDetection.varpChanged(event.getVarpId());
         if (boatBannerService != null && boatBannerService.tracks(event.getVarbitId())) boatBannerService.markDirty();
         if (event.getVarbitId() == VarbitID.SPELLBOOK && pathfinderConfig != null) {
@@ -811,16 +808,22 @@ public class ShortestPathPlugin extends Plugin {
         if (tick != pickupTick) {
             pickupTick = tick;
             pickupIds = Set.of();
-            RouteOption route = getDisplayedRoute();
-            int bank = RouteItemCue.bankStep(route);
+            RouteOption packed = destination.packedChoice();
+            RouteOption route = packed != null ? packed : getDisplayedRoute();
+            int bank = packed != null ? 0 : RouteItemCue.bankStep(route);
             Item[] snapshot = pathfinderConfig.getBankSnapshot();
-            if (bank >= 0 && snapshot != null && displayedRouteProgress() <= bank) {
+            if (bank >= 0 && snapshot != null && (packed != null || displayedRouteProgress() <= bank)) {
                 List<PathStep> path = route.getPath();
-                pickupIds = BankPickupRequirements.compute(client, snapshot, pathfinderConfig,
-                    (a, b) -> !route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(b.getTransport())
-                        ? Set.of() : transportsForEdge(a, b),
-                    Set.of(path.get(bank).getPackedPosition()), path, bank).itemIds;
-                pickupIds.addAll(route.getRoundTripPickups().keySet());
+                if (bank < path.size()) {
+                    pickupIds = new HashSet<>(BankPickupRequirements.compute(client, snapshot, pathfinderConfig,
+                        (a, b) -> route.receiptCovers(b.getTransport())
+                            ? Set.of() : EdgeTransports.forRouteEdge(pathfinderConfig, route, a, b),
+                        Set.of(path.get(bank).getPackedPosition()), path, bank).itemIds);
+                    if (!route.getRoundTripPickups().isEmpty()) {
+                        RoundTripItems live = bankSnapshots.needsOpenRead() ? null : pathfinderConfig.playerSupplies(snapshot);
+                        pickupIds.addAll(route.remainingPickups(bank, live));
+                    }
+                }
             }
         }
         return pickupIds;
@@ -918,9 +921,7 @@ public class ShortestPathPlugin extends Plugin {
         return true;
     }
 
-    void routeToBalloon() {
-        destination.visitStop(balloonStations, "balloon station", false);
-    }
+    void routeToBalloon() { destination.visitStop(balloonStations, "balloon station", false); }
 
     void routeToSpiritTree() {
         destination.visitStop(warningStops(pathfinderConfig.getAllTransports(), TransportType.SPIRIT_TREE, "4: Grand Exchange"),
@@ -938,23 +939,13 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     /** The panel's "Bank" and "Bank (and back)" quick buttons, and their hotkeys. */
-    public void goToNearestBank(boolean roundTrip) {
-        String id = roundTrip ? "bank_round_trip" : "bank";
-        for (var option : Destinations.NEAREST_OPTIONS) {
-            if (option.id.equals(id)) {
-                goToNearest(option);
-                return;
-            }
-        }
-    }
+    public void goToNearestBank(boolean roundTrip) { destination.goToNearestBank(roundTrip, null); }
 
     /** Another plugin's new destination replaces a bank trip (see PluginMessageBridge). */
     void forgetBankTrip() { destination.forgetBankTrip(); }
 
     /** The directions header's destination line (see BankDetour.headerLine); null with nothing to say. */
-    public String getDestinationLine() {
-        return destination.headerLine();
-    }
+    public String getDestinationLine() { return destination.headerLine(); }
 
     /** Whether the destination is a bank trip that will resume a replaced route (the header draws a bank). */
     public boolean isBankDetour() { return destination.pendingResume() != null && BankDetour.isBankSource(destination.source()); }
@@ -1024,6 +1015,8 @@ public class ShortestPathPlugin extends Plugin {
         AlternativeRoutesService service = routes.service();
         return service != null ? service.lastUnreachableCause() : AlternativeRoutesService.UnreachableCause.NONE;
     }
+
+    boolean previousPickUnavailable() { return session.isPickReplaced(); }
 
     public RouteOption getDisplayedRoute() { return session.displayed(destination.targets()); }
 
@@ -1113,16 +1106,9 @@ public class ShortestPathPlugin extends Plugin {
 
     /** Apply the same recommendation rule to new results and to a change in sidebar preferences. */
     List<RouteOption> sortByEffectiveOrder(List<RouteOption> options) {
-        List<RouteOption> sorted = preferences.sorted(options);
+        List<RouteOption> sorted = preferences.sorted(options, this::routeReachesTarget);
         AlternativeRoutesMode mode = getRoutesMode();
         if (mode != null && mode.showsPlanningRoutes()) OwnedRoutes.showFasterPackedShortcut(sorted, this::routeReachesTarget);
-        else if (mode == AlternativeRoutesMode.OWNED_WITH_BANK) {
-            RouteOption first = RouteOption.fastestUsable(sorted, this::routeReachesTarget);
-            if (first != null && first != sorted.get(0)) {
-                sorted.remove(first);
-                sorted.add(0, first);
-            }
-        }
         return sorted;
     }
 
@@ -1189,8 +1175,7 @@ public class ShortestPathPlugin extends Plugin {
 
     void useCurrentHost(boolean enabled, long generation) {
         clientThread.invokeLater(() -> {
-            if (hostVisit.kind() == Kind.HOST && hostVisit.generation() == generation)
-                hostVisit.useThisHost(enabled);
+            if (hostVisit.kind() == Kind.HOST && hostVisit.generation() == generation) hostVisit.useThisHost(enabled);
         });
     }
 
@@ -1324,9 +1309,8 @@ public class ShortestPathPlugin extends Plugin {
      * (route-affecting keys per ConfigOverrides.affectsRouting).
      */
     public void setPanelConfig(String key, Object value) {
-        if (PohFurnitureSettings.contains(key) && configManager.getRSProfileKey() != null) {
+        if (PohFurnitureSettings.contains(key) && configManager.getRSProfileKey() != null)
             houseFurniture.set(key, value);
-        }
         else configManager.setConfiguration(CONFIG_GROUP, key, value);
     }
 
@@ -1355,7 +1339,16 @@ public class ShortestPathPlugin extends Plugin {
         return tiles == null ? Set.of() : tiles;
     }
 
-    public void selectRoute(int index) { routes.select(index); }
+    public void selectRoute(int index) {
+        List<RouteOption> page = session.routes();
+        if (index >= 0 && index < page.size()) selectRoute(page.get(index), getPathTargets());
+    }
+
+    void selectRoute(RouteOption route, Set<Integer> targets) { routes.select(route, targets); }
+
+    List<String> packingList() { return destination.packingList(); }
+
+    void bankForRoute(RouteOption route) { destination.goToNearestBank(false, route); }
 
     // The exclusion API (see MethodExclusions). No recalculation on a change: exclusions apply on
     // the next "Refresh routes to target" (or any other recompute); the panel refreshes so the

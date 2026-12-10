@@ -86,6 +86,50 @@ public class RouteControllerTest
 	}
 
 	@Test
+	public void choosingAPackingTipUsesItsCompleteBankJourneyOnThePage()
+	{
+		controller.start(service);
+		var method = new TeleportMethod(gps.transport.TransportType.TELEPORTATION_ITEM, "Varrock tablet", TARGET);
+		var tip = new RouteOption(List.of(new gps.pathfinder.PathStep(START, false), new gps.pathfinder.PathStep(TARGET, false)),
+			List.of(method), List.of(1), List.of(4), 8, 8, true, Set.of(method), List.of(), 0);
+		tip.markOncePacked();
+		var trip = new RouteOption(List.of(new gps.pathfinder.PathStep(START, false), new gps.pathfinder.PathStep(START, true),
+			new gps.pathfinder.PathStep(TARGET, true)), List.of(method), List.of(2), List.of(4), 23, 16, true, Set.of(method), List.of(), 0);
+		trip.markUsableNow();
+		session.begin(START, Set.of(TARGET), AlternativeRoutesMode.OWNED_PREPARED, false);
+		session.settle(List.of(trip, tip), false, 25, () -> 0);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.select(tip, Set.of(TARGET));
+		assertSame(trip, session.selected());
+		assertEquals(16, session.displayed(Set.of(TARGET)).getRawCost());
+		controller.select(tip, Set.of(TARGET));
+		assertSame(trip, session.selected());
+		verify(plugin, never()).bankForRoute(any());
+	}
+
+	@Test
+	public void packedClickFallsBackOnlyWhileThePlayerStillWantsThatTip()
+	{
+		controller.start(service);
+		var tip = new RouteOption(List.of(), List.of(), List.of(), List.of(), 8, 8, true, Set.of(), List.of(), 0);
+		tip.markOncePacked();
+		session.begin(START, Set.of(TARGET), AlternativeRoutesMode.OWNED_PREPARED, false);
+		session.settle(List.of(tip), false, 25, () -> 0);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		java.util.List<java.util.function.Consumer<RouteOption>> replies = new java.util.ArrayList<>();
+		org.mockito.Mockito.doAnswer(i -> replies.add(i.getArgument(3))).when(service)
+			.searchPackedTrip(eq(START), eq(tip), any(), any());
+		controller.select(tip, Set.of(TARGET));
+		controller.select(tip, Set.of(TARGET));
+		replies.get(0).accept(null);
+		verify(plugin, never()).bankForRoute(any());
+		replies.get(1).accept(null);
+		verify(plugin).bankForRoute(tip);
+	}
+
+	@Test
 	public void newProfilesPlanWithMyItemsAndSavedChoicesSurviveRestart()
 	{
 		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", "ALL_EVERYTHING", "OWNED_PREPARED");
@@ -204,22 +248,26 @@ public class RouteControllerTest
 	}
 
 	@Test
-	public void anInventoryChangePreservesAManuallySelectedRoute()
+	public void anInventoryChangeRechecksAManualPickWithoutDroppingItDuringTheSearch()
 	{
 		Client client = mock(Client.class);
 		when(plugin.getClient()).thenReturn(client);
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_INVENTORY");
 		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
 		controller.start(service);
+		session.begin(START, Set.of(TARGET), AlternativeRoutesMode.OWNED_INVENTORY, false);
 		RouteOption chosen = new RouteOption(List.of(), List.of(), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
-		session.stream(List.of(chosen));
+		session.settle(List.of(chosen), false, 25, () -> 0);
 		assertTrue(session.select(0));
 
 		controller.itemsChanged(null, null, null);
 		controller.refreshCatalogIfDue();
 		assertSame(chosen, session.selected());
-		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), anyInt(), any());
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_INVENTORY),
+			eq(10), anyInt(), eq(false), anyInt(), any());
 	}
 
 	@Test

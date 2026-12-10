@@ -140,8 +140,7 @@ public class PathTileOverlay extends GpsOverlay {
                     }
                 }
                 // Arrowheads only where they carry information: at direction changes and the end.
-                boolean head = i == path.size() - 1 || directionChanges(from, to,
-                        path.get(i + 1).getPackedPosition());
+                boolean head = i == path.size() - 1 || directionChanges(from, to, path.get(i + 1).getPackedPosition());
                 double phase = (i - waveOffset) % WAVE_SPACING;
                 if (phase < 0) phase += WAVE_SPACING;
                 double waveDistance = Math.min(phase, WAVE_SPACING - phase);
@@ -168,9 +167,7 @@ public class PathTileOverlay extends GpsOverlay {
         return null;
     }
 
-    private static Color halfAlpha(Color color) {
-        return colorWithAlpha(color, color.getAlpha() / 2);
-    }
+    private static Color halfAlpha(Color color) { return colorWithAlpha(color, color.getAlpha() / 2); }
 
     /**
      * The hint for a door/gate transport on the path, shown only while it needs opening: when the
@@ -217,17 +214,14 @@ public class PathTileOverlay extends GpsOverlay {
      * core, so the "walk up to here" points stand out along the drawn line.
      */
     private void drawSectionMarker(Graphics2D graphics, int location) {
-        PrimitiveIntList points = toLocalInstance(client, location);
-        for (int i = 0; i < points.size(); i++) {
-            Polygon poly = tilePolygon(points.get(i));
-            if (poly == null) continue;
+        forEachTilePolygon(location, poly -> {
             Rectangle bounds = poly.getBounds();
             double cx = bounds.getCenterX(), cy = bounds.getCenterY();
             graphics.setColor(Color.WHITE);
             graphics.fill(new Ellipse2D.Double(cx - 4.5, cy - 4.5, 9, 9));
             graphics.setColor(new Color(plugin.getPathColor().getRGB()));
             graphics.fill(new Ellipse2D.Double(cx - 3, cy - 3, 6, 6));
-        }
+        });
     }
 
     /**
@@ -287,21 +281,27 @@ public class PathTileOverlay extends GpsOverlay {
         }
     }
 
+    /** One world tile may appear in multiple local instance chunks. */
+    private void forEachTilePolygon(int location, java.util.function.Consumer<Polygon> draw) {
+        var points = toLocalInstance(client, location);
+        for (int i = 0; i < points.size(); i++) {
+            var tile = tilePolygon(points.get(i));
+            if (tile != null && tile.npoints > 0) draw.accept(tile);
+        }
+    }
+
     private Polygon tilePolygon(int point) {
         LocalPoint local = toLocalPoint(client, point);
         return local == null ? null : Perspective.getCanvasTilePoly(client, local);
     }
 
     private void highlightWorldTile(Graphics2D graphics, int location, Color fill, Color outline) {
-        PrimitiveIntList points = toLocalInstance(client, location);
-        for (int i = 0; i < points.size(); i++) {
-            Polygon poly = tilePolygon(points.get(i));
-            if (poly == null) continue;
+        forEachTilePolygon(location, poly -> {
             graphics.setColor(fill);
             graphics.fill(poly);
             graphics.setColor(outline);
             graphics.draw(poly);
-        }
+        });
     }
 
     /**
@@ -328,13 +328,10 @@ public class PathTileOverlay extends GpsOverlay {
     /** Both markers use two fading rings. A teleport expands the tile outline; an arrival
      * uses an ellipse that flattens with the pitch of the camera. */
     private void drawPulse(Graphics2D graphics, int location, Color colour, Pulse pulse) {
-        PrimitiveIntList points = toLocalInstance(client, location);
         long time = System.currentTimeMillis();
         Stroke previous = graphics.getStroke();
         graphics.setStroke(PULSE_STROKE);
-        for (int i = 0; i < points.size(); i++) {
-            Polygon tile = tilePolygon(points.get(i));
-            if (tile == null || tile.npoints == 0) continue;
+        forEachTilePolygon(location, tile -> {
             Rectangle bounds = tile.getBounds();
             for (int ring = 0; ring < 2; ring++) {
                 double phase = ((time + ring * 700) % 1400) / 1400.0;
@@ -343,7 +340,7 @@ public class PathTileOverlay extends GpsOverlay {
                 graphics.setColor(colorWithAlpha(colour, alpha));
                 graphics.draw(pulse == Pulse.DIAMOND ? diamondRing(tile, bounds, phase) : circleRing(bounds, phase));
             }
-        }
+        });
         graphics.setStroke(previous);
     }
 
@@ -357,8 +354,7 @@ public class PathTileOverlay extends GpsOverlay {
     private static Shape circleRing(Rectangle bounds, double phase) {
         double radius = Math.max(8, bounds.width) * (0.25 + phase * 1.1);
         double flatten = Math.min(1, Math.max(0.1, bounds.getHeight() / Math.max(1, bounds.width)));
-        return new Ellipse2D.Double(bounds.getCenterX() - radius, bounds.getCenterY() - radius * flatten,
-            radius * 2, radius * 2 * flatten);
+        return new Ellipse2D.Double(bounds.getCenterX() - radius, bounds.getCenterY() - radius * flatten, radius * 2, radius * 2 * flatten);
     }
 
     // Immutable strokes shared by every edge (BasicStroke is immutable; allocating three per edge

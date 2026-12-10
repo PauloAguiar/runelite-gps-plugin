@@ -6,8 +6,6 @@ import java.util.*;
 import java.util.List;
 import javax.swing.*;
 import javax.swing.border.*;
-import lombok.AccessLevel;
-import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import net.runelite.client.ui.components.*;
 
@@ -25,7 +23,7 @@ import static gps.RouteIcons.Glyph.*;
  * box so a long catalog never pushes the route list off screen. The route cards and the catalog
  * share one exclusion set: a route's method menu and the catalog row flip the same state.
  */
-final class MethodCatalogView {
+@RequiredArgsConstructor final class MethodCatalogView {
     /** The funnel-filter options. */
     @RequiredArgsConstructor enum Filter {
         ALL(null), DISABLED(null),
@@ -47,13 +45,13 @@ final class MethodCatalogView {
     private final Runnable relayout;
     // The filter box: a persistent component so typing keeps focus while only the rows below
     // repopulate. Shown only while the catalog is expanded.
-    private final IconTextField search = new IconTextField();
+    private final IconTextField search = searchBox(this::populateRows);
     // The scrollable rows box of the expanded catalog; repopulated in place when the filter changes.
     private JPanel rowsPanel;
     private JScrollPane rowsScroll;
     private final Set<String> expandedCategories = new HashSet<>();
     // Collapsed by default so the routes stay the focus; the user opens it to browse and toggle.
-    @Getter(AccessLevel.PACKAGE) private boolean expanded;
+    private boolean expanded;
     private Filter filter = Filter.ALL;
     // The inputs of the next build (see update).
     private List<TeleportMethod> catalog = List.of();
@@ -63,32 +61,17 @@ final class MethodCatalogView {
     private boolean bankItemsCounted;
     private int enabled, usable, included, charged;
 
-    MethodCatalogView(ShortestPathPlugin plugin, Runnable rebuild, Runnable relayout) {
-        this.plugin = plugin;
-        this.rebuild = rebuild;
-        this.relayout = relayout;
-        search.setIcon(IconTextField.Icon.SEARCH);
-        search.setBackground(DARKER_GRAY_COLOR);
-        search.setHoverBackgroundColor(DARK_GRAY_HOVER_COLOR);
-        onTextChanged(search.getDocument(), this::populateRows);
+    /** Streaming results usually reuse the catalog. Keep its controls and keyboard focus until an input changes. */
+    void update(List<TeleportMethod> methods, Set<TeleportMethod> excluded, Map<TeleportMethod, MethodAvailability> statuses) {
+        if (catalog.equals(methods) && exclusions.equals(excluded) && unavailable.equals(statuses)
+            && bankItemsCounted == usable(MethodAvailability.IN_BANK, plugin.getRoutesMode())) return;
+        catalog = methods;
+        exclusions = excluded;
+        unavailable = statuses;
+        rebuild.run();
     }
 
-    /** The inputs the next {@link #section()} builds from. */
-    void update(List<TeleportMethod> catalog, Set<TeleportMethod> exclusions, Map<TeleportMethod, MethodAvailability> unavailable) {
-        this.catalog = catalog;
-        this.exclusions = exclusions;
-        this.unavailable = unavailable;
-    }
-
-    List<TeleportMethod> catalog() { return catalog; }
-
-    boolean matchesInputs(List<TeleportMethod> methods, Set<TeleportMethod> excluded,
-        Map<TeleportMethod, MethodAvailability> statuses, AlternativeRoutesMode mode) {
-        return catalog.equals(methods) && exclusions.equals(excluded) && unavailable.equals(statuses)
-            && bankItemsCounted == usable(MethodAvailability.IN_BANK, mode);
-    }
-
-    int enabledCount() { return enabled; }
+    String summary() { return catalog.isEmpty() ? "" : enabled + "/" + catalog.size(); }
 
     /** Both section headings and the detail tooltip use the same availability snapshot. */
     void countMethods(AlternativeRoutesMode mode) {
@@ -104,20 +87,6 @@ final class MethodCatalogView {
                 enabled++;
                 if (method.isConsumable()) charged++;
             }
-        }
-    }
-
-    /** The rows box's scroll position, to carry over a rebuild (0 when there is none). */
-    int scrollPosition() { return rowsScroll != null ? rowsScroll.getVerticalScrollBar().getValue() : 0; }
-
-    /**
-     * Restores a carried-over scroll position after the rebuilt pane has been laid out (nested
-     * invokeLater), since a fresh scrollbar clamps everything to 0 until validation.
-     */
-    void restoreScroll(int position) {
-        if (position > 0 && rowsScroll != null) {
-            JScrollPane scroll = rowsScroll;
-            SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(() -> scroll.getVerticalScrollBar().setValue(position)));
         }
     }
 
@@ -170,7 +139,7 @@ final class MethodCatalogView {
         // the state text.
         JPanel section = sectionShell(new JLabel("Travel methods"), sidebarText("catalogCounts", enabled, usable, included, catalog.size()),
             expanded, () -> expanded = !expanded,
-            enabled + "/" + catalog.size(), LIGHT_GRAY_COLOR, false, rebuild);
+            summary(), LIGHT_GRAY_COLOR, false, rebuild);
 
         if (!expanded) {
             slotCollapsed();
@@ -185,21 +154,20 @@ final class MethodCatalogView {
             int permanent = enabled - charged;
             var breakdown = smallLabel(permanent + " permanent · " + charged + " charged", LIGHT_GRAY_COLOR);
             breakdown.setToolTipText(sidebarText("chargeCounts", permanent, charged));
-            breakdown.setAlignmentX(Component.LEFT_ALIGNMENT);
-            pad(breakdown, 0, 0, 4, 0);
+            insetRow(breakdown, 0, 0, 4, 0);
             section.add(breakdown);
         }
 
         // The filter box (persistent, see the field comment), only mounted while expanded, with a
         // funnel that opens a menu to narrow by disabled or unavailability kind.
         fullWidth(search, 30);
-        var filterWrap = panel(new BorderLayout(), DARK_GRAY_COLOR);
+        var filterWrap = row(0);
         pad(filterWrap, 0, 4, 0, 2);
-        filterWrap.add(control(funnel()), BorderLayout.CENTER);
-        var searchWrap = panel(new BorderLayout(), DARK_GRAY_COLOR);
+        filterWrap.add(control(funnel()));
+        var searchWrap = row(0);
         pad(searchWrap, 0, 0, 4, 0);
         fullWidth(searchWrap, 34);
-        searchWrap.add(search, BorderLayout.CENTER);
+        searchWrap.add(search);
         searchWrap.add(filterWrap, BorderLayout.EAST);
         section.add(searchWrap);
 
@@ -207,14 +175,16 @@ final class MethodCatalogView {
         // (or fully expanded) catalog never pushes the route list off screen. The rows panel tracks
         // the viewport width so the scrollbar sits beside the rows instead of clipping them.
         var rows = new ScrollableBox(null);
-        rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
-        rows.setBackground(DARK_GRAY_COLOR);
+        configureColumn(rows, DARK_GRAY_COLOR);
         var scroll = scrollingRows(rows);
         scroll.setAlignmentX(Component.LEFT_ALIGNMENT);
+        int previous = rowsScroll == null ? 0 : rowsScroll.getVerticalScrollBar().getValue();
         rowsPanel = rows;
         rowsScroll = scroll;
         populateRows();
         section.add(scroll);
+        // A fresh scrollbar clamps to zero until its viewport has been validated.
+        if (previous > 0) SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(() -> scroll.getVerticalScrollBar().setValue(previous)));
         pad(section, 0, 0, 8, 0);
         return section;
     }
@@ -278,7 +248,7 @@ final class MethodCatalogView {
         if (rows == null || scroll == null) return;
         rows.removeAll();
 
-        String text = search.getText() == null ? "" : search.getText().trim();
+        String text = search.getText().trim();
         boolean filtering = !text.isEmpty();
 
         Map<String, List<TeleportMethod>> grouped = new TreeMap<>();
@@ -292,8 +262,7 @@ final class MethodCatalogView {
             String message = filter.isActive() ? "No methods: " + filter.label.toLowerCase(Locale.ROOT)
                 : "No methods match \"" + escapeHtml(text) + "\"";
             JLabel none = wrappedLabel("<i>" + message + "</i>");
-            pad(none, 2, 4, 2, 0);
-            none.setAlignmentX(Component.LEFT_ALIGNMENT);
+            insetRow(none, 2, 4, 2, 0);
             rows.add(none);
         }
         for (var entry : grouped.entrySet()) {
@@ -302,17 +271,14 @@ final class MethodCatalogView {
             // A text filter or an active funnel filter force categories open so the matches show.
             boolean open = filtering || filter.isActive() || expandedCategories.contains(category);
             rows.add(categoryHeader(category, items, open));
-            if (open) {
-                for (var item : items) rows.add(itemRow(item));
-            }
+            if (open) for (var item : items) rows.add(itemRow(item));
         }
 
         // Bounded height: natural size for short lists, capped so the routes below stay visible.
         int height = Math.min(rows.getPreferredSize().height + 2, CATALOG_MAX_HEIGHT);
         scroll.setPreferredSize(new Dimension(10, height));
         scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
-        rows.revalidate();
-        rows.repaint();
+        relayout(rows);
         relayout.run();
     }
 
@@ -321,7 +287,7 @@ final class MethodCatalogView {
         boolean allIncluded = excludedCount == 0;
         boolean allExcluded = excludedCount == items.size();
 
-        var row = panel(new BorderLayout(3, 0), DARKER_GRAY_COLOR);
+        var row = row(3, DARKER_GRAY_COLOR);
         row.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, DARK_GRAY_COLOR),
             new EmptyBorder(3, 4, 3, 4)));
         fullWidth(row, Integer.MAX_VALUE);
@@ -339,13 +305,12 @@ final class MethodCatalogView {
         row.add(control(new JLabel(open ? CHEVRON_DOWN.icon : CHEVRON_RIGHT.icon)), BorderLayout.WEST);
 
         String count = allIncluded ? String.valueOf(items.size()) : included + "/" + items.size();
-        var name = new JLabel(category + " (" + count + ")");
-        name.setForeground(LIGHT_GRAY_COLOR);
-        row.add(name, BorderLayout.CENTER);
+        var name = label(category + " (" + count + ")", LIGHT_GRAY_COLOR);
+        row.add(name);
 
         row.add(control(toggle), BorderLayout.EAST);
 
-        row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        row.setCursor(HAND);
         row.setToolTipText(open ? "Collapse" : "Expand to toggle individual methods");
         onRowClick(row, () -> toggleCategory(category));
         return row;
@@ -354,7 +319,7 @@ final class MethodCatalogView {
     private JPanel itemRow(TeleportMethod item) {
         boolean excluded = exclusions.contains(item);
 
-        var row = panel(new BorderLayout(3, 0), DARKER_GRAY_COLOR);
+        var row = row(3, DARKER_GRAY_COLOR);
         pad(row, 2, 18, 2, 4);
         fullWidth(row, Integer.MAX_VALUE);
 
@@ -378,7 +343,7 @@ final class MethodCatalogView {
         // Centre the label at its preferred height instead of letting BorderLayout stretch it: a
         // stretched html JLabel top-anchors its text (the html view claims the full height), which
         // left the text floating high beside the vertically-centred icons.
-        row.add(verticallyCentered(text), BorderLayout.CENTER);
+        row.add(verticallyCentered(text));
 
         row.add(verticallyCentered(control(toggle)), BorderLayout.EAST);
 

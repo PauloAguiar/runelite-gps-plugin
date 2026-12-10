@@ -206,6 +206,11 @@ public class WorldPointUtil {
             current.getX(), current.getY(), current.getPlane(), diagonal);
     }
 
+    /** A named surface rectangle stored as name, x, y, width, height in a game data table. */
+    public static WorldArea surfaceArea(String[] row) {
+        return new WorldArea(Integer.parseInt(row[1]), Integer.parseInt(row[2]), Integer.parseInt(row[3]), Integer.parseInt(row[4]), 0);
+    }
+
     /**
      * Distance from a packed point to a {@link WorldArea} using Chebyshev metric,
      * respecting plane.

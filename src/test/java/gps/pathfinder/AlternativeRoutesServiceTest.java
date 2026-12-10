@@ -15,6 +15,7 @@ import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.client.callback.ClientThread;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertEquals;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -462,19 +463,17 @@ public class AlternativeRoutesServiceTest
 				route.getRawCost() >= previousRaw);
 			previousRaw = route.getRawCost();
 
-			int walked = route.getTrailingWalkSteps();
-			int transportUnits = 0;
-			for (int m = 0; m < route.getMethods().size(); m++)
+			int tiles = 0, elapsed = 0;
+			var path = route.getPath();
+			for (int i = 1; i < path.size(); i++)
 			{
-				walked += route.walkBefore(m);
+				PathStep arrival = path.get(i);
+				if (arrival.isWalking()) tiles += WorldPointUtil.distanceBetween(path.get(i - 1).getPackedPosition(), arrival.getPackedPosition());
+				elapsed += arrival.getElapsedUnits();
 			}
-			for (int duration : route.getMethodDurations())
-			{
-				transportUnits += CostUnits.fromTicks(duration);
-			}
-			assertTrue("Raw cost must decompose into walk units + 2×duration ticks ("
-					+ route.getRawCost() + " != " + walked + " + " + transportUnits + ")",
-				route.getRawCost() == walked + transportUnits);
+			assertEquals("Physical half-ticks include every door and transport", elapsed, route.getRawCost());
+			assertEquals("Walk labels count tiles only", tiles,
+				route.getTrailingWalkSteps() + route.getWalkBeforeSteps().stream().mapToInt(Integer::intValue).sum());
 		}
 	}
 

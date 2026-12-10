@@ -58,6 +58,23 @@ public class WildernessEscapeTest
 	}
 
 	@Test
+	public void switchingDestinationsForgetsFilteredWildernessSites()
+	{
+		when(config.avoidWilderness()).thenReturn(true);
+		when(config.useTeleportationItems()).thenReturn(gps.TeleportationItem.ALL);
+		var cfg = new TestPathfinderConfig(client, config);
+		cfg.refresh();
+		int first = WorldPointUtil.packWorldPoint(3339, 3696, 0);
+		int second = WorldPointUtil.packWorldPoint(3037, 3700, 0);
+		var mixed = new HashSet<>(Set.of(VARROCK, first));
+		cfg.filterLocations(mixed);
+		assertEquals(Set.of(VARROCK), mixed);
+		var next = new HashSet<>(Set.of(second));
+		cfg.filterLocations(next);
+		assertEquals(Set.of(second), next);
+	}
+
+	@Test
 	public void walksToTheFirstLegalBandThenTeleports()
 	{
 		assertTrue("premise: the start must lie in level-30+ wilderness",

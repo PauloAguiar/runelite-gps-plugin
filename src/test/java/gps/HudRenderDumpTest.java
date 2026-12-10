@@ -1,11 +1,14 @@
 package gps;
 
+import gps.pathfinder.PathStep;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.util.List;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import net.runelite.api.Client;
 import org.junit.Test;
@@ -13,10 +16,42 @@ import org.mockito.Mockito;
 
 /**
  * Scratch harness: renders the directions HUD's "Finding the best route" panel headlessly to a
- * PNG (GPS_HUD_DUMP=path) so its layout can be inspected without a client. Not a regression test.
+ * PNG (GPS_HUD_DUMP=path) so its layout can be inspected without a client. The pickup regression below also runs without an output path.
  */
 public class HudRenderDumpTest
 {
+	@Test
+	public void packedWithdrawalsStayOnTheHudAtTheBankEvenWithoutAWalkingStep()
+	{
+		var plugin = Mockito.mock(ShortestPathPlugin.class);
+		Mockito.when(plugin.display()).thenReturn(OverlaySettings.from(new TestShortestPathConfig()));
+		var overlay = new RouteDirectionsOverlay(Mockito.mock(Client.class), plugin);
+		overlay.setClearChildren(false);
+		var g = new BufferedImage(420, 160, BufferedImage.TYPE_INT_ARGB).createGraphics();
+		try
+		{
+			RouteOption bankTile = new RouteOption(List.of(new PathStep(42, false, 0)), List.of(), List.of(), List.of(), 0, 0, true, Set.of(), List.of(), 0);
+			for (RouteOption atBank : java.util.Arrays.asList(null, bankTile))
+			{
+				Mockito.when(plugin.getDisplayedRoute()).thenReturn(atBank);
+				Mockito.when(plugin.packingList()).thenReturn(List.of("2 x law rune"));
+				overlay.getPanelComponent().getChildren().clear();
+				org.junit.Assert.assertNotNull(overlay.render(g));
+				int oneItem = overlay.getPanelComponent().getChildren().size();
+				overlay.getPanelComponent().getChildren().clear();
+				Mockito.when(plugin.packingList()).thenReturn(List.of("2 x law rune", "Earth staff"));
+				org.junit.Assert.assertNotNull(overlay.render(g));
+				org.junit.Assert.assertEquals(oneItem + 1, overlay.getPanelComponent().getChildren().size());
+				Mockito.when(plugin.packingList()).thenReturn(List.of());
+				org.junit.Assert.assertNull(overlay.render(g));
+			}
+		}
+		finally
+		{
+			g.dispose();
+		}
+	}
+
 	@Test
 	public void dumpFindingPanel() throws Exception
 	{

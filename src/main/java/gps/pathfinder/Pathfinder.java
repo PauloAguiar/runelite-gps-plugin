@@ -1,7 +1,6 @@
 package gps.pathfinder;
 
 import java.util.*;
-import java.util.*;
 
 import java.util.function.*;
 import lombok.Getter;
@@ -20,25 +19,9 @@ public class Pathfinder implements Runnable {
     // an object per explored tile. This keeps a whole search to a handful of arrays (issue #491).
     private final NodeGraph graph;
     private final SearchHeuristic heuristic;
-    // Capacities should be enough to store all nodes without requiring the queue to grow
-    // They were found by checking the max queue size
-    private final IntDeque boundary = new IntDeque(4096);
     private final IntMinHeap pending;
-    // A* mode (heuristic attached): the ordering key is g + a consistent heuristic instead of g.
     @Getter private final boolean astar;
-    // Heap mode: every node goes through a cost-ordered queue and visited-marking moves from
-    // enqueue to dequeue (the first DEQUEUE of a state is via its cheapest parent; the first
-    // ENQUEUE isn't necessarily). Engaged whenever the ordering can be non-uniform: a heuristic is
-    // attached (A*), or ANY transport/teleport is usable — a popped transport feeds tiles back
-    // into the FIFO at an arbitrary cost behind entries with larger costs, after which FIFO order
-    // is no longer cost order and enqueue-marking claims tiles via non-cheapest parents (returning
-    // non-minimal routes). The FIFO fast-path remains only for genuinely uniform-cost searches,
-    // where its layer assumption actually holds.
-    private final boolean heapMode;
-    // The ordered queue for UNINFORMED heap-mode searches: a Dial's bucket queue keyed by g, whose
-    // O(1) push/pop keeps the map-wide floods (nearest-X) at FIFO-era speed — the binary heap's
-    // log n per node doubled their cpu. A* searches keep the heap: their key (g + h) can jump by
-    // the heuristic delta, and the field heuristic already keeps them small.
+    // Dial's queue preserves FIFO ties without skipping costly doors in an all-walking search.
     private final IntBucketQueue buckets;
     // Duplicate-enqueue pruner for the same searches: settle-dedup re-enqueues each tile from
     // every settled neighbour (~3-4x node volume); recording the best tentative cost per state
@@ -109,14 +92,14 @@ public class Pathfinder implements Runnable {
         this.targets = targets;
         this.costCap = costCap;
         this.astar = heuristic != null;
-        this.heapMode = astar || anyTransportsUsable(config);
-        this.buckets = (heapMode && !astar) ? new IntBucketQueue() : null;
+        this.buckets = astar ? null : new IntBucketQueue();
         // Tentative-cost pruning in BOTH heap regimes: it drops a re-enqueue whose g did not
         // improve, and with a tile-only heuristic a non-improving g is a non-improving f, so A*
         // ordering is untouched while the graph stops holding 3-4x the settled count.
-        this.tentative = heapMode ? new TentativeCosts(map) : null;
+        this.tentative = new TentativeCosts(map);
         this.graph = new NodeGraph(1 << 14, heuristic, initial);
-        this.pending = new IntMinHeap(graph, astar ? 4096 : 256);
+        graph.unitsPerTile = Math.max(1, config.getUnitsPerTile());
+        this.pending = astar ? new IntMinHeap(graph, 4096) : null;
         visited = new VisitedTiles(map);
         targetInWilderness = WildernessChecker.isInWilderness(targets);
         targetInBlockedRegion = anyInBlockedRegion(config.getLeagueModeState(), targets);
@@ -126,14 +109,6 @@ public class Pathfinder implements Runnable {
     }
 
     private boolean isTarget(int packed) { return Arrays.binarySearch(targetArray, packed) >= 0; }
-
-    /** Whether this search runs with an A* heuristic (identical costs, smaller exploration). */
-
-    /** Whether any transport or teleport is usable — the trigger for full heap ordering. */
-    private static boolean anyTransportsUsable(PathfinderConfig config) {
-        return config.getTransportsPacked(false).size() > 0 || config.getTransportsPacked(true).size() > 0
-            || config.getUsableTeleports(false).length > 0 || config.getUsableTeleports(true).length > 0;
-    }
 
     private static boolean anyInBlockedRegion(LeagueModeState league, Set<Integer> targets) {
         return league.isSeasonal() && targets != null && targets.stream().anyMatch(league::isInBlockedRegion);
@@ -178,6 +153,7 @@ public class Pathfinder implements Runnable {
         int count = nodes.size();
         for (int i = 0; i < count; i++) {
             int neighbor = nodes.get(i);
+            if (neighbor == NodeGraph.NO_NODE) continue;
             // Each graph.xxx(id) re-indexes a backing array, so read each neighbour field once and
             // reuse the loop-invariant node fields passed in (the JIT cached these for free when nodes
             // were objects, but not when they are int ids into structure-of-arrays storage).
@@ -188,27 +164,13 @@ public class Pathfinder implements Runnable {
                 if (config.avoidBlockedRegion(nodePacked, neighborPacked, targetInBlockedRegion)) continue;
             }
 
-            boolean neighborIsTransport = graph.isTransport(neighbor);
-            // Heap mode: nothing is marked at enqueue (the pop dedups instead — see the run loop)
-            // and every node is ordered through the cost-ordered queue — the g-keyed bucket queue
-            // for uninformed searches, the (g+h)-keyed heap for A*. Stats are counted at settle
-            // (pop) rather than here: enqueues include duplicates, so counting them would make the
-            // explored-size numbers incomparable with the FIFO search.
-            if (heapMode) {
-                if (buckets != null) buckets.add(neighbor, graph.cost(neighbor), graph.bankVisited(neighbor));
-                else pending.add(neighbor);
-                continue;
-            }
-            visited.set(neighbor, graph);
-            if (neighborIsTransport) {
-                pending.add(neighbor);
-                ++stats.transportsChecked;
-            }
-            else {
-                boundary.addLast(neighbor);
-                ++stats.nodesChecked;
-            }
+            enqueue(neighbor);
         }
+    }
+
+    private void enqueue(int node) {
+        if (astar) pending.add(node);
+        else buckets.add(node, graph.cost(node), graph.bankVisited(node));
     }
 
     /**
@@ -248,47 +210,23 @@ public class Pathfinder implements Runnable {
     /** A return leg continues the outbound bank visit, including its pickup cost already paid. */
     public void run(boolean alreadyBanked) {
         stats.start();
-        boundary.addFirst(graph.createTile(start, NodeGraph.NO_NODE, alreadyBanked, 0));
+        enqueue(graph.createTile(start, NodeGraph.NO_NODE, alreadyBanked, 0));
 
         long cutoffDurationMillis = config.getCalculationCutoffMillis();
         long cutoffTimeMillis = System.currentTimeMillis() + cutoffDurationMillis;
 
-        while (!boundary.isEmpty() || !pending.isEmpty() || (buckets != null && !buckets.isEmpty())) {
-            int boundaryHead = boundary.peekFirst();
-
-            int node;
-            boolean ordered;
-            if (buckets != null) {
-                // Uninformed heap mode: the boundary only ever holds the start; everything else
-                // comes cost-ordered from the bucket queue.
-                ordered = boundaryHead == NodeGraph.NO_NODE;
-                node = ordered ? buckets.poll() : boundary.pollFirst();
+        while (astar ? !pending.isEmpty() : !buckets.isEmpty()) {
+            int node = astar ? (int) pending.poll() : buckets.poll();
+            if (visited.get(node, graph)) continue;
+            visited.set(node, graph);
+            if (validateSettleOrder) {
+                int key = graph.orderCost(node);
+                if (key < lastSettledOrderCost)
+                    throw new IllegalStateException("Settle order decreased from " + lastSettledOrderCost + " to " + key);
+                lastSettledOrderCost = key;
             }
-            else {
-                int pendingHead = pending.peek();
-                ordered = pendingHead != NodeGraph.NO_NODE
-                    && (boundaryHead == NodeGraph.NO_NODE || graph.cost(pendingHead) < graph.cost(boundaryHead));
-                node = ordered ? pending.poll() : boundary.pollFirst();
-            }
-            if (node == NodeGraph.NO_NODE) continue;
-            if (ordered && heapMode) {
-                // In heap mode EVERY node dedups here: nothing is marked at enqueue, and cost
-                // ordering (plus a consistent heuristic in A* mode) makes the first dequeue optimal.
-                if (visited.get(node, graph)) continue;
-                visited.set(node, graph);
-                if (validateSettleOrder) {
-                    int settledKey = graph.orderCost(node);
-                    if (settledKey < lastSettledOrderCost) {
-                        throw new IllegalStateException("Settle order violated: orderCost " + settledKey
-                            + " settled after " + lastSettledOrderCost + " — inadmissible heuristic or polluted ordering key");
-                    }
-                    lastSettledOrderCost = settledKey;
-                }
-                // Heap mode counts distinct settled states (enqueues include duplicates); the FIFO
-                // search counts at enqueue, where marking makes every count unique.
-                if (graph.isTransport(node)) ++stats.transportsChecked;
-                else ++stats.nodesChecked;
-            }
+            if (graph.isTransport(node)) ++stats.transportsChecked;
+            else ++stats.nodesChecked;
             // Cost cap, checked against f = g + h (orderCost), not g alone: with an admissible h,
             // g + h > cap proves no completion within the cap exists through this node, so it can be
             // skipped long before its g reaches the ceiling. This is what keeps a capped search that
@@ -358,20 +296,23 @@ public class Pathfinder implements Runnable {
             finalCost = 0;
         }
 
-        boundary.clear();
         visited.clear();
-        pending.clear();
+        if (pending != null) pending.clear();
         if (buckets != null) buckets.clear();
-        if (tentative != null) tentative.clear();
+        tentative.clear();
         graph.release();
 
         // Ignoring a wait gives a lower bound. If this path needs no wait it is already optimal.
         // Only a winning path that actually needs a wait warrants the multi-label search.
         TravelCooldowns initial = config.getOutwardCooldowns();
         int delay = graph.timed ? 0 : new TravelCooldowns(initial, result).extraWaitTicks;
-        if (delay > 0) {
-            int cap = reachedTarget == WorldPointUtil.UNDEFINED ? costCap : (int) Math.min(costCap, finalCost + 2L * delay);
+        RoundTripItems supplies = config.getRoundTripItems();
+        int shortage = supplies == null ? 0 : supplies.shortage(result, config.isItemsPacked());
+        if (delay > 0 || shortage != 0) {
+            int cap = shortage != 0 || reachedTarget == WorldPointUtil.UNDEFINED ? costCap : (int) Math.min(costCap, finalCost + 2L * delay);
             Pathfinder retry = new Pathfinder(config, start, targets, cap, heuristic, initial == null ? TravelCooldowns.EMPTY : initial);
+            retry.graph.journey = shortage == 0 ? graph.journey : new JourneySupplies(supplies,
+                shortage | (graph.journey == null ? 0 : graph.journey.categories), config.isItemsPacked());
             retry.dynamicCostCap = dynamicCostCap;
             retry.run(alreadyBanked);
             result = retry.finalPath;

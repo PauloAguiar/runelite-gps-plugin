@@ -23,9 +23,8 @@ import gps.transport.*;
     private final PrimitiveIntHashMap<Transport[]> displayTransports;
     private final Transport[] usableTeleports;
 
-    TransportAvailability withRemainingItems(RoundTripItems items, boolean bank, Set<TeleportMethod> excluded) {
-        Transport[] kept = Arrays.stream(usableTeleports)
-            .filter(t -> !excluded.contains(t.method()) && items.available(t, bank)).toArray(Transport[]::new);
+    TransportAvailability withRemainingItems(RoundTripItems items, boolean bank) {
+        Transport[] kept = Arrays.stream(usableTeleports).filter(t -> items.available(t, bank)).toArray(Transport[]::new);
         return kept.length == usableTeleports.length ? this : new TransportAvailability(transportsPacked, displayTransports, kept);
     }
 
@@ -57,6 +56,7 @@ import gps.transport.*;
      * re-grouping every usable transport (which allocated ~4 MB per search).
      */
     public TransportAvailability filtered(Set<TeleportMethod> excluded, List<Transport> extras) {
+        if (excluded.isEmpty() && extras.isEmpty()) return this;
         var copy = new Copy();
         if (!excluded.isEmpty()) {
             transportsPacked.forEach((origin, transports) -> {
@@ -153,38 +153,26 @@ import gps.transport.*;
         }
 
         void remapPohTransports() {
-            int pohLanding = PlayerOwnedHouse.LANDING;
             List<Transport> pohTransports = new ArrayList<>();
-
-            for (int origin : transportsByOrigin.keys()) {
-                int originX = WorldPointUtil.unpackWorldX(origin);
-                int originY = WorldPointUtil.unpackWorldY(origin);
-                if (PlayerOwnedHouse.isInside(originX, originY)) {
-                    pohTransports.addAll(transportsByOrigin.get(origin));
-                    // Kept in the pathfinding view, collapsed out of the display view.
+            transportsByOrigin.forEach((origin, rows) -> {
+                if (PlayerOwnedHouse.isInside(origin)) {
+                    pohTransports.addAll(rows);
                     pohOrigins.add(origin);
                 }
-            }
-
-            if (!pohTransports.isEmpty()) {
-                List<Transport> landing = transportsByOrigin.get(pohLanding);
-                if (landing == null) {
-                    landing = new ArrayList<>(pohTransports.size());
-                    transportsByOrigin.put(pohLanding, landing);
-                }
-                landing.addAll(pohTransports);
-            }
+            });
+            // The primitive map appends to the landing's existing row list, if present.
+            if (!pohTransports.isEmpty()) transportsByOrigin.put(PlayerOwnedHouse.LANDING, pohTransports);
         }
 
         TransportAvailability build() {
             int expected = Math.max(1, transportsByOrigin.size());
             var packed = new PrimitiveIntHashMap<Transport[]>(expected);
             var display = new PrimitiveIntHashMap<Transport[]>(expected);
-            for (int origin : transportsByOrigin.keys()) {
-                Transport[] transports = transportsByOrigin.get(origin).toArray(EMPTY_TRANSPORTS);
+            transportsByOrigin.forEach((origin, rows) -> {
+                Transport[] transports = rows.toArray(EMPTY_TRANSPORTS);
                 packed.put(origin, transports);
                 if (!pohOrigins.contains(origin)) display.put(origin, transports);
-            }
+            });
             return new TransportAvailability(packed, display, usableTeleports.toArray(EMPTY_TRANSPORTS));
         }
     }

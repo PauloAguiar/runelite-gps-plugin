@@ -3,6 +3,7 @@ package gps.pathfinder;
 import static net.runelite.api.Constants.REGION_SIZE;
 
 import java.util.Arrays;
+import java.util.EnumSet;
 import static gps.WorldPointUtil.*;
 
 public class VisitedTiles {
@@ -14,8 +15,8 @@ public class VisitedTiles {
     private CooldownFrontier timed;
     // Abstract nodes are visited separately from tile nodes because they represent
     // global search states, not map positions.
-    private final boolean[] abstractVisitedWithoutBank = new boolean[AbstractNodeKind.values().length];
-    private final boolean[] abstractVisitedWithBank = new boolean[AbstractNodeKind.values().length];
+    private final EnumSet<AbstractNodeKind> abstractWithoutBank = EnumSet.noneOf(AbstractNodeKind.class);
+    private final EnumSet<AbstractNodeKind> abstractWithBank = EnumSet.noneOf(AbstractNodeKind.class);
 
     public VisitedTiles(CollisionMap map) {
         this.map = map;
@@ -31,10 +32,7 @@ public class VisitedTiles {
     public boolean get(int x, int y, int plane, boolean bankVisited) {
         long[][] visitedRegions = bankVisited ? visitedRegionsWithBank : visitedRegionsWithoutBank;
         int regionIndex = regionExtents.forTile(x, y);
-        if (regionIndex < 0 || regionIndex >= visitedRegions.length) {
-            return true; // Region is out of bounds; report that it's been visited to avoid exploring it
-            // further
-        }
+        if (regionIndex < 0) return true;
 
         long[] region = visitedRegions[regionIndex];
         // An unknown region is unexplored. A missing plane in a known region is out of bounds.
@@ -52,43 +50,34 @@ public class VisitedTiles {
         }
         else if (getAbstract(graph.abstractKind(id), bank)) return true;
         return timed != null && timed.dominated(graph.packedPosition(id), graph.isTile(id) ? null : graph.abstractKind(id),
-            bank, graph.cost(id), graph.cooldowns(id), graph);
+            bank, id, graph);
     }
 
     public boolean getAbstract(AbstractNodeKind abstractKind, boolean bankVisited) {
-        return bankVisited ? abstractVisitedWithBank[abstractKind.ordinal()] : abstractVisitedWithoutBank[abstractKind.ordinal()];
+        return (bankVisited ? abstractWithBank : abstractWithoutBank).contains(abstractKind);
     }
 
     boolean abstractSettled(AbstractNodeKind kind, int tileNode, NodeGraph graph) {
         boolean bank = graph.bankVisited(tileNode);
-        return getAbstract(kind, bank) || (timed != null && timed.dominated(0, kind, bank, graph.cost(tileNode),
-            graph.cooldowns(tileNode), graph));
+        return getAbstract(kind, bank) || (timed != null && timed.dominated(0, kind, bank, tileNode, graph));
     }
 
     public boolean set(int id, NodeGraph graph) {
-        if (graph.cooldowns(id) != 0) {
+        if (graph.cooldowns(id) != 0 || graph.journey != null && graph.supplies(id) != 0) {
             if (timed == null) timed = new CooldownFrontier();
             timed.record(id, graph);
             return true;
         }
         if (graph.isTile(id)) return set(graph.packedPosition(id), graph.bankVisited(id));
 
-        AbstractNodeKind abstractKind = graph.abstractKind(id);
-        boolean visited = getAbstract(abstractKind, graph.bankVisited(id));
-        if (graph.bankVisited(id)) {
-            abstractVisitedWithBank[abstractKind.ordinal()] = true;
-            // A banked abstract state dominates the equivalent unbanked state.
-        }
-        abstractVisitedWithoutBank[abstractKind.ordinal()] = true;
-        return !visited;
+        var kind = graph.abstractKind(id);
+        boolean unique = abstractWithoutBank.add(kind);
+        return graph.bankVisited(id) ? abstractWithBank.add(kind) : unique;
     }
 
     public boolean set(int x, int y, int plane, boolean bankVisited) {
         int regionIndex = regionExtents.forTile(x, y);
-        if (regionIndex < 0 || regionIndex >= visitedRegionsWithoutBank.length) {
-            return false; // Region is out of bounds; report that it's been visited to avoid exploring it
-            // further
-        }
+        if (regionIndex < 0) return false;
 
         // A banked tile also dominates its unbanked counterpart.
         boolean unique = setInRegion(visitedRegionsWithoutBank, regionIndex, x, y, plane);
@@ -116,7 +105,7 @@ public class VisitedTiles {
         timed = null;
         Arrays.fill(visitedRegionsWithoutBank, null);
         Arrays.fill(visitedRegionsWithBank, null);
-        Arrays.fill(abstractVisitedWithoutBank, false);
-        Arrays.fill(abstractVisitedWithBank, false);
+        abstractWithoutBank.clear();
+        abstractWithBank.clear();
     }
 }

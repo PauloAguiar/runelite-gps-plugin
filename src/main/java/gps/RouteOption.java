@@ -35,15 +35,9 @@ import gps.pathfinder.*;
      * directions overlay's time estimates.
      */
     private final List<Integer> methodDurations;
-    /**
-     * Blended search cost in CostUnits (run-tiles, 0.3s each): time-normalized walk + transport
-     * travel, plus any configured method weights. Routes are ordered by this; lower is faster.
-     */
+    /** Preference-adjusted search score in half-ticks. */
     private final int totalCost;
-    /**
-     * The path's cost without any configured weights, in CostUnits (run-tiles, 0.3s each): its ETA.
-     * Equal to {@link #totalCost} when no weights applied to this route.
-     */
+    /** Estimated elapsed half-ticks, including waits and bank interactions. */
     private final int rawCost;
     /**
      * Whether the path actually reaches the exact target. When false it ends at the closest reachable
@@ -122,31 +116,79 @@ import gps.pathfinder.*;
             List.of(), walkBeforeSteps, trailingWalkSteps, turnaroundIndex);
     }
 
-    public List<Transport> getBankTransports() { return bankTransports == null ? List.of() : bankTransports; }
+    private Set<TeleportMethod> packedMethods;
+    private List<Transport> packedConnectors;
+
+    void setPackingRequirements(Set<TeleportMethod> methods, List<Transport> connectors) {
+        packedMethods = Set.copyOf(methods);
+        packedConnectors = List.copyOf(connectors);
+    }
+
+    public Set<TeleportMethod> getBankMethods() { return packedMethods == null ? bankMethods : packedMethods; }
+
+    public List<Transport> getBankTransports() {
+        if (packedConnectors != null) return packedConnectors;
+        return bankTransports == null ? List.of() : bankTransports;
+    }
 
     private boolean recommended;
     private boolean usableNow;
     private boolean oncePacked;
     @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
 
+    Set<Integer> remainingPickups(int bankStep, RoundTripItems live) {
+        return live != null && live.spend(path.subList(bankStep + 1, path.size()), true) == null
+            ? live.pickups().keySet() : roundTripPickups.keySet();
+    }
+
+    boolean receiptCovers(Transport row) { return !roundTripPickups.isEmpty() && RoundTripItems.tracks(row); }
+
+    static final Comparator<RouteOption> FEWER_STOPS = Comparator.comparing(RouteOption::isViaBank)
+        .thenComparingInt(r -> r.getMethods().size()).thenComparing(RouteOption::usesSupplies);
+    static final Comparator<RouteOption> BY_COST = Comparator.comparingInt(RouteOption::getTotalCost).thenComparing(FEWER_STOPS);
+
+    // Owned routes have a receipt from the actual variant used. Planning estimates fall back to their transport rows.
+    private Boolean spentSupplies;
+    void applySpend(RoundTripItems stock) {
+        spentSupplies = stock.spentSupplies();
+        roundTripPickups = stock.pickups();
+    }
+
+    private boolean usesSupplies() {
+        if (spentSupplies == null) spentSupplies = methods.stream().anyMatch(TeleportMethod::isConsumable)
+            || path.stream().anyMatch(step -> RoundTripItems.tracks(step.getTransport()));
+        return spentSupplies;
+    }
+
     static RouteOption fastestUsable(List<RouteOption> routes, Predicate<RouteOption> reaches) {
-        return routes.stream().filter(route -> !route.needsHost()).filter(reaches)
-            .min(Comparator.comparingInt(RouteOption::getTotalCost).thenComparing(RouteOption::isViaBank)).orElse(null);
+        return routes.stream().filter(route -> !route.needsHost()).filter(reaches).min(BY_COST).orElse(null);
+    }
+
+    boolean fromHere(AlternativeRoutesMode mode) {
+        return !oncePacked && !needsHost() && (!mode.showsPlanningRoutes() || usableNow);
     }
 
     boolean needsHost() { return methods.contains(HostedHouse.BOARD_ENTRY); }
 
     void markRecommended() { recommended = true; markUsableNow(); }
 
-    int etaSeconds() { return (int) Math.ceil(totalCost * CostUnits.SECONDS_PER_UNIT); }
+    int etaSeconds() { return (int) Math.ceil(rawCost * CostUnits.SECONDS_PER_UNIT); }
 
     void markUsableNow() { usableNow = true; }
 
     void markOncePacked() { oncePacked = true; }
 
-    boolean sameJourney(RouteOption other) {
-        return methods.equals(other.methods) && sameItinerary(other);
+    /** The entire promised sequence must follow a real withdrawal on the way to the same landing. */
+    boolean matchesPackingTip(RouteOption tip) {
+        int bank = RouteItemCue.bankStep(this);
+        if (bank < 0 || !reached || isRoundTrip() || needsHost() || tip.getMethods().isEmpty()
+            || RouteVerdicts.arrivalTile(this) != RouteVerdicts.arrivalTile(tip)) return false;
+        int after = 0;
+        while (after < methodEdgeIndexes.size() && methodEdgeIndexes.get(after) <= bank) after++;
+        return methods.subList(after, methods.size()).equals(tip.getMethods()) && getBankTransports().containsAll(tip.getBankTransports());
     }
+
+    boolean sameJourney(RouteOption other) { return methods.equals(other.methods) && sameItinerary(other); }
 
     /** Compares every leg except the method identities, which each caller matches separately. */
     boolean sameItinerary(RouteOption other) {
@@ -155,7 +197,7 @@ import gps.pathfinder.*;
             || !methodDurations.equals(other.methodDurations) || path.size() != other.path.size()) return false;
         for (int i = 0; i < path.size(); i++) {
             PathStep a = path.get(i), b = other.path.get(i);
-            if (a.getPackedPosition() != b.getPackedPosition() || a.getCost() != b.getCost()
+            if (a.getPackedPosition() != b.getPackedPosition() || a.getCost() != b.getCost() || a.getElapsedUnits() != b.getElapsedUnits()
                 || a.isBankVisited() != b.isBankVisited() || a.isWalking() != b.isWalking() || a.getWaitTicks() != b.getWaitTicks()
                 || (a.getTransport() != b.getTransport() && !methodEdgeIndexes.contains(i))) return false;
         }
@@ -182,7 +224,7 @@ import gps.pathfinder.*;
     /**
      * Whether one of this route's methods requires a bank withdrawal first (see {@link #bankMethods}).
      */
-    public boolean isViaBank() { return !bankMethods.isEmpty() || !getBankTransports().isEmpty(); }
+    public boolean isViaBank() { return !oncePacked && (!bankMethods.isEmpty() || !getBankTransports().isEmpty()); }
 
     /** Whether every method is a sailing leg: the route never leaves the water system. */
     public boolean isPureSail() { return onlySailing(methods); }

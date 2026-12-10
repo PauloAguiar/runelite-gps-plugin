@@ -134,6 +134,13 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         refreshFonts();
         long now = System.currentTimeMillis();
         RouteOption route = plugin.getDisplayedRoute();
+        List<Step> steps = route == null ? List.of() : plugin.getRouteDirections(route);
+        List<String> pickups = plugin.packingList();
+        if (steps.isEmpty() && !pickups.isEmpty()) {
+            arrivalShowing = false;
+            nearEndAtMillis = Long.MIN_VALUE / 2;
+            return renderPanel(graphics, directionsHeader(pickups));
+        }
         if (route == null) {
             // A fresh destination whose routes are still computing: the ground stays clear, the
             // HUD says so — a line that may still change is never shown as the route.
@@ -153,7 +160,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             return null;
         }
         arrivalShowing = false;
-        List<Step> steps = plugin.getRouteDirections(route);
         if (steps.isEmpty()) return null;
         updateProgress(route, steps, now);
         // "About to arrive" needs more than a small ETA — straight-line proximity can undercut
@@ -166,16 +172,14 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         int current = currentStepIndex(steps);
 
         String time = RouteDirections.formatDuration((int) ceil(liveRemainingTicks * RouteDirections.SECONDS_PER_TICK));
-        String etaText = route.isOncePacked() ? time + " once packed" : "ETA: " + time;
+        String etaText = "ETA: " + time;
 
         // First pass: collect the lines, then size the panel to the widest one (within bounds) so
         // content is neither wrapped nor needlessly clipped; only lines beyond MAX_WIDTH truncate.
-        arrivalDestination = plugin.getDestinationLine();
-        List<Line> lines = destinationLines(arrivalDestination);
+        List<Line> lines = directionsHeader(pickups);
         // "Destination set by ...", or during a bank trip what resumes after it (BankDetour.headerLine).
         // The compact overlay shows the steps only, without their times.
         boolean compact = plugin.display().compactOverlay;
-        if (compact && route.isOncePacked()) lines.add(new Line("Pack your bank items first", fontOther, UPCOMING, null));
         // Drifting off the drawn path: warn before the route is recomputed (the middle of the three
         // distance bands — see ShortestPathPlugin's off-route handling).
         if (plugin.isOffRouteWarning()) {
@@ -371,8 +375,27 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         int py = 4;
         // The destination's glyph: a location pin, or a bank while a bank trip will resume a
         // replaced route (the destination line says what comes after it).
-        if (plugin.isBankDetour()) drawBankGlyph(graphics, px, py, s, accent);
-        else drawPinGlyph(graphics, px, py, s, accent);
+        Graphics2D glyph = (Graphics2D) graphics.create();
+        try {
+            glyph.translate(px, py);
+            glyph.scale(s, s);
+            glyph.setColor(accent);
+            if (plugin.isBankDetour()) {
+                glyph.fillPolygon(new int[]{0, 10, 5}, new int[]{4, 4, 0}, 3);
+                glyph.fillRect(0, 4, 10, 1);
+                for (int x = 1; x < 9; x += 3) glyph.fillRect(x, 5, 2, 6);
+                glyph.fillRect(0, 11, 10, 2);
+            }
+            else {
+                glyph.fillOval(0, 0, 9, 9);
+                glyph.fillPolygon(new int[]{1, 8, 4}, new int[]{7, 7, 13}, 3);
+                glyph.setColor(new Color(0x101010));
+                glyph.fillOval(3, 3, 3, 3);
+            }
+        }
+        finally {
+            glyph.dispose();
+        }
 
         graphics.setFont(fontCurrent);
         graphics.setColor(Color.BLACK);
@@ -383,35 +406,6 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         // Accent rule under the header row.
         graphics.setColor(colorWithAlpha(accent, 170));
         graphics.drawLine(4, py + round(15 * s), panelSize.width - 4, py + round(15 * s));
-    }
-
-    /** Location pin: round head with a tail, hollow centre, 9 x 13 at scale 1. */
-    static void drawPinGlyph(Graphics2D graphics, int px, int py, float s, Color accent) {
-        graphics.setColor(accent);
-        graphics.fillOval(px, py, round(9 * s), round(9 * s));
-        var tail = new Polygon(new int[]{px + round(1 * s), px + round(8 * s), px + round(4 * s)},
-            new int[]{py + round(7 * s), py + round(7 * s), py + round(13 * s)},
-            3);
-        graphics.fillPolygon(tail);
-        graphics.setColor(new Color(0x101010));
-        graphics.fillOval(px + round(3 * s), py + round(3 * s), round(3 * s), round(3 * s));
-    }
-
-    /**
-     * Bank, the map-legend kind: a pediment over three columns on a plinth, 10 x 13 at scale 1,
-     * the pin's footprint so the "GPS" title beside it stays put.
-     */
-    static void drawBankGlyph(Graphics2D graphics, int px, int py, float s, Color accent) {
-        graphics.setColor(accent);
-        int width = round(10 * s);
-        graphics.fillPolygon(new Polygon(new int[]{px, px + width, px + round(5 * s)},
-            new int[]{py + round(4 * s), py + round(4 * s), py},
-            3));
-        graphics.fillRect(px, py + round(4 * s), width, max(1, round(1 * s)));
-        int columnWidth = max(1, round(2 * s));
-        for (int i = 0; i < 3; i++)
-            graphics.fillRect(px + round((1 + 3 * i) * s), py + round(5 * s), columnWidth, round(6 * s));
-        graphics.fillRect(px, py + round(11 * s), width, max(1, round(2 * s)));
     }
 
     /**
@@ -535,6 +529,13 @@ public class RouteDirectionsOverlay extends OverlayPanel {
         lines.add(new Line("in " + RouteDirections.formatDuration((int) (arrivalElapsedMillis / 1000)), fontNext, NEXT, null, true));
         lines.add(new Line("(click to dismiss)", fontOther, DONE, null, true));
         return renderPanel(graphics, lines);
+    }
+
+    private List<Line> directionsHeader(List<String> pickups) {
+        arrivalDestination = plugin.getDestinationLine();
+        List<Line> lines = destinationLines(arrivalDestination);
+        for (String pickup : pickups) lines.add(new Line("Planned pickup: " + pickup, fontOther, NEXT, null));
+        return lines;
     }
 
     private List<Line> destinationLines(String label) {
@@ -723,13 +724,15 @@ public class RouteDirectionsOverlay extends OverlayPanel {
             // Nowhere near the route (long off-path detour): hold the last honest estimate.
             return;
         reachedIndex = selection.index;
-        liveRemainingTicks = selection.distance / 2.0 + remainingTicksAt[selection.index];
+        var config = plugin.getPathfinderConfig();
+        double walkBack = selection.distance * (config == null ? 1 : max(1, config.getUnitsPerTile())) / 2.0;
+        liveRemainingTicks = walkBack + remainingTicksAt[selection.index];
         if (reachedIndex + 1 < path.size()) {
             PathStep next = path.get(reachedIndex + 1);
             if (next.getWaitTicks() > 0) {
                 // The in-game cooldown keeps running while stationary, or while choosing a different route.
                 remainingWaitTicks = TravelCooldowns.remainingTicks(next.getTransport(), client::getVarpValue, now);
-                liveRemainingTicks += max(0, remainingWaitTicks - selection.distance / 2.0) - next.getWaitTicks();
+                liveRemainingTicks += max(0, remainingWaitTicks - walkBack) - next.getWaitTicks();
             }
         }
         lastSelectionDistance = selection.distance;
@@ -763,9 +766,7 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     /**
      * The step the player is currently executing: the first whose span isn't finished.
      */
-    Step currentStep(List<Step> steps) {
-        return steps.isEmpty() ? null : steps.get(currentStepIndex(steps));
-    }
+    Step currentStep(List<Step> steps) { return steps.isEmpty() ? null : steps.get(currentStepIndex(steps)); }
 
     private int currentStepIndex(List<Step> steps) {
         for (int i = 0; i < steps.size(); i++)
@@ -820,27 +821,21 @@ public class RouteDirectionsOverlay extends OverlayPanel {
     /** Whether the player is at the helm (SAILING_BOARDED_BOAT). */
     private boolean aboard() { return client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT) != 0; }
 
-    /**
-     * Remaining route time (ticks) from each path index. When the path carries the search's
-     * cumulative costs (plan step N9) the table is exact: {@code (cost[last] - cost[i]) / 2}, the
-     * same number the route card shows in seconds. Otherwise: total of all later steps plus the
-     * linear remainder of the step spanning the index. Index 0 holds the whole journey.
-     */
     /** A ride's duration as the ETA table sees it, so mid-ride interpolation stays on the same line. */
     private double rideTicks(Step ride) {
         int start = ride.startIn(remainingTicksAt.length);
         int end = ride.endIn(remainingTicksAt.length, start);
+        if (progressRoute.sailingJumpDepartures().contains(start)) return ride.getTicks();
         return max(0, remainingTicksAt[start] - remainingTicksAt[end] - progressRoute.getPath().get(end).getWaitTicks());
     }
 
     static double[] buildRemainingTicks(RouteOption route, List<Step> steps) {
         List<PathStep> path = route.getPath();
         int pathSize = path.size();
-        if (RouteDirections.hasPathCosts(path)) {
+        var elapsed = RouteDirections.elapsedAt(path);
+        if (elapsed != null) {
             var exact = new double[pathSize];
-            int end = path.get(pathSize - 1).getCost();
-            for (int i = 0; i < pathSize; i++)
-                exact[i] = max(0, end - path.get(i).getCost()) / (double) CostUnits.UNITS_PER_TICK;
+            for (int i = 0; i < pathSize; i++) exact[i] = (elapsed[pathSize - 1] - elapsed[i]) / (double) CostUnits.UNITS_PER_TICK;
             return exact;
         }
         var remaining = new double[pathSize];

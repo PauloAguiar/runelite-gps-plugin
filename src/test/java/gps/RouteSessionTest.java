@@ -97,7 +97,7 @@ public class RouteSessionTest
 	}
 
 	@Test
-	public void aNeverStartedPickYieldsToSomethingFarBetter()
+	public void aValidExplicitPickSurvivesEvenWhenOtherRoutesAreFaster()
 	{
 		RouteSession session = new RouteSession();
 		session.begin(1, T1);
@@ -110,14 +110,30 @@ public class RouteSessionTest
 		RouteOption a2 = route(100, SPELL);
 		RouteOption b2 = route(300, RING);
 		session.settle(List.of(a2, b2), false, 250, () -> 0);
-		assertNull("300 against a best of 100, standing at the start: not stability", session.selected());
-		assertSame(a2, session.displayed(T1));
+		assertSame(b2, session.selected());
+		assertSame(b2, session.displayed(T1));
 
-		// The same page, but the pick was under way (progress past the start): it is kept.
-		session.select(1);
+		// The same page after departure also preserves the pick.
 		session.begin(1, T1);
 		session.settle(List.of(a2, b2), false, 250, () -> 7);
 		assertSame(b2, session.selected());
+	}
+
+	@Test
+	public void anUnavailableManualPickExplainsTheFallbackUntilThePlayerChoosesAgain()
+	{
+		var session = new RouteSession();
+		var a = route(100, SPELL);
+		var b = route(110, CART);
+		session.begin(1, T1);
+		session.settle(List.of(a, b), false, 250, () -> 0);
+		assertTrue(session.select(b, T1));
+		session.begin(1, T1);
+		session.settle(List.of(a), false, 250, () -> 0);
+		assertSame(a, session.displayed(T1));
+		assertTrue(session.isPickReplaced());
+		assertTrue(session.select(a, T1));
+		assertFalse(session.isPickReplaced());
 	}
 
 	@Test
@@ -145,6 +161,37 @@ public class RouteSessionTest
 
 		session.begin(1, T2);
 		assertNull("a new destination draws nothing until it settles", session.displayed(T2));
+	}
+
+	@Test
+	public void clickFollowsTheDisplayedRouteAcrossAStreamAndCannotCrossDestinations()
+	{
+		RouteSession session = new RouteSession();
+		session.begin(1, T1);
+		RouteOption a = route(100, SPELL), b = route(160, RING);
+		session.stream(List.of(a, b));
+		session.stream(List.of(b, a));
+		assertTrue(session.select(b, T1));
+		assertSame(b, session.selected());
+		assertNull(session.displayed(T2));
+		session.begin(1, T2);
+		assertNull(session.selected());
+		assertFalse(session.select(b, T1));
+		session.settle(List.of(a, b), false, 25, () -> 0);
+		assertSame(a, session.displayed(T2));
+	}
+
+	@Test
+	public void previewOnlyPageCannotDriveTheHud()
+	{
+		RouteSession session = new RouteSession();
+		session.begin(1, T1, AlternativeRoutesMode.ALL_EVERYTHING, false);
+		RouteOption packed = route(100, SPELL), unavailable = route(90, RING);
+		packed.markOncePacked();
+		session.settle(List.of(unavailable, packed), false, 25, () -> 0);
+		assertNull(session.displayed(T1));
+		assertFalse(session.select(packed, T1));
+		assertFalse(session.select(unavailable, T1));
 	}
 
 	@Test

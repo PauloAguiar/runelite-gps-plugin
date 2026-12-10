@@ -82,22 +82,17 @@ import lombok.extern.slf4j.Slf4j;
         return value instanceof Integer ? (int) value : defaultValue;
     }
 
+    static <T> T byLabel(T[] choices, Object label, T fallback) {
+        for (T choice : choices) if (choice.toString().equals(label)) return choice;
+        return fallback;
+    }
+
     public static TeleportationItem override(String key, TeleportationItem defaultValue) {
-        Object value = active.get(key);
-        if (value instanceof String) {
-            TeleportationItem item = TeleportationItem.fromType((String) value);
-            if (item != null) return item;
-        }
-        return defaultValue;
+        return byLabel(TeleportationItem.values(), active.get(key), defaultValue);
     }
 
     public static JewelleryBoxTier override(String key, JewelleryBoxTier defaultValue) {
-        Object value = active.get(key);
-        if (value instanceof String) {
-            JewelleryBoxTier tier = JewelleryBoxTier.fromType((String) value);
-            if (tier != null) return tier;
-        }
-        return defaultValue;
+        return byLabel(JewelleryBoxTier.values(), active.get(key), defaultValue);
     }
 
     public static Color override(String key, Color defaultValue) {

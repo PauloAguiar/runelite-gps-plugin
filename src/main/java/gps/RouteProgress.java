@@ -38,22 +38,24 @@ final class RouteProgress {
      * available (callers fall back to straight-line rules).
      */
     static Map<Integer, Integer> walkDistances(CollisionMap map, int fromPacked, int radius) {
-        if (map == null) return null;
+        return map == null ? null : walkDistances(fromPacked, radius, map::canStep);
+    }
+
+    /** Flood the loaded walking graph once; the caller supplies its collision rules. */
+    static Map<Integer, Integer> walkDistances(int start, int radius, java.util.function.BiPredicate<Integer, Integer> canStep) {
         Map<Integer, Integer> distances = new HashMap<>();
-        distances.put(fromPacked, 0);
+        distances.put(start, 0);
         var queue = new ArrayDeque<Integer>();
-        queue.add(fromPacked);
+        queue.add(start);
         while (!queue.isEmpty()) {
-            int tile = queue.poll();
+            int tile = queue.remove();
             int steps = distances.get(tile);
             if (steps >= radius) continue;
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    int next = WorldPointUtil.dxdy(tile, dx, dy);
-                    if (!distances.containsKey(next) && map.canStep(tile, next)) {
-                        distances.put(next, steps + 1);
-                        queue.add(next);
-                    }
+            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) {
+                int next = WorldPointUtil.dxdy(tile, dx, dy);
+                if (!distances.containsKey(next) && canStep.test(tile, next)) {
+                    distances.put(next, steps + 1);
+                    queue.add(next);
                 }
             }
         }

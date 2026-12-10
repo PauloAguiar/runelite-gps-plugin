@@ -8,9 +8,10 @@ trees	Planted spirit trees not synced	After Tree Gnome Village, choose <b>Travel
 balloon	Balloon log storage not synced	At a balloon station, right-click <b>Log storage</b> and choose <b>Check</b>.	Route to a balloon station
 logs	Balloon log storage	Deposit logs at any balloon station to restock for your next flight.	Route to a balloon station
 bank	Bank items not fully synced	Open your bank and enter your PIN if asked so GPS can check all your bank items.	Route to a bank
-locked	Not reachable with what you have.	Under <b>+ Bank</b>, set <b>Planning routes</b> to <b>Everything</b> to see other options. GPS marks the closest reachable point.
+locked	Not reachable with what you have.	Under <b>+ Bank</b>, set <b>Planning routes</b> to <b>Everything</b> to see other options. GPS marks the closest point it found.
 lockedAll	Not reachable with what you have.	Check the missing requirements on the route card or choose a nearby entrance.
-unreachable	No known route to this destination.	Choose a walkable tile beside the entrance or across the obstruction. GPS marks the closest reachable point.
+unreachable	No known route to this destination.	Choose a walkable tile beside the entrance or across the obstruction. GPS marks the closest point it found.
+searchLimit	Search stopped before reaching the destination.	Recalculate to try again or choose a nearby entrance.
 noRoutes	No routes found to the target.	Under <b>+ Bank</b>, set <b>Planning routes</b> to <b>Everything</b>, or try a nearby entrance.
 noRoutesAll	No routes found to the target.	Choose a nearby entrance or a walkable tile on the world map.
 noTarget	No destination set.	Search for a place, use Find nearest, or right-click a tile on the world map.

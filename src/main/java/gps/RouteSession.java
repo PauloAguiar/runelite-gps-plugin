@@ -21,11 +21,14 @@ final class RouteSession {
 
     private final AtomicReference<List<RouteOption>> routes = new AtomicReference<>(List.of());
     private volatile RouteOption selected;
+    @lombok.Getter private volatile boolean pickReplaced;
     // The route the overlays draw, committed ONLY when a generation settles (its "done" update),
     // never mid-stream: while alternatives are still generating and re-ranking, the overlays hold
     // this instead of flipping through the streaming top result. Null for a fresh destination,
     // so the overlay stays clear until the routes settle.
     private volatile RouteOption committed;
+    private volatile AlternativeRoutesMode mode = AlternativeRoutesMode.OWNED_INVENTORY;
+    private boolean roundTrip;
     private volatile boolean inFlight;
     // Whether the last generation left routes unshown (the cost cap or the route-count budget).
     private volatile boolean moreLikely;
@@ -66,7 +69,7 @@ final class RouteSession {
     }
 
     /** Drops the pick so a fresh generation's best takes over rather than the overlay clinging to the old line. */
-    void clearSelection() { selected = null; }
+    void clearSelection() { selected = null; pickReplaced = false; }
 
     /**
      * A generation begins for {@code targets} (empty: the catalog alone). A NEW destination clears
@@ -74,9 +77,16 @@ final class RouteSession {
      * the SAME destination (off-route recalc, method toggle, "more") keeps it, so the overlay holds
      * the current route steadily rather than blinking blank. The page empties either way.
      */
-    void begin(int start, Set<Integer> targets) {
+    void begin(int start, Set<Integer> targets) { begin(start, targets, mode, roundTrip); }
+
+    void begin(int start, Set<Integer> targets, AlternativeRoutesMode mode, boolean roundTrip) {
         Set<Integer> ends = targets == null ? Set.of() : Set.copyOf(targets);
-        if (!ends.equals(lastTargets)) committed = null;
+        if (!ends.equals(lastTargets) || this.mode != mode || this.roundTrip != roundTrip) {
+            clearSelection();
+            committed = null;
+        }
+        this.mode = mode;
+        this.roundTrip = roundTrip;
         lastStart = start;
         lastTargets = ends;
         lastLimit = limit;
@@ -94,9 +104,7 @@ final class RouteSession {
     /**
      * The generation's final update. A recalculation must not yank the player off the route they
      * PICKED: when the fresh list holds an equivalent route it stays selected, even if its rank
-     * moved, unless the pick was never started ({@code progress} 0) and the fresh list found
-     * something far better (more than twice cheaper), in which case keeping it is not stability
-     * but clinging to a stale result. Otherwise the pick is dropped and the overlay settles to the
+     * moved. Otherwise the pick is dropped and the overlay settles to the
      * new best. The committed route is settled BEFORE the in-flight flag clears, so the overlay
      * adopts it in one step. "More" stays available while routes were left unshown and the
      * route-count budget is below {@code cap}.
@@ -104,23 +112,11 @@ final class RouteSession {
     void settle(List<RouteOption> ordered, boolean wasMoreLikely, int cap, IntSupplier progressOfSelected) {
         routes.set(ordered);
         moreLikely = !ordered.isEmpty() && wasMoreLikely && limit < cap;
-        RouteOption rematched = null;
         if (selected != null) {
-            int progress = progressOfSelected.getAsInt();
-            rematched = rematch(selected, ordered, progress);
-            if (rematched != null && !ordered.isEmpty() && rematched != ordered.get(0)
-                && progress == 0 && rematched.getTotalCost() > ordered.get(0).getTotalCost() * 2) {
-                rematched = null;
-            }
+            selected = rematch(selected, ordered, progressOfSelected.getAsInt(), mode);
+            pickReplaced = selected == null;
         }
-        if (rematched != null) {
-            selected = rematched;
-            committed = rematched;
-        }
-        else {
-            selected = null;
-            committed = ordered.isEmpty() ? null : ordered.get(0);
-        }
+        committed = selected != null ? selected : firstExecutable(ordered);
         inFlight = false;
     }
 
@@ -131,12 +127,14 @@ final class RouteSession {
      * for these targets (a stale page for a previous destination is never shown).
      */
     RouteOption displayed(Set<Integer> currentTargets) {
-        RouteOption pick = selected;
-        if (pick != null) return pick;
-        if (inFlight) return committed;
-        List<RouteOption> page = routes.get();
-        if (page.isEmpty() || currentTargets.isEmpty() || !lastTargets.equals(currentTargets)) return null;
-        return page.get(0);
+        if (currentTargets.isEmpty() || !lastTargets.equals(currentTargets)) return null;
+        if (selected != null) return selected;
+        return inFlight ? committed : firstExecutable(routes.get());
+    }
+
+    private RouteOption firstExecutable(List<RouteOption> page) {
+        for (var route : page) if (route.fromHere(mode)) return route;
+        return null;
     }
 
     /**
@@ -151,8 +149,26 @@ final class RouteSession {
     /** Toggles the pick at {@code index} (clicking the shown route hides it). False when out of range. */
     boolean select(int index) {
         List<RouteOption> page = routes.get();
-        if (index < 0 || index >= page.size()) return false;
-        RouteOption route = page.get(index);
+        return index >= 0 && index < page.size() && select(page.get(index), lastTargets);
+    }
+
+    boolean contains(RouteOption route, Set<Integer> targets) {
+        return lastTargets.equals(targets) && routes.get().contains(route);
+    }
+
+    /** A one-off search found the real bank trip for a tip that was already on the page. */
+    void showBankTrip(RouteOption tip, RouteOption route) {
+        routes.updateAndGet(page -> {
+            var next = new ArrayList<>(page);
+            int index = next.indexOf(tip);
+            if (index >= 0) next.set(index, route);
+            return next;
+        });
+    }
+
+    boolean select(RouteOption route, Set<Integer> targets) {
+        if (!contains(route, targets) || !route.fromHere(mode)) return false;
+        pickReplaced = false;
         selected = selected == route ? null : route;
         return true;
     }
@@ -185,6 +201,10 @@ final class RouteSession {
      * distinguishes routes while nothing is consumed yet. Null when no equivalent exists.
      */
     static RouteOption rematch(RouteOption previous, List<RouteOption> routes, int progress) {
+        return rematch(previous, routes, progress, AlternativeRoutesMode.OWNED_INVENTORY);
+    }
+
+    private static RouteOption rematch(RouteOption previous, List<RouteOption> routes, int progress, AlternativeRoutesMode mode) {
         List<TeleportMethod> methods = previous.getMethods();
         List<Integer> edges = previous.getMethodEdgeIndexes();
         int consumed = 0;
@@ -192,7 +212,7 @@ final class RouteSession {
         List<TeleportMethod> remaining = methods.subList(consumed, methods.size());
         boolean checkBank = consumed == 0;
         for (var route : routes) {
-            if ((!checkBank || route.isViaBank() == previous.isViaBank()) && route.getMethods().equals(remaining))
+            if (route.fromHere(mode) && (!checkBank || route.isViaBank() == previous.isViaBank()) && route.getMethods().equals(remaining))
                 return route;
         }
         return null;

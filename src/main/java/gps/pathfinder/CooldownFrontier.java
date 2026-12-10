@@ -9,18 +9,19 @@ final class CooldownFrontier {
     private final PrimitiveIntHashMap<Integer> older = new PrimitiveIntHashMap<>(16);
     private final int[][] abstracts = new int[2][AbstractNodeKind.values().length];
 
-    boolean dominated(int tile, AbstractNodeKind kind, boolean bank, int cost, int timers, NodeGraph graph) {
-        return dominated(head(tile, kind, bank), cost, timers, graph)
-            || (!bank && dominated(head(tile, kind, true), cost, timers, graph));
+    boolean dominated(int tile, AbstractNodeKind kind, boolean bank, int node, NodeGraph graph) {
+        return dominated(head(tile, kind, bank), node, graph) || (!bank && dominated(head(tile, kind, true), node, graph));
     }
 
-    private boolean dominated(int head, int cost, int timers, NodeGraph graph) {
+    private boolean dominated(int head, int node, NodeGraph graph) {
+        int cost = graph.cost(node), timers = graph.cooldowns(node);
         while (head != 0) {
             int id = head - 1;
             int margin = cost - graph.cost(id);
             int prior = graph.cooldowns(id);
             // The earlier arrival can spend its cost advantage waiting. Only whole ticks can be waited.
-            if (margin >= 0 && TravelCooldowns.home(prior) - TravelCooldowns.home(timers) <= (margin & ~1)
+            if ((graph.journey == null || graph.supplies(id) == 0 || graph.supplies(id) == graph.supplies(node))
+                && margin >= 0 && TravelCooldowns.home(prior) - TravelCooldowns.home(timers) <= (margin & ~1)
                 && TravelCooldowns.minigame(prior) - TravelCooldowns.minigame(timers) <= (margin & ~1)) return true;
             head = older.getOrDefault(id, 0);
         }

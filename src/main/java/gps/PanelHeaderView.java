@@ -64,12 +64,11 @@ final class PanelHeaderView extends JPanel {
         planning.addActionListener(e -> {
             if (!refreshing) plugin.setRoutesMode(BANK_MODES[planning.getSelectedIndex()]);
         });
-        planningRow.add(planning, BorderLayout.CENTER);
+        planningRow.add(planning);
         controls.add(planningRow);
 
         // The bank-contents warning belongs with the mode buttons it explains (+ Bank mode).
-        pad(modeBankWarning, 6, 0, 0, 0);
-        modeBankWarning.setAlignmentX(Component.LEFT_ALIGNMENT);
+        insetRow(modeBankWarning, 6, 0, 0, 0);
         controls.add(modeBankWarning);
         add(controls, BorderLayout.SOUTH);
         refresh();
@@ -93,8 +92,7 @@ final class PanelHeaderView extends JPanel {
         if (allowBank && plugin.needsBankSync())
             modeBankWarning.add(NoticesView.warning("bank", () -> plugin.goToNearestBank(false)));
         modeBankWarning.setVisible(modeBankWarning.getComponentCount() > 0);
-        modeBankWarning.revalidate();
-        modeBankWarning.repaint();
+        relayout(modeBankWarning);
     }
 
     /**
@@ -110,7 +108,7 @@ final class PanelHeaderView extends JPanel {
     }
 
     private JPanel titleRow() {
-        var titleRow = panel(new BorderLayout(), DARK_GRAY_COLOR);
+        var titleRow = row(0);
 
         // The plugin's identity mark: blue pin plus bold white "GPS", matching the overlay header
         // and the sidebar tab.
@@ -131,10 +129,8 @@ final class PanelHeaderView extends JPanel {
         reportButton.setToolTipText(sidebarText("report"));
         reportButton.addActionListener(e -> plugin.reportIssue());
         actions.add(reportButton);
-        actions.add(control(new IconActionLabel(GITHUB, GITHUB,
-            "View the project on GitHub", () -> LinkBrowser.browse(GITHUB_REPO_URL))));
-        actions.add(control(new IconActionLabel(DISCORD, DISCORD,
-            "Join the GPS Discord", () -> LinkBrowser.browse(DISCORD_URL))));
+        actions.add(control(new IconActionLabel(GITHUB, GITHUB, "View the project on GitHub", () -> LinkBrowser.browse(GITHUB_REPO_URL))));
+        actions.add(control(new IconActionLabel(DISCORD, DISCORD, "Join the GPS Discord", () -> LinkBrowser.browse(DISCORD_URL))));
         // Occasional actions (snapshot, reset) tuck into the burger.
         var actionsMenu = new JPopupMenu();
         actionsMenu.add(action("Save debug snapshot", DEBUG, "snapshot", plugin::captureDebugSnapshot));
@@ -161,9 +157,9 @@ final class PanelHeaderView extends JPanel {
         reportBox.setBackground(DARKER_GRAY_COLOR);
         pad(reportBox, 6, 6, 6, 6);
         reportBox.setVisible(false);
-        var reportTitleRow = panel(new BorderLayout(), DARKER_GRAY_COLOR);
+        var reportTitleRow = row(0, DARKER_GRAY_COLOR);
         var reportTitle = smallLabel(sidebarText("copyReport"), PROGRESS_COMPLETE_COLOR);
-        reportTitleRow.add(reportTitle, BorderLayout.CENTER);
+        reportTitleRow.add(reportTitle);
         var reportHide = new JButton("Hide");
         reportHide.setFont(getRunescapeSmallFont());
         reportHide.setMargin(new Insets(0, 4, 0, 4));
@@ -185,15 +181,14 @@ final class PanelHeaderView extends JPanel {
         // Fixed height, zero preferred width: a text area reports its longest line as preferred
         // width even when wrapping, which would stretch the whole sidebar (audit-panel lesson).
         reportScroll.setPreferredSize(new Dimension(0, 150));
-        reportBox.add(reportScroll, BorderLayout.CENTER);
+        reportBox.add(reportScroll);
     }
 
     /** The two travel choices. Either can use the character’s unlocked networks. */
     private JPanel modeRow() {
         var modeRow = panel(new GridLayout(1, 2, 4, 0), DARK_GRAY_COLOR);
         pad(modeRow, 8, 0, 0, 0);
-        modeRow.add(modeButton(inventory, () -> plugin.setRoutesMode(AlternativeRoutesMode.OWNED_INVENTORY),
-            sidebarText("inventory")));
+        modeRow.add(modeButton(inventory, () -> plugin.setRoutesMode(AlternativeRoutesMode.OWNED_INVENTORY), sidebarText("inventory")));
         modeRow.add(modeButton(bank, () -> {
             if (plugin.getRoutesMode() == AlternativeRoutesMode.OWNED_INVENTORY)
                 plugin.setRoutesMode(plugin.getBankRoutesMode());
@@ -212,8 +207,7 @@ final class PanelHeaderView extends JPanel {
     private static void styleModeButton(JButton button, boolean active) {
         button.setForeground(active ? BRAND_ORANGE : LIGHT_GRAY_COLOR);
         button.setBackground(active ? DARKER_GRAY_HOVER_COLOR : DARKER_GRAY_COLOR);
-        button.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(active ? BRAND_ORANGE : MEDIUM_GRAY_COLOR),
+        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(active ? BRAND_ORANGE : MEDIUM_GRAY_COLOR),
             new EmptyBorder(3, 0, 3, 0)));
     }
 }

@@ -91,6 +91,29 @@ public class AllBankRecommendationTest
 	}
 
 	@Test
+	public void bankingForAPackingTipPricesOneContinuousJourneyOnClick() throws Exception
+	{
+		live.setBankSnapshot(new Item[]{TABLET});
+		var page = routes(GE_TREE, OWNED_PREPARED);
+		RouteOption tip = page.stream().filter(r -> r.isOncePacked() && uses(r, "Varrock tablet")).findFirst().orElseThrow();
+		CompletableFuture<RouteOption> result = new CompletableFuture<>();
+		service.searchPackedTrip(GE_TREE, tip, Set.of(), result::complete);
+		RouteOption complete = result.get(15, TimeUnit.SECONDS);
+		assertNotNull(complete);
+		assertTrue(complete.isUsableNow());
+		assertTrue(complete.isViaBank());
+		assertTrue(complete.matchesPackingTip(tip));
+		assertEquals(GE_TREE, complete.getPath().get(0).getPackedPosition());
+		assertTrue("Walk to an actual bank first", RouteItemCue.bankStep(complete) > 0);
+		assertEquals(RouteVerdicts.arrivalTile(tip), RouteVerdicts.arrivalTile(complete));
+		assertEquals(Map.of(TABLET.getId(), 1), complete.getRoundTripPickups());
+		assertTrue(complete.getRawCost() > tip.getRawCost());
+		CompletableFuture<RouteOption> excluded = new CompletableFuture<>();
+		service.searchPackedTrip(GE_TREE, tip, Set.copyOf(tip.getMethods()), excluded::complete);
+		assertNull(excluded.get(15, TimeUnit.SECONDS));
+	}
+
+	@Test
 	public void fromTheGeTreeAllSkipsTheSlowerBankTrip() throws Exception
 	{
 		live.setBankSnapshot(new Item[]{TABLET});
@@ -196,10 +219,10 @@ public class AllBankRecommendationTest
 		}
 		assertEquals(1, page.stream().filter(r -> r.getMethods().equals(nexus.getMethods())).count());
 		var cards = RouteCardGroup.of(page, lastAvailability, r -> 0);
-		var shared = cards.stream().filter(card -> "Varrock teleport to GE".equals(card.label())).findFirst().orElseThrow();
+		var shared = cards.stream().filter(card -> card.alternate != null && "Varrock teleport to GE".equals(card.label)).findFirst().orElseThrow();
 		assertEquals(Set.of("Varrock tablet: GE", "Varrock Teleport: GE"), Set.of(
-			page.get(shared.firstIndex()).getMethods().get(0).getDisplayInfo(),
-			page.get(shared.alternateIndex()).getMethods().get(0).getDisplayInfo()));
+			shared.first.getMethods().get(0).getDisplayInfo(),
+			shared.alternate.getMethods().get(0).getDisplayInfo()));
 	}
 
 	@Test
@@ -261,6 +284,21 @@ public class AllBankRecommendationTest
 		assertFalse(shortcut.isViaBank());
 		assertTrue(shortcut.etaSeconds() < first.etaSeconds());
 		assertTrue(page.stream().skip(2).anyMatch(RouteOption::isUsableNow));
+	}
+
+	@Test
+	public void carriedLassarTabletIsTheReadyRouteToDwarvenMine() throws Exception
+	{
+		TypeOverrides.only(TransportType.TELEPORTATION_BOX, TransportType.TELEPORTATION_PORTAL_POH, TransportType.TELEPORTATION_ITEM);
+		int mine = WorldPointUtil.packWorldPoint(3016, 3441, 0);
+		var entrance = Destinations.walkableTargets(live.getMap(), mine, live::isTransportOrigin);
+		live.setBankSnapshot(new Item[0]);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(12780, 1)});
+		var best = routes(PlayerOwnedHouse.LANDING, entrance, OWNED_PREPARED).get(0);
+		assertTrue(uses(best, "Lassar tablet"));
+		assertTrue(best.isUsableNow());
+		assertFalse(best.isViaBank());
+		assertFalse(best.isOncePacked());
 	}
 
 	@Test

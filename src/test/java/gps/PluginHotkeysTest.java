@@ -44,15 +44,13 @@ public class PluginHotkeysTest
 	{
 		AtomicInteger cleared = new AtomicInteger();
 		AtomicInteger focused = new AtomicInteger();
-		PluginHotkeys hotkeys = new PluginHotkeys(
-			() -> new Keybind(KeyEvent.VK_F, 0), cleared::incrementAndGet,
-			() -> new Keybind(KeyEvent.VK_G, KeyEvent.CTRL_DOWN_MASK), focused::incrementAndGet,
-			point -> false);
+		var clear = PluginHotkeys.hotkey(() -> new Keybind(KeyEvent.VK_F, 0), cleared::incrementAndGet);
+		var focus = PluginHotkeys.hotkey(() -> new Keybind(KeyEvent.VK_G, KeyEvent.CTRL_DOWN_MASK), focused::incrementAndGet);
 
-		hotkeys.clearPath().keyPressed(press(KeyEvent.VK_F, 0));
-		hotkeys.clearPath().keyPressed(press(KeyEvent.VK_G, 0));
-		hotkeys.focusSearch().keyPressed(press(KeyEvent.VK_G, 0));
-		hotkeys.focusSearch().keyPressed(press(KeyEvent.VK_G, KeyEvent.CTRL_DOWN_MASK));
+		clear.keyPressed(press(KeyEvent.VK_F, 0));
+		clear.keyPressed(press(KeyEvent.VK_G, 0));
+		focus.keyPressed(press(KeyEvent.VK_G, 0));
+		focus.keyPressed(press(KeyEvent.VK_G, KeyEvent.CTRL_DOWN_MASK));
 		assertEquals(1, cleared.get());
 		assertEquals("only the modified press matches", 1, focused.get());
 	}
@@ -60,21 +58,15 @@ public class PluginHotkeysTest
 	@Test
 	public void theArrivalClickIsConsumedOnlyWhenItDismissedThePanel()
 	{
-		PluginHotkeys dismissing = new PluginHotkeys(() -> Keybind.NOT_SET, PluginHotkeysTest::noop, () -> Keybind.NOT_SET, PluginHotkeysTest::noop,
-			point -> point.x == 5);
+		PluginHotkeys dismissing = new PluginHotkeys(point -> point.x == 5);
 		MouseEvent hit = click();
-		dismissing.dismissArrival().mousePressed(hit);
+		dismissing.dismissArrival.mousePressed(hit);
 		assertTrue(hit.isConsumed());
 
-		PluginHotkeys idle = new PluginHotkeys(() -> Keybind.NOT_SET, PluginHotkeysTest::noop, () -> Keybind.NOT_SET, PluginHotkeysTest::noop,
-			point -> false);
+		PluginHotkeys idle = new PluginHotkeys(point -> false);
 		MouseEvent miss = click();
-		idle.dismissArrival().mousePressed(miss);
+		idle.dismissArrival.mousePressed(miss);
 		assertFalse("an ordinary click still reaches the game", miss.isConsumed());
 	}
 
-	/** A no-op callback (checkstyle wants a block's braces on their own lines, so no inline lambda). */
-	private static void noop()
-	{
-	}
 }

@@ -43,14 +43,13 @@ public class NearestBankHotkeysTest
 	{
 		AtomicInteger oneWay = new AtomicInteger();
 		AtomicInteger andBack = new AtomicInteger();
-		NearestBankHotkeys hotkeys = new NearestBankHotkeys(
-			() -> new Keybind(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK), oneWay::incrementAndGet,
-			() -> new Keybind(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK), andBack::incrementAndGet);
+		var bank = PluginHotkeys.hotkey(() -> new Keybind(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK), oneWay::incrementAndGet);
+		var back = PluginHotkeys.hotkey(() -> new Keybind(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK), andBack::incrementAndGet);
 
-		hotkeys.bank().keyPressed(press(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
-		hotkeys.bank().keyPressed(press(KeyEvent.VK_B, 0));
-		hotkeys.bankAndBack().keyPressed(press(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
-		hotkeys.bankAndBack().keyPressed(press(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK));
+		bank.keyPressed(press(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
+		bank.keyPressed(press(KeyEvent.VK_B, 0));
+		back.keyPressed(press(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
+		back.keyPressed(press(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK));
 		assertEquals(1, oneWay.get());
 		assertEquals("only the shifted press matches", 1, andBack.get());
 	}
@@ -60,13 +59,13 @@ public class NearestBankHotkeysTest
 	{
 		AtomicInteger fired = new AtomicInteger();
 		TestShortestPathConfig config = new TestShortestPathConfig();
-		NearestBankHotkeys hotkeys = new NearestBankHotkeys(
-			config::nearestBankHotkey, fired::incrementAndGet, config::nearestBankAndBackHotkey, fired::incrementAndGet);
+		var bank = PluginHotkeys.hotkey(config::nearestBankHotkey, fired::incrementAndGet);
+		var back = PluginHotkeys.hotkey(config::nearestBankAndBackHotkey, fired::incrementAndGet);
 
 		for (int key : new int[]{KeyEvent.VK_B, KeyEvent.VK_ENTER, KeyEvent.VK_UNDEFINED})
 		{
-			hotkeys.bank().keyPressed(press(key, 0));
-			hotkeys.bankAndBack().keyPressed(press(key, KeyEvent.CTRL_DOWN_MASK));
+			bank.keyPressed(press(key, 0));
+			back.keyPressed(press(key, KeyEvent.CTRL_DOWN_MASK));
 		}
 		assertEquals(0, fired.get());
 	}

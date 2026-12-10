@@ -16,6 +16,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -102,6 +103,76 @@ public class DestinationControllerTest
 	}
 
 	@Test
+	public void onlyTheCurrentRequestCanRecoverWildernessTargetsOnRefresh()
+	{
+		int first = WorldPointUtil.packWorldPoint(3339, 3696, 0);
+		int next = WorldPointUtil.packWorldPoint(3037, 3700, 0);
+		org.mockito.Mockito.doAnswer(i -> {
+			Set<Integer> sites = i.getArgument(0);
+			if (sites.contains(BANK)) sites.remove(first);
+			return null;
+		}).when(pathfinderConfig).filterLocations(any());
+		destination.set(HERE, new java.util.HashSet<>(Set.of(BANK, first)), false);
+		assertEquals(Set.of(BANK), destination.targets());
+		org.mockito.Mockito.doNothing().when(pathfinderConfig).filterLocations(any());
+		destination.set(HERE, new java.util.HashSet<>(destination.targets()), true);
+		assertEquals(Set.of(BANK, first), destination.targets());
+		destination.set(HERE, new java.util.HashSet<>(Set.of(next)), false);
+		assertEquals(Set.of(next), destination.targets());
+	}
+
+	@Test
+	public void packedBankTripKeepsThePickupListAndResumesTheOriginalDestination()
+	{
+		destination.pin(THERE);
+		var tablet = new TeleportMethod(gps.transport.TransportType.TELEPORTATION_ITEM, "Falador tablet", THERE);
+		var route = new RouteOption(java.util.List.of(), java.util.List.of(tablet), java.util.List.of(), java.util.List.of(),
+			10, 10, true, Set.of(tablet), java.util.List.of(), 0);
+		route.markOncePacked();
+		when(plugin.getClient()).thenReturn(client);
+		destination.goToNearestBank(false, route);
+		assertEquals(java.util.List.of("Falador tablet"), destination.packingList());
+		assertEquals(Set.of(THERE), destination.pendingResume().targets);
+		destination.arrived();
+		assertTrue(destination.packingList().isEmpty());
+		assertEquals(Set.of(THERE), destination.targets());
+	}
+
+	@Test
+	public void changingCharacterDropsThePackedTripAndPreservesAnOrdinaryPin()
+	{
+		destination.pin(THERE);
+		destination.cancelPacking();
+		assertEquals(Set.of(THERE), destination.targets());
+		var route = new RouteOption(java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(),
+			10, 10, true, Set.of(), java.util.List.of(), 0);
+		route.markOncePacked();
+		destination.goToNearestBank(false, route);
+		assertNotNull(destination.pendingResume());
+		destination.cancelPacking();
+		assertTrue(destination.targets().isEmpty());
+		assertNull(destination.pendingResume());
+		assertNull(destination.packedChoice());
+		assertTrue(destination.packingList().isEmpty());
+	}
+
+	@Test
+	public void aClearAlreadyQueuedAfterThePackedClickCannotBeOverwrittenByAnotherBankTask()
+	{
+		destination.pin(THERE);
+		var queue = new java.util.ArrayDeque<Runnable>();
+		org.mockito.Mockito.doAnswer(i -> queue.add(i.getArgument(0))).when(clientThread).invokeLater(any(Runnable.class));
+		var route = new RouteOption(java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(),
+			10, 10, true, Set.of(), java.util.List.of(), 0);
+		route.markOncePacked();
+		queue.add(() -> destination.goToNearestBank(false, route)); // RouteController has just validated this click.
+		queue.add(destination::clear);
+		while (!queue.isEmpty()) queue.remove().run();
+		assertFalse(destination.hasTargets());
+		assertTrue(destination.packingList().isEmpty());
+	}
+
+	@Test
 	public void aPinRecordsTheDestinationAndArmsTheJourney()
 	{
 		session.begin(HERE, Set.of(BANK));
@@ -115,7 +186,7 @@ public class DestinationControllerTest
 		assertEquals("the pin sits on the target", THERE, marker.pinnedTile());
 		assertEquals("a fresh destination starts at the default cost band", RouteSession.DEFAULT_COST_MULTIPLE, session.costMultiple());
 		verify(pathfinderConfig).refresh();
-		verify(pathfinderConfig).filterLocations(Set.of(THERE), false);
+		verify(pathfinderConfig).filterLocations(Set.of(THERE));
 		assertEquals("the journey is armed, not started", 0, journey.elapsedMillis(1000));
 	}
 

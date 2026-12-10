@@ -66,6 +66,27 @@ public class RoutePreferencesTest
 	}
 
 	@Test
+	public void equalTripsPreferSavingSuppliesAfterBankStopsAndMethodCount()
+	{
+		var box = new TeleportMethod(TransportType.TELEPORTATION_BOX, "Grand Exchange", 1);
+		var tablet = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Varrock tablet", 1, true);
+		var reusable = route(10, box);
+		var paid = route(10, tablet);
+		var twoStops = route(10, box, box);
+		var ferry = new gps.transport.Transport.TransportBuilder().type(TransportType.SHIP)
+			.destination(2).displayInfo("Paid crossing").itemRequirements("COINS=30").build();
+		var viaFerry = new RouteOption(List.of(new gps.pathfinder.PathStep(2, false, 10, false, ferry)),
+			List.of(ferry.method()), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
+		var options = List.of(paid, viaFerry, twoStops, reusable);
+		var neutral = preferences(Map.of(), 0);
+		assertSame(reusable, RouteOption.fastestUsable(options, r -> true));
+		assertEquals(List.of(reusable, paid, viaFerry, twoStops), neutral.sorted(options));
+		assertSame(paid, preferences(Map.of(tablet, MethodPriority.PREFER_2), 0).sorted(options).get(0));
+		assertSame(paid, RouteOption.fastestUsable(List.of(twoStops, paid), r -> true));
+		assertSame(paid, neutral.sorted(List.of(route(12, box), paid)).get(0));
+	}
+
+	@Test
 	public void preferredMethodOutranksARawFasterRoute()
 	{
 		TeleportMethod cloak = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Ardougne cloak", 1);
@@ -183,7 +204,7 @@ public class RoutePreferencesTest
 		session.select(1);
 
 		plugin.setBankPreferenceSeconds(30);
-		assertEquals(List.of(walk, viaBank), session.routes());
+		assertEquals(List.of(viaBank, walk), session.routes());
 		assertSame(viaBank, session.displayed(targets));
 		session.select(1);
 		assertSame(walk, session.displayed(targets));
@@ -199,6 +220,18 @@ public class RoutePreferencesTest
 			List.of(), 100, 100, false, Set.of(), List.of(), 0);
 		RouteOption reachedPlain = route(500);
 		assertEquals(reachedPlain, preferences.sorted(List.of(unreachedPreferred, reachedPlain)).get(0));
+	}
+
+	@Test
+	public void aConfirmedAlternativeCanWinWhenThePlayerPrefersItsMethod()
+	{
+		TeleportMethod cape = new TeleportMethod(TransportType.TELEPORTATION_ITEM, "Cape", 6);
+		RouteOption baseline = route(100);
+		baseline.markRecommended();
+		RouteOption preferred = route(110, cape);
+		preferred.markUsableNow();
+		assertEquals(preferred, preferences(Map.of(cape, MethodPriority.PREFER_3), 0)
+			.sorted(List.of(baseline, preferred)).get(0));
 	}
 
 	@Test

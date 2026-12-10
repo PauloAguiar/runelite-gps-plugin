@@ -24,6 +24,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -130,13 +131,14 @@ public class PohPortalScanTest
 		{
 			List<RouteOption> withoutTablet = allRoutesToLassar(service, 1, false);
 			assertTrue(withoutTablet.get(0).isUsableNow());
-			assertTrue("only the inventory search is certified", withoutTablet.stream().skip(1).noneMatch(RouteOption::isUsableNow));
+			assertEquals("one slot is reserved for the usable journey", 1, withoutTablet.size());
 			assertTrue("the first route uses the installed nexus", uses(withoutTablet.get(0), "Portal Nexus: Lassar"));
-			assertTrue("the unowned direct tablet remains an alternative",
-				withoutTablet.stream().skip(1).anyMatch(route -> uses(route, "Lassar tablet")));
-			assertTrue(withoutTablet.get(0).getTotalCost() > withoutTablet.get(1).getTotalCost());
-			List<RouteOption> more = allRoutesToLassar(service, 3, false);
+			List<RouteOption> more = allRoutesToLassar(service, 10, false);
 			assertTrue("widening keeps the usable route first", uses(more.get(0), "Portal Nexus: Lassar"));
+			var unowned = more.stream().skip(1).filter(route -> uses(route, "Lassar tablet")).findFirst();
+			assertTrue("the unowned direct tablet remains an alternative", unowned.isPresent());
+			assertFalse(unowned.get().isUsableNow());
+			assertTrue(more.get(0).getTotalCost() > unowned.get().getTotalCost());
 
 			Mockito.when(inventory.getItems()).thenReturn(new Item[]{new Item(12780, 1)});
 			List<RouteOption> withTablet = allRoutesToLassar(service, 3, false);

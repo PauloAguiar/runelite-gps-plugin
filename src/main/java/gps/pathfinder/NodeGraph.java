@@ -66,13 +66,15 @@ public class NodeGraph {
         final byte[] abstractKind = new byte[PAGE_SIZE];
         // Walk-only and untimed pages never allocate these arrays.
         Transport[] transports;
-        int[] cooldowns;
+        int[] cooldowns, supplies, elapsedOverrides;
 
         int cooldowns(int slot) { return cooldowns == null ? 0 : cooldowns[slot]; }
     }
 
     private final int initialCooldowns;
     final boolean timed;
+    int unitsPerTile = 1;
+    JourneySupplies journey;
     private int size;
     // Optional A* heuristic; null = uninformed (Dijkstra) ordering.
     private final SearchHeuristic heuristic;
@@ -99,6 +101,7 @@ public class NodeGraph {
         Page page = pages[index];
         if (page == null) pages[index] = page = new Page();
         int slot = id & PAGE_MASK;
+        if (journey != null && prev != NO_NODE) setSupplies(id, supplies(prev));
         page.position[slot] = packed;
         page.previous[slot] = prev;
         page.cost[slot] = nodeCost;
@@ -107,6 +110,18 @@ public class NodeGraph {
         page.flags[slot] = flagBits;
         size = id + 1;
         return id;
+    }
+
+    int supplies(int id) {
+        Page page = pages[id >>> PAGE_SHIFT];
+        return page.supplies == null ? 0 : page.supplies[id & PAGE_MASK];
+    }
+
+    private void setSupplies(int id, int state) {
+        if (state == 0) return;
+        Page page = pages[id >>> PAGE_SHIFT];
+        if (page.supplies == null) page.supplies = new int[PAGE_SIZE];
+        page.supplies[id & PAGE_MASK] = state;
     }
 
     int cooldowns(int id) {
@@ -121,6 +136,15 @@ public class NodeGraph {
             page.cooldowns[id & PAGE_MASK] = timers;
         }
         return id;
+    }
+
+    private int finishEdge(int id, int elapsed, int score, int timers, VarRequirement gate) {
+        if (elapsed != score) {
+            Page page = pages[id >>> PAGE_SHIFT];
+            if (page.elapsedOverrides == null) page.elapsedOverrides = new int[PAGE_SIZE];
+            page.elapsedOverrides[id & PAGE_MASK] = elapsed + 1;
+        }
+        return withCooldowns(id, TravelCooldowns.arrive(timers, elapsed, gate));
     }
 
     private int costOf(int id) { return id == NO_NODE ? 0 : cost(id); }
@@ -140,12 +164,12 @@ public class NodeGraph {
      */
     public int createTile(int packedPosition, int previous, boolean bankVisited, int extraCost) {
         int travelTime = (previous != NO_NODE && isTile(previous))
-            ? WorldPointUtil.distanceBetween(packedPosition(previous), packedPosition) : 0;
+            ? unitsPerTile * WorldPointUtil.distanceBetween(packedPosition(previous), packedPosition) : 0;
         byte flagBits = bankVisited ? FLAG_BANK_VISITED : 0;
-        int id = append(packedPosition, previous, costOf(previous) + Math.max(0, travelTime + extraCost), flagBits, (byte) 0);
-        // Only an adjacent walk can incur a door delay. A same-tile bank pickup carries a routing preference.
-        int elapsed = travelTime == 1 ? travelTime + extraCost : travelTime;
-        return withCooldowns(id, TravelCooldowns.arrive(cooldowns(previous), elapsed, null));
+        int score = Math.max(0, travelTime + extraCost);
+        int id = append(packedPosition, previous, costOf(previous) + score, flagBits, (byte) 0);
+        boolean pickup = travelTime == 0 && previous != NO_NODE && bankVisited && !bankVisited(previous);
+        return finishEdge(id, pickup ? CostUnits.BANK_WITHDRAW : score, score, cooldowns(previous), null);
     }
 
     /**
@@ -157,8 +181,9 @@ public class NodeGraph {
     public int createTransport(int packedPosition, int previous, int travelTime, int additionalCost, boolean bankVisited) {
         byte flagBits = FLAG_TRANSPORT;
         if (bankVisited) flagBits |= FLAG_BANK_VISITED;
-        int id = append(packedPosition, previous, costOf(previous) + Math.max(0, travelTime + additionalCost), flagBits, (byte) 0);
-        return withCooldowns(id, TravelCooldowns.arrive(cooldowns(previous), travelTime, null));
+        int score = Math.max(0, travelTime + additionalCost);
+        int id = append(packedPosition, previous, costOf(previous) + score, flagBits, (byte) 0);
+        return finishEdge(id, travelTime, score, cooldowns(previous), null);
     }
 
     int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited) {
@@ -166,16 +191,23 @@ public class NodeGraph {
     }
 
     int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited, VarRequirement timer) {
+        return createTransport(transport, previous, additionalCost, bankVisited, timer, 0);
+    }
+
+    int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited, VarRequirement timer, int approach) {
+        int state = this.journey == null ? 0 : this.journey.after(supplies(previous), transport, bankVisited);
+        if (state < 0) return NO_NODE;
         int timers = cooldowns(previous);
         int wait = CostUnits.fromTicks(TravelCooldowns.waitTicks(timers, timer));
         int journey = CostUnits.fromTicks(transport.getDuration());
-        int edgeCost = wait + Math.max(0, journey + additionalCost);
+        int edgeCost = approach + wait + Math.max(0, journey + additionalCost);
         byte flags = (byte) (FLAG_TRANSPORT | (bankVisited ? FLAG_BANK_VISITED : 0));
         int id = append(transport.getDestination(), previous, costOf(previous) + edgeCost, flags, (byte) 0);
-        withCooldowns(id, TravelCooldowns.arrive(timers, wait + journey, timer));
+        finishEdge(id, approach + wait + journey, edgeCost, timers, timer);
         Page page = pages[id >>> PAGE_SHIFT];
         if (page.transports == null) page.transports = new Transport[PAGE_SIZE];
         page.transports[id & PAGE_MASK] = transport;
+        setSupplies(id, state);
         return id;
     }
 
@@ -239,14 +271,16 @@ public class NodeGraph {
             byte flags = page.flags[slot];
             if ((flags & FLAG_ABSTRACT) == 0) {
                 Transport row = page.transports == null ? null : page.transports[slot];
+                Page parentPage = readablePage(snapshot, parent);
+                int elapsed = page.elapsedOverrides == null ? 0 : page.elapsedOverrides[slot];
+                elapsed = elapsed == 0 ? page.cost[slot] - (parentPage == null ? 0 : parentPage.cost[parent & PAGE_MASK]) : elapsed - 1;
                 int wait = 0;
                 if (row != null) {
-                    Page parentPage = readablePage(snapshot, parent);
                     int state = parentPage == null ? 0 : parentPage.cooldowns(parent & PAGE_MASK);
                     if (state != 0) wait = TravelCooldowns.waitTicks(state, TravelCooldowns.timer(row));
                 }
                 pathSteps.add(new PathStep(page.position[slot], (flags & FLAG_BANK_VISITED) != 0,
-                    page.cost[slot], (flags & FLAG_TRANSPORT) == 0, row, wait));
+                    page.cost[slot], (flags & FLAG_TRANSPORT) == 0, row, wait, elapsed));
             }
             id = parent;
         }

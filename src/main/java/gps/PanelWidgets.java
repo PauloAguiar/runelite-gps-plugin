@@ -9,8 +9,8 @@ import java.awt.image.*;
 import javax.swing.*;
 import javax.swing.border.*;
 import javax.swing.event.*;
-import javax.swing.text.Document;
 import net.runelite.client.ui.*;
+import net.runelite.client.ui.components.IconTextField;
 
 import static gps.RouteIcons.*;
 import static gps.RouteIcons.Glyph.*;
@@ -33,6 +33,7 @@ final class PanelWidgets {
         return String.format(Locale.ROOT, sidebarText(key), values);
     }
 
+    static final Cursor HAND = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
     static final int CONTROL_SIZE = 18;
     static final int METHOD_TEXT_WIDTH = 132;
     // Wrap width for message-banner text: the sidebar content (~192px after the panel's outer
@@ -67,8 +68,10 @@ final class PanelWidgets {
     private static final Color[] CATEGORY_PALETTE = resourceRows("/category-palette.tsv").stream()
         .map(row -> Color.decode("#" + row[1])).toArray(Color[]::new);
 
-    static JScrollPane scrollingRows(JComponent rows) {
-        var scroll = new JScrollPane(rows, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    static JScrollPane scrollingRows(JComponent rows) { return configureScroll(new JScrollPane(rows)); }
+
+    static JScrollPane configureScroll(JScrollPane scroll) {
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         return scroll;
@@ -93,6 +96,11 @@ final class PanelWidgets {
         return panel;
     }
 
+    /** Horizontal sidebar row, with the same spacing on either side of its centre control. */
+    static JPanel row(int gap) { return row(gap, DARK_GRAY_COLOR); }
+
+    static JPanel row(int gap, Color background) { return panel(new BorderLayout(gap, 0), background); }
+
     static JPanel transparentPanel(LayoutManager layout) {
         JPanel panel = new JPanel(layout);
         panel.setOpaque(false);
@@ -101,24 +109,43 @@ final class PanelWidgets {
 
     static JPanel column(Color background) {
         JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBackground(background);
+        configureColumn(panel, background);
         return panel;
     }
 
-    static JLabel smallLabel(String text, Color colour) {
+    static void configureColumn(JPanel panel, Color background) {
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBackground(background);
+    }
+
+    static void relayout(JComponent component) {
+        component.revalidate();
+        component.repaint();
+    }
+
+    static JLabel label(String text, Color colour) {
         JLabel label = new JLabel(text);
-        label.setFont(getRunescapeSmallFont());
         label.setForeground(colour);
         return label;
     }
 
-    static void onTextChanged(Document document, Runnable update) {
-        document.addDocumentListener(new DocumentListener() {
+    static JLabel smallLabel(String text, Color colour) {
+        JLabel label = label(text, colour);
+        label.setFont(getRunescapeSmallFont());
+        return label;
+    }
+
+    static IconTextField searchBox(Runnable update) {
+        var search = new IconTextField();
+        search.setIcon(IconTextField.Icon.SEARCH);
+        search.setBackground(DARKER_GRAY_COLOR);
+        search.setHoverBackgroundColor(DARK_GRAY_HOVER_COLOR);
+        search.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent e) { update.run(); }
             public void removeUpdate(DocumentEvent e) { update.run(); }
             public void changedUpdate(DocumentEvent e) { update.run(); }
         });
+        return search;
     }
 
     /**
@@ -142,9 +169,7 @@ final class PanelWidgets {
     }
 
     /** Shared subtle-button chrome: small font, outline, tight padding, hand cursor, hover lift. */
-    static JButton subtleButton(JButton button) {
-        return subtleButton(button, 8);
-    }
+    static JButton subtleButton(JButton button) { return subtleButton(button, 8); }
 
     static JButton actionButton(String label, Runnable action) {
         var button = subtleButton(new JButton(label));
@@ -157,7 +182,7 @@ final class PanelWidgets {
         button.setForeground(Color.WHITE);
         button.setBackground(DARKER_GRAY_HOVER_COLOR);
         button.setFocusPainted(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setCursor(HAND);
         button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(MEDIUM_GRAY_COLOR),
             new EmptyBorder(3, horizontalPadding, 3, horizontalPadding)));
         button.addMouseListener(new MouseAdapter() {
@@ -202,6 +227,13 @@ final class PanelWidgets {
 
     static void pad(JComponent component, int top, int left, int bottom, int right) {
         component.setBorder(new EmptyBorder(top, left, bottom, right));
+    }
+
+    /** An inset row in a vertical BoxLayout lines up with the controls above it. */
+    static <T extends JComponent> T insetRow(T component, int top, int left, int bottom, int right) {
+        component.setAlignmentX(Component.LEFT_ALIGNMENT);
+        pad(component, top, left, bottom, right);
+        return component;
     }
 
     /** Left-aligns a component and lets it stretch to the full width at its preferred height. */
@@ -290,7 +322,7 @@ final class PanelWidgets {
      * and warnings instead of loose labels.
      */
     static JPanel banner(Icon icon, String innerHtml, Color accent, JComponent sideControl) {
-        var banner = panel(new BorderLayout(7, 0), DARKER_GRAY_COLOR);
+        var banner = row(7, DARKER_GRAY_COLOR);
         banner.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, accent),
             new EmptyBorder(5, 7, 5, 6)));
 
@@ -299,7 +331,7 @@ final class PanelWidgets {
 
         int width = BANNER_TEXT_WIDTH - (sideControl == null ? 0 : CONTROL_SIZE);
         var text = smallLabel(wrapHtml(innerHtml, width), LIGHT_GRAY_COLOR);
-        banner.add(text, BorderLayout.CENTER);
+        banner.add(text);
         if (sideControl != null) banner.add(verticallyCentered(sideControl), BorderLayout.EAST);
 
         return fullWidth(banner);
@@ -326,13 +358,11 @@ final class PanelWidgets {
             titleLabel.setForeground(BRAND_ORANGE);
         }
         else titleLabel.setForeground(Color.WHITE);
-        titleRow.add(titleLabel, BorderLayout.CENTER);
-        var state = new JLabel(stateText);
-        if (titleLabel.getIcon() != null) state.setFont(getRunescapeSmallFont());
-        state.setForeground(stateColor);
+        titleRow.add(titleLabel);
+        var state = titleLabel.getIcon() == null ? label(stateText, stateColor) : smallLabel(stateText, stateColor);
         titleRow.add(state, BorderLayout.EAST);
         titleRow.setToolTipText(tooltip);
-        titleRow.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        titleRow.setCursor(HAND);
         titleRow.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) {
                 if (!titleRow.isEnabled()) return;
@@ -382,7 +412,7 @@ final class PanelWidgets {
      */
     static void onRowClick(Component component, Runnable action) {
         listenToRow(component, new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent event) { action.run(); }
+            @Override public void mouseClicked(MouseEvent event) { if (SwingUtilities.isLeftMouseButton(event)) action.run(); }
         }, false);
     }
 
@@ -401,16 +431,18 @@ final class PanelWidgets {
      * exactly what is missing when it recorded one; the per-status wording is the fallback.
      */
     static JLabel statusMarker(ShortestPathPlugin plugin, MethodAvailability status, TeleportMethod method) {
-        var label = new JLabel(status == MethodAvailability.IN_BANK ? IN_BANK.icon : LOCKED.icon);
+        boolean banked = status == MethodAvailability.IN_BANK;
         String detail = plugin.methodUnavailabilityDetail(method);
-        if (detail == null) label.setToolTipText(statusReason(status));
-        else
-            label.setToolTipText(status == MethodAvailability.IN_BANK ? detail + ": switch to + Bank or withdraw it" : detail);
+        return iconLabel(banked ? IN_BANK.icon : LOCKED.icon, detail == null ? statusReason(status)
+            : banked ? detail + ": switch to + Bank or withdraw it" : detail);
+    }
+
+    static JLabel iconLabel(Icon icon, String tooltip) {
+        var label = new JLabel(icon);
+        label.setToolTipText(tooltip);
         return label;
     }
 
     /** The generic reason wording per unavailability kind. */
-    static String statusReason(MethodAvailability status) {
-        return TravelText.get("status." + status.name());
-    }
+    static String statusReason(MethodAvailability status) { return TravelText.get("status." + status.name()); }
 }

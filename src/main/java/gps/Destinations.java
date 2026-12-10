@@ -45,6 +45,12 @@ import static gps.transport.TransportType.*;
         /** The "Nearest X" option a query row was synthesized from; null for ordinary entries. */
         public final NearestOption nearest;
 
+        int distanceFrom(int player) {
+            int closest = Integer.MAX_VALUE;
+            for (int tile : tiles) closest = Math.min(closest, distanceBetween(player, tile));
+            return closest;
+        }
+
         Entry(String category, String name, int packedPosition) { this(category, name, packedPosition, null, null); }
 
         Entry(String category, String name, int packedPosition, Set<Integer> tiles, NearestOption nearest) {
@@ -261,6 +267,23 @@ import static gps.transport.TransportType.*;
         static final List<Entry> ENTRIES = load();
     }
 
+    /** Bank tiles also come from the routing graph; some booths have only a nearby map label. */
+    static String bankName(int tile) {
+        Entry nearby = null;
+        int nearest = 9;
+        for (Entry entry : resourceEntries()) {
+            if ("bank".equals(entry.category) && entry.packedPosition == tile && !entry.name.startsWith("Bank ("))
+                return entry.name;
+            if (!"landmark".equals(entry.category) && !"place".equals(entry.category)) continue;
+            int distance = distanceBetween(tile, entry.packedPosition);
+            if (distance < nearest) {
+                nearest = distance;
+                nearby = entry;
+            }
+        }
+        return nearby == null ? null : "Bank near " + nearby.name;
+    }
+
     public static List<Entry> resourceEntries() { return Places.ENTRIES; }
 
     /**
@@ -296,8 +319,7 @@ import static gps.transport.TransportType.*;
                 else if (type == TELEPORTATION_MINIGAME) {
                     int destination = transport.getDestination();
                     String name = minigameName(transport.getDisplayInfo());
-                    if (destination == UNDEFINED || !seenMinigames.add(name.toLowerCase(Locale.ROOT)))
-                        continue;
+                    if (destination == UNDEFINED || !seenMinigames.add(name.toLowerCase(Locale.ROOT))) continue;
                     entries.add(new Entry("minigame", name, destination));
                 }
             }

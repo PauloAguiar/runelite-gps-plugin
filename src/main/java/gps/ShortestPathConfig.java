@@ -31,7 +31,7 @@ public interface ShortestPathConfig extends Config {
     default boolean sailingTeleportAbandon() { return false; }
 
     @ConfigItem(hidden = true, keyName = "sailingAssumeSummon", name = "Assume Summon Boat spell",
-        description = "Allow boarding at any mooring with Summon Boat (56 Magic and Pandemonium).")
+        description = "Board your own boat at another mooring with Summon Boat (56 Magic and Pandemonium).")
     default boolean sailingAssumeSummon() { return false; }
 
     @ConfigItem(hidden = true, keyName = "sailingKeepSailing", name = "Keep sailing while at the helm",
@@ -46,8 +46,7 @@ public interface ShortestPathConfig extends Config {
         description = "A stored axe works at every canoe station. Storing or withdrawing it updates this setting.")
     default boolean canoeAxeStored() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "useSpiritTrees", name = "Use spirit trees",
-        description = "Include spirit trees")
+    @ConfigItem(hidden = true, keyName = "useSpiritTrees", name = "Use spirit trees", description = "Include spirit trees")
     default boolean useSpiritTrees() { return true; }
 
     @ConfigItem(hidden = true, keyName = "spiritTreeSmartMode", name = "Smart tracking",
@@ -82,8 +81,7 @@ public interface ShortestPathConfig extends Config {
         description = "Use logs in station storage for balloon routes. Turn off to require a carried log.")
     default boolean balloonSmartMode() { return true; }
 
-    @Range(max = 100)
-    @ConfigItem(hidden = true, keyName = "balloonLogWarningThreshold", name = "Warn below",
+    @Range(max = 100) @ConfigItem(hidden = true, keyName = "balloonLogWarningThreshold", name = "Warn below",
         description = "Warn when an unlocked route's Log storage falls below this many logs; 0 never warns")
     default int balloonLogWarningThreshold() { return 10; }
 
@@ -141,12 +139,10 @@ public interface ShortestPathConfig extends Config {
         description = "At a bank stop, also show the transport hint for the item being collected.")
     default boolean showBankPickupInfo() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "usePoh", name = "Use my house for routes",
-        description = "Allow routes through your house.")
+    @ConfigItem(hidden = true, keyName = "usePoh", name = "Use my house for routes", description = "Allow routes through your house.")
     default boolean usePoh() { return true; }
 
-    @ConfigItem(hidden = true, keyName = "usePohFairyRing", name = "Fairy ring",
-        description = "Built in your house (85 Construction)")
+    @ConfigItem(hidden = true, keyName = "usePohFairyRing", name = "Fairy ring", description = "Built in your house (85 Construction)")
     default boolean usePohFairyRing() { return true; }
 
     @ConfigItem(hidden = true, keyName = "usePohSpiritTree", name = "Spirit tree",
@@ -177,16 +173,14 @@ public interface ShortestPathConfig extends Config {
         description = "Travel to the Digsite, Fossil Island or Lithkren.")
     default boolean pohMountDigsite() { return false; }
 
-    @ConfigItem(hidden = true, keyName = "pohMountMythical", name = "Mythical cape",
-        description = "Travel to the Myths' Guild.")
+    @ConfigItem(hidden = true, keyName = "pohMountMythical", name = "Mythical cape", description = "Travel to the Myths' Guild.")
     default boolean pohMountMythical() { return false; }
 
     @ConfigItem(hidden = true, keyName = "usePohObelisk", name = "Wilderness obelisk",
         description = "Built in your house (80 Construction)")
     default boolean usePohObelisk() { return true; }
 
-    @ConfigSection(name = "Travel method modifiers", position = 43, closedByDefault = true,
-        description = METHOD_COST_HELP)
+    @ConfigSection(name = "Travel method modifiers", position = 43, closedByDefault = true, description = METHOD_COST_HELP)
     String sectionThresholds = "sectionThresholds";
 
     @Range(min = -10000, max = 10000)
@@ -210,8 +204,7 @@ public interface ShortestPathConfig extends Config {
     default int costBoats() { return 0; }
 
     @Range(min = -10000, max = 10000)
-    @ConfigItem(keyName = "costCanoes", name = "Canoe modifier", position = 46, section = sectionThresholds,
-        description = METHOD_COST_HELP)
+    @ConfigItem(keyName = "costCanoes", name = "Canoe modifier", position = 46, section = sectionThresholds, description = METHOD_COST_HELP)
     default int costCanoes() { return 0; }
 
     @Range(min = -10000, max = 10000)
@@ -225,8 +218,7 @@ public interface ShortestPathConfig extends Config {
     default int costShips() { return 0; }
 
     @Range(min = -10000, max = 10000)
-    @ConfigItem(hidden = true, keyName = "costSailing", name = "Sailing modifier",
-        description = METHOD_COST_DESCRIPTION + "your own boat")
+    @ConfigItem(hidden = true, keyName = "costSailing", name = "Sailing modifier", description = METHOD_COST_DESCRIPTION + "your own boat")
     default int costSailing() { return 0; }
 
     @Range(min = -10000, max = 10000)
@@ -330,7 +322,7 @@ public interface ShortestPathConfig extends Config {
     default int costBankPickup() {
         // Non-zero unlike the travel methods: banking mid-route is a real interruption, so a small
         // friction cost avoids trivial detours that save only a tile or two.
-        return 15;
+        return gps.pathfinder.CostUnits.BANK_WITHDRAW;
     }
 
     @ConfigSection(name = "Display", position = 67, description = "The path on the world map, minimap and game tiles")

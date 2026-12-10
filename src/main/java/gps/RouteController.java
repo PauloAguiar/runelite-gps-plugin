@@ -166,7 +166,7 @@ import net.runelite.api.*;
         // The session clears the committed route for a NEW destination (so the overlay stays blank
         // until the fresh routes settle) and keeps it for the same one; the previous routes go
         // immediately (the catalog stays) and the new ones stream in as they are found.
-        session.begin(start, ends);
+        session.begin(start, ends, mode, plugin.isRoundTripWanted());
         // Snapshot the exclusions this generation runs with, so the panel can flag the route list as
         // stale once the user toggles methods afterwards (recalculation is manual via Refresh).
         exclusions.markGenerated();
@@ -209,19 +209,47 @@ import net.runelite.api.*;
         });
     }
 
-    /** The panel's pick: toggles the shown route, re-arms the journey and republishes the path. */
-    void select(int index) {
+    private int selectionRequest;
+
+    /** Act on the exact choice the player saw, even if the list has reordered since the click. */
+    void select(RouteOption route, Set<Integer> targets) {
         plugin.getClientThread().invoke(() -> {
-            // Toggle: clicking the route that is already shown hides it (RouteSession.select).
-            if (session.select(index)) {
-                // Picking a different path starts a new journey: time it from here, not from the
-                // original destination (re-arm; the timer restarts on the next movement).
-                plugin.armJourney();
-                // The displayed path changed: republish it to other plugins (postTransports).
-                messages.postTransports();
-                refreshPanel(false);
+            int request = ++selectionRequest;
+            if (!plugin.getPathTargets().equals(targets) || !session.contains(route, targets)) return;
+            if (!route.isOncePacked() || route.needsHost()) {
+                selectReady(route, targets);
+                return;
             }
+            if (route.isRoundTrip() || !route.isReached()) return;
+            int start = plugin.altStart();
+            if (start == session.lastStart()) {
+                for (var ready : session.routes()) {
+                    if (ready.isUsableNow() && ready.matchesPackingTip(route) && Collections.disjoint(ready.getMethods(), exclusions.live())) {
+                        if (session.selected() != ready) selectReady(ready, targets);
+                        return;
+                    }
+                }
+            }
+            Set<TeleportMethod> excluded = Set.copyOf(exclusions.live());
+            service.searchPackedTrip(start, route, excluded, complete -> plugin.getClientThread().invoke(() -> {
+                if (request != selectionRequest || !session.contains(route, targets) || !targets.equals(plugin.getPathTargets())) return;
+                if (plugin.altStart() != start || !excluded.equals(exclusions.live())) return;
+                if (complete == null) {
+                    plugin.bankForRoute(route);
+                    return;
+                }
+                session.showBankTrip(route, complete);
+                selectReady(complete, targets);
+            }));
         });
+    }
+
+    private void selectReady(RouteOption route, Set<Integer> targets) {
+        if (session.select(route, targets)) {
+            plugin.armJourney();
+            messages.postTransports();
+            refreshPanel(false);
+        }
     }
 
     /**
@@ -243,11 +271,10 @@ import net.runelite.api.*;
     /** Whether a catalog re-classification is pending. */
     boolean isCatalogDirty() { return catalogRefresh.isDirty(); }
 
-    /** Keep the automatic one-way route current when travel items change, even with the sidebar closed. */
+    /** Revalidate one-way routes, including explicit selections, when travel items change. */
     void refreshCatalogIfDue() {
         if (service == null || !catalogRefresh.isDirty()) return;
-        boolean updateRoute = plugin.hasPathTargets()
-            && !plugin.isRoundTripWanted() && session.selected() == null && !exclusions.isStale();
+        boolean updateRoute = plugin.hasPathTargets() && !plugin.isRoundTripWanted() && !exclusions.isStale();
         if (!catalogRefresh.claim(plugin.getClient().getTickCount(), updateRoute || (panelVisible && plugin.panel() != null),
             session.inFlight(), GameState.LOGGED_IN.equals(plugin.getClient().getGameState()))) return;
         if (updateRoute) {

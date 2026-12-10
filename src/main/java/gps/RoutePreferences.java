@@ -78,22 +78,24 @@ import lombok.RequiredArgsConstructor;
     }
 
     /** Keep the fastest usable recommendation first. Apply arrival and preference ordering to the remaining options. */
-    private Comparator<RouteOption> effectiveOrder() {
-        return Comparator.comparing(RouteOption::isRecommended).reversed()
-            .thenComparing(r -> !r.isUsableNow())
-            .thenComparingInt(r -> r.isReached() ? 0 : 1)
+    private Comparator<RouteOption> effectiveOrder(Predicate<RouteOption> reaches) {
+        return Comparator.<RouteOption, Boolean>comparing(r -> !reaches.test(r)).thenComparing(r -> !r.isUsableNow())
+            .thenComparing(r -> r.needsHost())
             // At the helm, routes that STAY ON THE WATER outrank disembark-and-teleport chains
             // (capture 20260829-204334: every offer abandoned the boat at the nearest mooring
             // because the tick math favors teleports; a sailor mid-task wants the sea route
             // first, the land chains listed below). Sailing-section toggle, on by default.
             .thenComparingInt(r -> keepSailingFirst.getAsBoolean() && !r.isPureSail() ? 1 : 0)
-            .thenComparingInt(r -> r.getTotalCost() + MethodPriority.unitsFromSeconds(adjustmentSeconds(r)));
+            .thenComparingInt(r -> r.getTotalCost() + MethodPriority.unitsFromSeconds(adjustmentSeconds(r)))
+            .thenComparing(RouteOption.FEWER_STOPS);
     }
 
     /** A copy of the routes in effective order (stable). */
-    List<RouteOption> sorted(List<RouteOption> routes) {
+    List<RouteOption> sorted(List<RouteOption> routes) { return sorted(routes, RouteOption::isReached); }
+
+    List<RouteOption> sorted(List<RouteOption> routes, Predicate<RouteOption> reaches) {
         List<RouteOption> sorted = new ArrayList<>(routes);
-        sorted.sort(effectiveOrder());
+        sorted.sort(effectiveOrder(reaches));
         return sorted;
     }
 

@@ -4,7 +4,6 @@ import java.awt.*;
 import java.util.*;
 import java.util.List;
 import javax.swing.*;
-import javax.swing.border.*;
 import net.runelite.client.ui.*;
 
 /**
@@ -25,9 +24,7 @@ public class ShortestPathPanel extends PluginPanel {
 
     // Cached last render input so expand/collapse can re-render without a round-trip to the plugin.
     private List<RouteOption> cachedRoutes = List.of();
-    private List<TeleportMethod> cachedCatalog = List.of();
     private Map<TeleportMethod, MethodAvailability> cachedUnavailable = Map.of();
-    private Set<TeleportMethod> cachedExclusions = Set.of();
     private boolean cachedCalculating = false;
     private boolean cachedHasTarget = false;
 
@@ -35,32 +32,31 @@ public class ShortestPathPanel extends PluginPanel {
         super(false);
         this.plugin = plugin;
         setLayout(new BorderLayout());
-        setBorder(new EmptyBorder(8, 8, 8, 8));
+        PanelWidgets.pad(this, 8, 8, 8, 8);
         setBackground(ColorScheme.DARK_GRAY_COLOR);
 
         header = new PanelHeaderView(plugin);
         travelOptions = new TravelOptionsView(plugin, this::refreshConfigSections);
         destinationSearch = new DestinationSearchView(plugin);
         notices = new NoticesView(plugin, this::render);
-        routeList = new RouteListView(plugin, travelOptions::showPriorityMenu);
+        routeList = new RouteListView(plugin, travelOptions.catalog::showPriorityMenu);
 
         var top = new ScrollableBox(new BorderLayout());
         top.setBackground(ColorScheme.DARK_GRAY_COLOR);
         top.add(header, BorderLayout.NORTH);
-        top.add(destinationSearch, BorderLayout.CENTER);
+        top.add(destinationSearch);
         top.add(notices, BorderLayout.SOUTH);
         var bottom = new ScrollableBox(new BorderLayout());
         bottom.add(travelOptions, BorderLayout.NORTH);
         add(sidebarScroll(top, false), BorderLayout.NORTH);
-        add(routeList, BorderLayout.CENTER);
+        add(routeList);
         add(sidebarScroll(bottom, true), BorderLayout.SOUTH);
 
         render();
     }
 
     private JScrollPane sidebarScroll(ScrollableBox content, boolean footer) {
-        var pane = new JScrollPane(content, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER) {
+        return PanelWidgets.configureScroll(new JScrollPane(content) {
             @Override public boolean isValidateRoot() { return false; }
 
             @Override public Dimension getPreferredSize() {
@@ -81,10 +77,7 @@ public class ShortestPathPanel extends PluginPanel {
                 }
                 return size;
             }
-        };
-        pane.setBorder(BorderFactory.createEmptyBorder());
-        pane.getVerticalScrollBar().setUnitIncrement(16);
-        return pane;
+        });
     }
 
     /**
@@ -115,9 +108,8 @@ public class ShortestPathPanel extends PluginPanel {
         Map<TeleportMethod, MethodAvailability> unavailable, Set<TeleportMethod> exclusions,
         boolean calculating, boolean hasTarget) {
         cachedRoutes = routes != null ? routes : List.of();
-        cachedCatalog = catalog != null ? catalog : List.of();
         cachedUnavailable = unavailable != null ? unavailable : Map.of();
-        cachedExclusions = exclusions != null ? exclusions : Set.of();
+        travelOptions.catalog.update(catalog != null ? catalog : List.of(), exclusions != null ? exclusions : Set.of(), cachedUnavailable);
         cachedCalculating = calculating;
         cachedHasTarget = hasTarget;
         render();
@@ -138,7 +130,7 @@ public class ShortestPathPanel extends PluginPanel {
      * A full render follows so the notices strip (the first-visit hint) tracks the change too.
      */
     public void refreshConfigSections() {
-        refreshCatalog();
+        travelOptions.rebuild();
         render();
     }
 
@@ -157,14 +149,8 @@ public class ShortestPathPanel extends PluginPanel {
         // The Bank quick button badges itself while a click would add a stop to a route.
         destinationSearch.showBankStop(plugin.bankClickAddsStop());
         notices.show(cachedRoutes, cachedCalculating, cachedHasTarget);
-        // The Travel options slot is rebuilt only when its inputs changed: streamed route updates
-        // leave it untouched so its toggles stay responsive while a generation is running.
-        if (travelOptions.needsRebuild(cachedCatalog, cachedExclusions, cachedUnavailable)) refreshCatalog();
         // The highlighted card is the route drawn on the map: the explicitly selected one, or
         // route 1 by default.
         routeList.show(cachedRoutes, plugin.getDisplayedRoute(), cachedCalculating, cachedHasTarget, cachedUnavailable);
     }
-
-    /** Rebuilds the Travel options slot for the current inputs (see TravelOptionsView). */
-    private void refreshCatalog() { travelOptions.rebuild(cachedCatalog, cachedExclusions, cachedUnavailable); }
 }

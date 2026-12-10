@@ -28,7 +28,9 @@ public final class TravelCooldowns {
             var gate = row == null ? null : timer(row);
             int delay = Math.max(0, waitTicks(current, gate) - step.getWaitTicks());
             extra += delay;
-            int units = row == null ? walkedUnits(path.get(i - 1), step) : CostUnits.fromTicks(row.getDuration() + step.getWaitTicks());
+            int units = step.getElapsedUnits();
+            if (units < 0) units = row == null ? walkedUnits(path.get(i - 1), step)
+                : CostUnits.fromTicks(row.getDuration() + step.getWaitTicks());
             current = arrive(current, units + CostUnits.fromTicks(delay), gate);
         }
         state = current;

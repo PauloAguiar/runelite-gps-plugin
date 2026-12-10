@@ -54,13 +54,14 @@ import static gps.transport.TransportType.*;
      * Per packed tile; only bank.tsv rows with Skills/Quests/Varbits/VarPlayers.
      */
     private final Map<Integer, DestinationRequirements> bankRequirements;
-    private final List<Integer> filteredTargets = new ArrayList<>(4);
+    @Getter private int unitsPerTile = 1;
     private final Client client;
     private final ShortestPathConfig config;
     private final PohFurnitureSettings houseFurniture;
     // Centralized transport type enable/disable config
     private final TransportTypeConfig transportTypeConfig;
-    private final int[] boostedSkillLevelsAndMore = new int[Skill.values().length + 3];
+    private static final Skill[] SKILLS = Skill.values();
+    private final int[] boostedSkillLevelsAndMore = new int[SKILLS.length + 3];
     private final Map<Quest, QuestState> questStates = new HashMap<>();
     private final Map<Integer, Integer> varbitValues = new HashMap<>();
     /**
@@ -134,11 +135,7 @@ import static gps.transport.TransportType.*;
     // When on, the travel menu gates farmable trees. When off, all five patches are assumed grown.
     private boolean spiritTreeSmartMode;
     // POH-specific settings (not tied to a single TransportType)
-    private boolean usePohFairyRing, usePohSpiritTree, usePohMountedItems,
-        usePoh,
-        useSailing,
-        usePohObelisk,
-        includeBankPath;
+    private boolean usePohFairyRing, usePohSpiritTree, usePohMountedItems, usePoh, useSailing, usePohObelisk, includeBankPath;
     private Set<PohMount> builtMounts = Set.of();
     private JewelleryBoxTier pohJewelleryBoxTier;
     // The house scan's portal chamber portals by object id (null: never scanned), and whether a
@@ -252,7 +249,7 @@ import static gps.transport.TransportType.*;
         boatMoorings = moorings;
         // The toggle plus the spell's real requirements; the "All" family needs no term
         // here — the gate is possession-class and bypassItemPossession covers it there.
-        assumeSummonBoat = config.sailingAssumeSummon() && boostedSkillLevelsAndMore[Skill.MAGIC.ordinal()] >= 56
+        assumeSummonBoat = seen && config.sailingAssumeSummon() && boostedSkillLevelsAndMore[Skill.MAGIC.ordinal()] >= 56
             && questFinished(Quest.PANDEMONIUM);
     }
 
@@ -304,27 +301,28 @@ import static gps.transport.TransportType.*;
 
     /** Captured alongside the owned-mode refresh, on the client thread. */
     public void snapshotRoundTripItems() {
-        roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null, checkedCharges,
-            charterFarePercent, balloonSmartMode ? balloonStoredLogs : Map.of());
+        roundTripItems = playerSupplies(includeBankPath ? resolveBankItems() : null);
+    }
+
+    public RoundTripItems playerSupplies(Item[] bankItems) {
+        return new RoundTripItems(client, bankItems, checkedCharges, charterFarePercent, balloonSmartMode ? balloonStoredLogs : Map.of());
     }
 
     @Getter private TravelCooldowns outwardCooldowns;
     private RoundTripItems returnItems;
-    private Set<TeleportMethod> exhaustedReturnMethods;
 
     boolean localReturnBlocked(Transport row, boolean bank) {
-        return returnItems != null && (!returnItems.available(row, bank || itemsPacked)
-            || !exhaustedReturnMethods.isEmpty() && exhaustedReturnMethods.contains(row.method()));
+        return returnItems != null && !returnItems.available(row, bank || itemsPacked);
     }
 
-    public PathfinderConfig forReturn(RoundTripItems remaining, Set<TeleportMethod> exhausted, TravelCooldowns cooldowns) {
+    public PathfinderConfig forReturn(RoundTripItems remaining, TravelCooldowns cooldowns) {
         PathfinderConfig copy = copyForParallelSearch();
+        copy.roundTripItems = remaining;
         copy.outwardCooldowns = cooldowns;
         if (remaining != null) {
             copy.returnItems = remaining;
-            copy.exhaustedReturnMethods = exhausted;
-            copy.transportAvailabilityWithoutBank = transportAvailabilityWithoutBank.withRemainingItems(remaining, false, exhausted);
-            copy.transportAvailabilityWithBank = transportAvailabilityWithBank.withRemainingItems(remaining, true, exhausted);
+            copy.transportAvailabilityWithoutBank = transportAvailabilityWithoutBank.withRemainingItems(remaining, false);
+            copy.transportAvailabilityWithBank = transportAvailabilityWithBank.withRemainingItems(remaining, true);
         }
         return copy;
     }
@@ -387,6 +385,7 @@ import static gps.transport.TransportType.*;
      */
     protected PathfinderConfig(PathfinderConfig source) {
         this.client = source.client;
+        this.houseLayout = source.houseLayout;
         this.config = source.config;
         this.houseFurniture = source.houseFurniture;
         copyDiscoveries(source);
@@ -436,6 +435,7 @@ import static gps.transport.TransportType.*;
         copy.bypassItemPossession = bypassItemPossession;
         copy.considerBank = considerBank;
         copy.itemsPacked = itemsPacked;
+        copy.roundTripItems = roundTripItems;
         copy.outwardCooldowns = outwardCooldowns;
         copy.excludedMethods = excludedMethods;
         // Boat-location state rides along: inner per-search copies never re-read varbits.
@@ -446,8 +446,10 @@ import static gps.transport.TransportType.*;
         // Search-time state derived by the last refresh() of this config.
         copy.calculationCutoffMillis = calculationCutoffMillis;
         copy.avoidWilderness = avoidWilderness;
+        copy.unitsPerTile = unitsPerTile;
         copy.spiritTreeSmartMode = spiritTreeSmartMode;
         copy.extraTransports = extraTransports;
+        copy.houseApproaches = houseApproaches;
         // Refresh-derived master gate: without this, every parallel copy rebuilt WITHOUT
         // sailing — seeds and the walk search silently lost all sea edges (extras AND static
         // rows) and blind-exhausted 1.2M nodes per search on water pins.
@@ -527,7 +529,7 @@ import static gps.transport.TransportType.*;
      * Toggles whether this (planning) config bypasses character unlocks as well ({@code true} = the
      * "Everything" variant) or respects them. Takes effect on the next {@link #refresh()}.
      */
-    public void setPlanningMode(boolean planningMode) { this.planningMode = planningMode; }
+    public void setPlanningMode(boolean planningMode) { this.planningMode = planningMode; roundTripItems = null; }
 
     /**
      * Toggles whether item possession (and config-preference gates) are bypassed — the "All" family.
@@ -541,23 +543,21 @@ import static gps.transport.TransportType.*;
      * Pure combat-level formula, extracted for testability.
      */
     static int computeCombatLevel(int attack, int strength, int defence, int hitpoints, int magic, int ranged, int prayer) {
-        // Integer division is intentional here — it matches the OSRS floor(x/2) steps in the formula.
-        double base = 0.25 * (defence + hitpoints + Math.floorDiv(prayer, 2));
-        double melee = (13 * (attack + strength)) / 40.0;
-        double range = (13 * (3 * Math.floorDiv(ranged, 2))) / 40.0;
-        double mage = (13 * (3 * Math.floorDiv(magic, 2))) / 40.0;
-        return (int) Math.floor(base + Math.max(Math.max(melee, range), Math.max(melee, mage)));
+        int base = defence + hitpoints + Math.floorDiv(prayer, 2);
+        int casterOrRanger = 3 * Math.floorDiv(Math.max(magic, ranged), 2);
+        return (int) Math.floor(0.25 * base + 13 * Math.max(attack + strength, casterOrRanger) / 40.0);
     }
 
-    /** The farmable spirit-tree patch locations, in menu order (see {@link #getPlantedSpiritTreeName}). */
-    public static final List<String> FARMABLE_SPIRIT_TREES = List.of("Port Sarim", "Etceteria", "Brimhaven", "Hosidius", "Farming Guild");
+    private static final Map<String, net.runelite.api.coords.WorldArea> PATCHES = new LinkedHashMap<>();
+    static {
+        for (var row : TsvParser.resourceRows("/spirit-tree-patches.tsv")) PATCHES.put(row[0], WorldPointUtil.surfaceArea(row));
+    }
+    /** The farmable spirit-tree patch locations, in menu order. */
+    public static final List<String> FARMABLE_SPIRIT_TREES = List.copyOf(PATCHES.keySet());
 
     static String getPlantedSpiritTreeName(int x, int y) {
-        if (x >= 3058 && x <= 3062 && y >= 3256 && y <= 3260) return "Port Sarim";
-        if (x >= 2611 && x <= 2615 && y >= 3855 && y <= 3860) return "Etceteria";
-        if (x >= 2800 && x <= 2804 && y >= 3201 && y <= 3205) return "Brimhaven";
-        if (x >= 1691 && x <= 1695 && y >= 3540 && y <= 3544) return "Hosidius";
-        if (x >= 1251 && x <= 1255 && y >= 3748 && y <= 3752) return "Farming Guild";
+        int tile = WorldPointUtil.packWorldPoint(x, y, 0);
+        for (var patch : PATCHES.entrySet()) if (WorldPointUtil.distanceToArea2D(tile, patch.getValue()) == 0) return patch.getKey();
         return null;
     }
 
@@ -660,7 +660,15 @@ import static gps.transport.TransportType.*;
         hosted = source.hosted;
     }
 
+    private HouseApproach houseLayout = new HouseApproach();
+    private Map<Integer, Integer> houseApproaches = Map.of();
+
+    public int houseApproachCost(Transport exit) {
+        return houseApproaches.isEmpty() ? 0 : getUnitsPerTile() * HouseApproach.tiles(houseApproaches, exit, getPohPortalNames());
+    }
+
     public void refresh() {
+        houseApproaches = houseLayout.snapshot(client);
         if (planningSource != null) copyDiscoveries(planningSource);
         calculationCutoffMillis = (long) config.calculationCutoff() * Constants.GAME_TICK_LENGTH;
         avoidWilderness = override("avoidWilderness", config.avoidWilderness());
@@ -704,6 +712,8 @@ import static gps.transport.TransportType.*;
         }
 
         if (GameState.LOGGED_IN.equals(client.getGameState())) {
+            unitsPerTile = client.getLocalPlayer() != null && (client.getVarpValue(VarPlayerID.OPTION_RUN) == 0
+                || client.getEnergy() <= 0) ? 2 : 1;
             isOnSailingBoat = client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT) != 0;
 
             int farePercent = 100;
@@ -713,8 +723,7 @@ import static gps.transport.TransportType.*;
             charterFarePercent = farePercent;
 
             int i = 0;
-            for (; i < Skill.values().length; i++)
-                boostedSkillLevelsAndMore[i] = client.getBoostedSkillLevel(Skill.values()[i]);
+            for (; i < SKILLS.length; i++) boostedSkillLevelsAndMore[i] = client.getBoostedSkillLevel(SKILLS[i]);
             boostedSkillLevelsAndMore[i++] = client.getTotalLevel(); // skill total level
             boostedSkillLevelsAndMore[i++] = getCombatLevel(); // combat level
             boostedSkillLevelsAndMore[i] = client.getVarpValue(VarPlayerID.QP); // quest points
@@ -747,11 +756,7 @@ import static gps.transport.TransportType.*;
      */
     private boolean satisfiesBankDestinationRequirements(DestinationRequirements dr) {
         if (dr == null || dr.isEmpty()) return true;
-        int[] requiredLevels = dr.getSkillLevels();
-        for (int i = 0; i < boostedSkillLevelsAndMore.length; i++) {
-            int need = i < requiredLevels.length ? requiredLevels[i] : 0;
-            if (boostedSkillLevelsAndMore[i] < need) return false;
-        }
+        if (nextMissingLevel(dr.getSkillLevels(), 0, false) >= 0) return false;
         for (var quest : dr.getQuests()) {
             if (!questFinished(quest)) return false;
         }
@@ -767,23 +772,9 @@ import static gps.transport.TransportType.*;
     /**
      * Changes to the config might have invalidated some locations, e.g. those in the wilderness
      */
-    public void filterLocations(Set<Integer> locations, boolean canReviveFiltered) {
-        if (avoidWilderness) {
-            locations.removeIf(location -> {
-                boolean inWilderness = WildernessChecker.isInWilderness(location);
-                if (inWilderness) filteredTargets.add(location);
-                return inWilderness;
-            });
-            // If we ended up with no valid locations we re-include the filtered locations
-            if (locations.isEmpty()) {
-                locations.addAll(filteredTargets);
-                filteredTargets.clear();
-            }
-        }
-        else if (canReviveFiltered) { // Re-include previously filtered locations
-            locations.addAll(filteredTargets);
-            filteredTargets.clear();
-        }
+    public void filterLocations(Set<Integer> locations) {
+        if (avoidWilderness && locations.stream().anyMatch(tile -> !WildernessChecker.isInWilderness(tile)))
+            locations.removeIf(WildernessChecker::isInWilderness);
     }
 
     /**
@@ -797,30 +788,21 @@ import static gps.transport.TransportType.*;
      * ("modifier added to the route's cost").
      */
     public int getAdditionalTransportCost(Transport transport) {
-        if (transport.isConsumable() && TELEPORTATION_ITEM.equals(transport.getType()))
-            return costConsumableTeleportationItems;
-        int differential = transport.getType().differentialCostFunction() != null
-            ? transport.getType().differentialCostFunction().apply(config) : 0;
-        if (transport.isConsumable() && QUETZAL_WHISTLE.equals(transport.getType()))
-            return transportTypeConfig.getCost(transport.getType()) + costConsumableTeleportationItems + differential;
-        return transportTypeConfig.getCost(transport.getType()) + differential;
+        TransportType type = transport.getType();
+        if (transport.isConsumable() && type == TELEPORTATION_ITEM) return costConsumableTeleportationItems;
+        var differential = type.differentialCostFunction();
+        int cost = transportTypeConfig.getCost(type) + (differential == null ? 0 : differential.apply(config));
+        return cost + (transport.isConsumable() && type == QUETZAL_WHISTLE ? costConsumableTeleportationItems : 0);
     }
 
     static Map<String, Set<Integer>> filterDestinations(Map<String, Set<Integer>> allDestinations) {
-        Map<String, Set<Integer>> filteredDestinations = new HashMap<>(allDestinations.size());
-        for (var entry : allDestinations.entrySet()) {
-            String destinationType = entry.getKey();
-            Set<Integer> usableDestinations = new HashSet<>(entry.getValue().size());
-            for (var destination : entry.getValue()) {
-                // We filter based on whether the destination is inside or outside wilderness
-                if (!WildernessChecker.isInWilderness(destination)) usableDestinations.add(destination);
-            }
-            // If all destinations of a destination type have been filtered away then we don't add the entry
-            if (!usableDestinations.isEmpty())
-                // If no destinations of a destination type have been filtered away then we re-use the same set reference
-                filteredDestinations.put(destinationType, usableDestinations);
-        }
-        return filteredDestinations;
+        Map<String, Set<Integer>> safe = new HashMap<>();
+        allDestinations.forEach((type, tiles) -> {
+            var outside = new HashSet<>(tiles);
+            outside.removeIf(WildernessChecker::isInWilderness);
+            if (!outside.isEmpty()) safe.put(type, outside);
+        });
+        return safe;
     }
 
     private void refreshTransports() {
@@ -872,10 +854,8 @@ import static gps.transport.TransportType.*;
 
             for (var varRequirement : transport.getVarRequirements()) {
                 for (int id : varRequirement.ids()) {
-                    if (varRequirement.isVarbit()) {
-                        if (!varbitValues.containsKey(id)) varbitValues.put(id, client.getVarbitValue(id));
-                    }
-                    else if (!varPlayerValues.containsKey(id)) varPlayerValues.put(id, client.getVarpValue(id));
+                    if (varRequirement.isVarbit()) varbitValue(id);
+                    else varPlayerValues.computeIfAbsent(id, client::getVarpValue);
                 }
             }
 
@@ -883,7 +863,7 @@ import static gps.transport.TransportType.*;
             // why the player can (or can't) use it. Runs before the mode/possession/unlock filter below so
             // the catalog is the same full set in every mode; user exclusions are intentionally ignored
             // here (excluded methods still appear in the catalog, flagged separately).
-            if (catalog != null && TeleportMethod.isMethodType(transport.getType()) && passesCatalogGates(transport)) {
+            if (catalog != null && TeleportMethod.isMethodType(type) && passesCatalogGates(transport)) {
                 // Keep the BEST status among the transports sharing a method identity, and the
                 // missing-unlock detail of that best transport (its requirements are the mildest).
                 TeleportMethod method = transport.method();
@@ -900,7 +880,7 @@ import static gps.transport.TransportType.*;
             if (!useTransport(transport)) continue;
 
             boolean usableWithoutBank = bypassItemPossession || hasRequiredItems(transport, false);
-            boolean usableWithBank = bypassItemPossession || hasRequiredItems(transport, includeBankPath);
+            boolean usableWithBank = includeBankPath ? bypassItemPossession || hasRequiredItems(transport, true) : usableWithoutBank;
             // Commutative mix of (row index, resolved destination) per admitted row and bank state.
             long rowKey = ((long) index << 32) ^ (transport.getDestination() & 0xffffffffL);
             if (usableWithoutBank) {
@@ -921,8 +901,8 @@ import static gps.transport.TransportType.*;
             baseAvailabilityWithoutBank = transportAvailabilityWithoutBank;
             baseAvailabilityWithBank = transportAvailabilityWithBank;
             usableFingerprint = fingerprint;
-            methodAvailability = (catalog != null) ? Collections.unmodifiableMap(catalog) : Collections.emptyMap();
-            methodAvailabilityDetail = (catalogDetail != null) ? Collections.unmodifiableMap(catalogDetail) : Collections.emptyMap();
+            methodAvailability = Collections.unmodifiableMap(catalog);
+            methodAvailabilityDetail = Collections.unmodifiableMap(catalogDetail);
         }
     }
 
@@ -956,17 +936,13 @@ import static gps.transport.TransportType.*;
     }
 
     private String missingLevelsDetail(Transport transport) {
-        Skill[] skills = Skill.values();
         int[] required = transport.getSkillLevels();
         List<String> missing = new ArrayList<>();
-        for (int i = 0; i < boostedSkillLevelsAndMore.length && i < required.length; i++) {
-            if (boostedSkillLevelsAndMore[i] >= required[i] || (leagueModeState.isSeasonal() && i == skills.length))
-                continue;
-            if (i < skills.length) missing.add(required[i] + " " + skills[i].getName());
-            else {
-                String name = i == skills.length ? "total level" : (i == skills.length + 1 ? "combat level" : "quest points");
-                missing.add(required[i] + " " + name);
-            }
+        boolean seasonal = leagueModeState.isSeasonal();
+        for (int i = nextMissingLevel(required, 0, seasonal); i >= 0; i = nextMissingLevel(required, i + 1, seasonal)) {
+            String name = i < SKILLS.length ? SKILLS[i].getName()
+                : i == SKILLS.length ? "total level" : i == SKILLS.length + 1 ? "combat level" : "quest points";
+            missing.add(required[i] + " " + name);
         }
         return missing.isEmpty() ? null : "Requires " + String.join(", ", missing);
     }
@@ -976,13 +952,11 @@ import static gps.transport.TransportType.*;
         // The type-level network gates (see classifyAvailability) come first: they block the whole
         // network even when the transport carries no quest requirement of its own.
         Quest typeQuest = TransportTypePresentation.gateQuestOf(transport.getType());
-        if (typeQuest != null && !questFinished(typeQuest))
-            missing.add(typeQuest.getName());
+        if (typeQuest != null && !questFinished(typeQuest)) missing.add(typeQuest.getName());
         if (FAIRY_RING.equals(transport.getType()) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
             missing.add("Fairy Tale II (partial)");
         for (var quest : transport.getQuests()) {
-            if (!questFinished(quest) && !missing.contains(quest.getName()))
-                missing.add(quest.getName());
+            if (!questFinished(quest) && !missing.contains(quest.getName())) missing.add(quest.getName());
         }
         return missing.isEmpty() ? null : "Requires quest: " + String.join(", ", missing);
     }
@@ -1020,14 +994,7 @@ import static gps.transport.TransportType.*;
     }
 
     /** One varbit read per id per pass (see {@link #varbitValues}), for reads outside the row loop. */
-    private int varbitValue(int varbitId) {
-        Integer value = varbitValues.get(varbitId);
-        if (value == null) {
-            value = client.getVarbitValue(varbitId);
-            varbitValues.put(varbitId, value);
-        }
-        return value;
-    }
+    private int varbitValue(int varbitId) { return varbitValues.computeIfAbsent(varbitId, client::getVarbitValue); }
 
     /**
      * Classifies why the player can or cannot use this transport right now, independent of the mode's
@@ -1049,14 +1016,12 @@ import static gps.transport.TransportType.*;
         // report 2026-08-23: the Civitas charter, crew member in reach, Charter ships off). The
         // teleport-item/box "types" are governed by the teleportation-item setting, which this
         // classification deliberately ignores (see the javadoc).
-        if (!host && typeSwitchedOff(type))
-            return MethodAvailability.LOCKED;
+        if (!host && typeSwitchedOff(type)) return MethodAvailability.LOCKED;
 
         // Type-level unlock gates: these networks are gated by a quest at the transport-type level
         // (via disableUnless above), not by per-transport requirements, so classify them explicitly.
         Quest typeGate = TransportTypePresentation.gateQuestOf(type);
-        if (typeGate != null && !questFinished(typeGate))
-            return MethodAvailability.MISSING_QUEST;
+        if (typeGate != null && !questFinished(typeGate)) return MethodAvailability.MISSING_QUEST;
         if (FAIRY_RING.equals(type) && varbitValue(VarbitID.FAIRY2_QUEENCURE_QUEST) <= 39)
             return MethodAvailability.MISSING_QUEST;
 
@@ -1064,7 +1029,7 @@ import static gps.transport.TransportType.*;
         if (!host && !mountBuilt(transport)) return MethodAvailability.LOCKED;
         // Per-transport unlock gates.
         if (!hasRequiredLevels(transport)) return MethodAvailability.MISSING_LEVEL;
-        if (transport.isQuestLocked() && !completedQuests(transport)) return MethodAvailability.MISSING_QUEST;
+        if (!completedQuests(transport)) return MethodAvailability.MISSING_QUEST;
         if (fossilLocked(transport) || varbitChecks(transport) || varPlayerChecks(transport)) return MethodAvailability.LOCKED;
 
         // Fairy rings additionally need a Dramen/Lunar staff unless the Lumbridge Elite diary is complete
@@ -1144,9 +1109,7 @@ import static gps.transport.TransportType.*;
     /** See {@link #usableFingerprint}; 0 until a planning refresh has run. */
 
     public void rebuildAvailabilityWithExclusions(Set<TeleportMethod> excluded) {
-        TransportAvailability baseWithoutBank = baseAvailabilityWithoutBank;
-        TransportAvailability baseWithBank = baseAvailabilityWithBank;
-        if (baseWithoutBank == null || baseWithBank == null) return;
+        if (baseAvailabilityWithoutBank == null || baseAvailabilityWithBank == null) return;
         List<Transport> extras = List.of();
         if (!extraTransports.isEmpty()) {
             // The exclusion filter applies to extras exactly as to the base rows: seed searches
@@ -1158,13 +1121,8 @@ import static gps.transport.TransportType.*;
                 if (useTransport(transport) && !excluded.contains(transport.method())) extras.add(transport);
             }
         }
-        if (excluded.isEmpty() && extras.isEmpty()) {
-            transportAvailabilityWithoutBank = baseWithoutBank;
-            transportAvailabilityWithBank = baseWithBank;
-            return;
-        }
-        transportAvailabilityWithoutBank = baseWithoutBank.filtered(excluded, extras);
-        transportAvailabilityWithBank = baseWithBank.filtered(excluded, extras);
+        transportAvailabilityWithoutBank = baseAvailabilityWithoutBank.filtered(excluded, extras);
+        transportAvailabilityWithBank = baseAvailabilityWithBank.filtered(excluded, extras);
     }
 
     public boolean avoidWilderness(int packedPosition, int packedNeighborPosition, boolean targetInWilderness) {
@@ -1246,18 +1204,14 @@ import static gps.transport.TransportType.*;
         // script per row that is a visible client-thread stall on every inventory change
         // (issues #23/#24, micro stutters). refreshTransports() clears the memo at the top of
         // each pass so quest progress is still re-read live.
-        QuestState cached = questStates.get(quest);
-        if (cached != null) return cached;
-        QuestState state = quest.getState(client);
-        questStates.put(quest, state);
-        return state;
+        return questStates.computeIfAbsent(quest, q -> q.getState(client));
     }
 
     private boolean questFinished(Quest quest) { return QuestState.FINISHED.equals(getQuestState(quest)); }
 
     private boolean completedQuests(Transport transport) {
         for (var quest : transport.getQuests()) {
-            if (!QuestState.FINISHED.equals(questStates.getOrDefault(quest, QuestState.NOT_STARTED))) return false;
+            if (questStates.get(quest) != QuestState.FINISHED) return false;
         }
         return true;
     }
@@ -1292,9 +1246,7 @@ import static gps.transport.TransportType.*;
 
         // Structural world rules (sailing, POH master switch, league regions, POH variants, planted
         // spirit trees): apply in every mode, including the catalog pass and full planning mode.
-        if (HostedHouse.isRoute(transport))
-            return !fossilLocked(transport) && hasRequiredLevels(transport) && completedQuests(transport)
-                && !varbitChecks(transport) && !varPlayerChecks(transport);
+        if (HostedHouse.isRoute(transport)) return characterCanUse(transport, false);
         if (!passesStructuralGates(transport)) return false;
 
         TransportType type = transport.getType();
@@ -1316,7 +1268,7 @@ import static gps.transport.TransportType.*;
             }
 
             // Handle special cases for teleportation items and seasonal transports
-            if (!checkTeleportationItemRules(transport, type)) return false;
+            if (usesTeleportItemSetting(type) && !transportTypeConfig.getTeleportationItemSetting().allows(transport.isConsumable())) return false;
 
         }
 
@@ -1330,8 +1282,12 @@ import static gps.transport.TransportType.*;
                     return false;
             return mountBuilt(transport);
         }
-        return !fossilLocked(transport) && mountBuilt(transport) && hasRequiredLevels(transport)
-            && (!transport.isQuestLocked() || completedQuests(transport)) && !varbitChecks(transport) && routingVarPlayersPass(transport);
+        return mountBuilt(transport) && characterCanUse(transport, true);
+    }
+
+    private boolean characterCanUse(Transport transport, boolean allowCooldownWait) {
+        return !fossilLocked(transport) && hasRequiredLevels(transport) && completedQuests(transport)
+            && !varbitChecks(transport) && (allowCooldownWait ? routingVarPlayersPass(transport) : !varPlayerChecks(transport));
     }
 
     /**
@@ -1427,27 +1383,6 @@ import static gps.transport.TransportType.*;
         return type == TELEPORTATION_ITEM || type == SEASONAL_TRANSPORTS || type == QUETZAL_WHISTLE;
     }
 
-    private boolean checkTeleportationItemRules(Transport transport, TransportType type) {
-        if (!usesTeleportItemSetting(type)) return true;
-
-        switch (transportTypeConfig.getTeleportationItemSetting()) {
-            case ALL:
-                return true;
-            case ALL_NON_CONSUMABLE:
-            case UNLOCKED_NON_CONSUMABLE:
-            case INVENTORY_NON_CONSUMABLE:
-            case INVENTORY_AND_BANK_NON_CONSUMABLE:
-                return !transport.isConsumable();
-            case UNLOCKED:
-            case INVENTORY:
-            case INVENTORY_AND_BANK:
-                return true; // Will be checked later by hasRequiredItems
-            case NONE:
-                return false;
-        }
-        return true;
-    }
-
     /**
      * False for a mounted-item row (glory / Xeric's / digsite / mythical cape) whose House
      * toggle says it isn't built; true for everything else. An unlock-class gate: the row
@@ -1460,8 +1395,7 @@ import static gps.transport.TransportType.*;
      * use their own slot varbits until a personal scan confirms the furniture.
      */
     private boolean pohPortalBuilt(Transport transport) {
-        if (pohBuiltPortals == null)
-            return isNexusRow(transport);
+        if (pohBuiltPortals == null) return isNexusRow(transport);
         if (isNexusRow(transport)) return pohNexus;
         Integer id = transport.objectId();
         return id != null && pohBuiltPortals.contains(id);
@@ -1530,18 +1464,14 @@ import static gps.transport.TransportType.*;
     }
 
     private boolean hasRequiredLevels(Transport transport) {
-        // In leagues some skills are disabled so the max total level is lower than
-        // the standard 2376. Holding the item (e.g. Max cape) already proves the
-        // player is maxed for the available skills, so skip the total-level check.
-        int totalLevelIndex = Skill.values().length;
-        int[] requiredLevels = transport.getSkillLevels();
-        for (int i = 0; i < boostedSkillLevelsAndMore.length; i++) {
-            if (leagueModeState.isSeasonal() && i == totalLevelIndex) continue;
-            int boostedLevel = boostedSkillLevelsAndMore[i];
-            int requiredLevel = requiredLevels[i];
-            if (boostedLevel < requiredLevel) return false;
-        }
-        return true;
+        return nextMissingLevel(transport.getSkillLevels(), 0, leagueModeState.isSeasonal()) < 0;
+    }
+
+    // Seasonal transport requirements skip total level because some skills are unavailable.
+    private int nextMissingLevel(int[] required, int start, boolean skipTotal) {
+        for (int i = start; i < required.length && i < boostedSkillLevelsAndMore.length; i++)
+            if ((!skipTotal || i != SKILLS.length) && boostedSkillLevelsAndMore[i] < required[i]) return i;
+        return -1;
     }
 
     /**
@@ -1550,22 +1480,13 @@ import static gps.transport.TransportType.*;
     private boolean hasRequiredItems(Transport transport, boolean checkBank) {
         if (usesStoredSupplies(transport)) return true;
         TeleportationItem setting = transportTypeConfig.getTeleportationItemSetting();
+        TeleportationItem mode = setting == null ? null : setting.getMode();
         if (usesTeleportItemSetting(transport.getType())) {
-            switch (setting) {
-                case ALL:
-                case ALL_NON_CONSUMABLE:
-                case UNLOCKED:
-                case UNLOCKED_NON_CONSUMABLE:
-                    return true;
-                case NONE:
-                    return false;
-                default:
-                    break;
-            }
+            if (mode == TeleportationItem.NONE) return false;
+            if (mode == TeleportationItem.ALL || mode == TeleportationItem.UNLOCKED) return true;
         }
 
-        ItemSource source = checkBank && (setting == TeleportationItem.INVENTORY_AND_BANK || setting == TeleportationItem.INVENTORY_AND_BANK_NON_CONSUMABLE)
-            ? ItemSource.BANK : ItemSource.CARRIED;
+        ItemSource source = checkBank && mode == TeleportationItem.INVENTORY_AND_BANK ? ItemSource.BANK : ItemSource.CARRIED;
         if (transport.getType() == FAIRY_RING && !hasRequiredItems(ringStaff, source, 100)) return false;
         return hasRequiredItems(transport.getItemRequirements(), source, farePercent(transport));
     }
@@ -1629,14 +1550,9 @@ import static gps.transport.TransportType.*;
      * Calculates the combat level of the player
      */
     private int getCombatLevel() {
-        int attack = client.getRealSkillLevel(Skill.ATTACK);
-        int strength = client.getRealSkillLevel(Skill.STRENGTH);
-        int defence = client.getRealSkillLevel(Skill.DEFENCE);
-        int hitpoints = client.getRealSkillLevel(Skill.HITPOINTS);
-        int magic = client.getRealSkillLevel(Skill.MAGIC);
-        int ranged = client.getRealSkillLevel(Skill.RANGED);
-        int prayer = client.getRealSkillLevel(Skill.PRAYER);
-        return computeCombatLevel(attack, strength, defence, hitpoints, magic, ranged, prayer);
+        return computeCombatLevel(client.getRealSkillLevel(Skill.ATTACK), client.getRealSkillLevel(Skill.STRENGTH),
+            client.getRealSkillLevel(Skill.DEFENCE), client.getRealSkillLevel(Skill.HITPOINTS), client.getRealSkillLevel(Skill.MAGIC),
+            client.getRealSkillLevel(Skill.RANGED), client.getRealSkillLevel(Skill.PRAYER));
     }
 
 }

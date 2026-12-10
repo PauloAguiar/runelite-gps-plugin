@@ -21,10 +21,8 @@ public class WildernessChecker {
     }
 
     static {
-        for (var row : resourceRows("/wilderness-areas.tsv")) {
-            Zone.valueOf(row[0]).areas.add(new WorldArea(Integer.parseInt(row[1]), Integer.parseInt(row[2]),
-                Integer.parseInt(row[3]), Integer.parseInt(row[4]), 0));
-        }
+        for (var row : resourceRows("/wilderness-areas.tsv"))
+            Zone.valueOf(row[0]).areas.add(gps.WorldPointUtil.surfaceArea(row));
     }
 
     public static boolean isInWilderness(int packedPoint) {
@@ -44,11 +42,7 @@ public class WildernessChecker {
         return false;
     }
 
-    public static boolean isInLevel20Wilderness(int packedPoint) {
-        return Zone.LEVEL_20.contains(packedPoint);
-    }
+    public static boolean isInLevel20Wilderness(int packedPoint) { return Zone.LEVEL_20.contains(packedPoint); }
 
-    public static boolean isInLevel30Wilderness(int packedPoint) {
-        return Zone.LEVEL_30.contains(packedPoint);
-    }
+    public static boolean isInLevel30Wilderness(int packedPoint) { return Zone.LEVEL_30.contains(packedPoint); }
 }

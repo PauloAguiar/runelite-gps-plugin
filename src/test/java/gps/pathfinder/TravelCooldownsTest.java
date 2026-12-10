@@ -147,7 +147,7 @@ public class TravelCooldownsTest
 			{
 				PathStep journey = used(new Transport.TransportBuilder().type(TransportType.BOAT).duration(ticks).build());
 				TravelCooldowns outward = new TravelCooldowns(null, List.of(ORIGIN, used(MINIGAME), journey));
-				PathfinderConfig returning = config.forReturn(null, Set.of(), outward);
+				PathfinderConfig returning = config.forReturn(null, outward);
 				SearchHeuristic heuristic = SearchHeuristic.buildWithField(returning, DistanceField.build(returning, target));
 				assertNotNull(heuristic);
 				int expectedCost = -1;

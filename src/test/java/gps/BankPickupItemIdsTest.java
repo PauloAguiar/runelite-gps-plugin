@@ -4,9 +4,11 @@ import gps.pathfinder.PathStep;
 import gps.pathfinder.PathfinderConfig;
 import gps.pathfinder.TestPathfinderConfig;
 import gps.transport.BankPickupRequirements;
+import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -30,6 +32,22 @@ public class BankPickupItemIdsTest
 {
 	private static final int CAMULET_LANDING = WorldPointUtil.packWorldPoint(3106, 9315, 2);
 	private static final int BURTHORPE = WorldPointUtil.packWorldPoint(2899, 3553, 0);
+
+	@Test
+	public void bankHighlightsTheShortfallUntilBothRemainingTeleportsAreCovered()
+	{
+		int tablet = 8007;
+		var transport = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_ITEM)
+			.destination(BURTHORPE).itemRequirements(tablet + "=1").isConsumable(true).build();
+		var use = new PathStep(BURTHORPE, true, 4, false, transport);
+		var path = List.of(new PathStep(CAMULET_LANDING, false, 0), use, use, use);
+		var route = new RouteOption(path, List.of(), List.of(), List.of(), 12, 12, true, Set.of(), List.of(), 0);
+		route.setRoundTripPickups(Map.of(tablet, 1)); // Already carried one when the route was planned.
+		Item[] bank = {new Item(tablet, 5)};
+		assertEquals(Set.of(tablet), route.remainingPickups(1, null));
+		assertEquals(Set.of(tablet), route.remainingPickups(1, new RoundTripItems(Map.of(tablet, 1), bank, id -> 0)));
+		assertTrue(route.remainingPickups(1, new RoundTripItems(Map.of(tablet, 2), bank, id -> 0)).isEmpty());
+	}
 
 	@Test
 	public void thePickupListsTheBankSlotsOfEveryItemTheRouteStillNeeds()

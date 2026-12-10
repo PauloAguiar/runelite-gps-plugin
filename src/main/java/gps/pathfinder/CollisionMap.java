@@ -9,8 +9,6 @@ import static gps.WorldPointUtil.unpackWorldX;
 import static gps.WorldPointUtil.unpackWorldY;
 
 @RequiredArgsConstructor public class CollisionMap {
-    // Enum.values() makes copies every time which hurts performance in the hotpath
-    private static final OrdinalDirection[] ORDINAL_VALUES = OrdinalDirection.values();
 
     // Walking through a door costs real time: the collision data bakes doors open, so the walk
     // edge is passable, but the player still stops, clicks, and waits ~a tick for the swing —
@@ -79,12 +77,12 @@ import static gps.WorldPointUtil.unpackWorldY;
         boolean blocked = !open[0] && !open[1] && !open[2] && !open[3];
         if (blocked) {
             for (int i = 0; i < 4; i++) {
-                OrdinalDirection d = ORDINAL_VALUES[i];
+                OrdinalDirection d = OrdinalDirection.ALL[i];
                 open[i] = !isBlocked(x + d.x, y + d.y, z);
             }
         }
-        for (int i = 4; i < ORDINAL_VALUES.length; i++) {
-            OrdinalDirection d = ORDINAL_VALUES[i];
+        for (int i = 4; i < OrdinalDirection.ALL.length; i++) {
+            OrdinalDirection d = OrdinalDirection.ALL[i];
             open[i] = open[d.x < 0 ? 0 : 1] && open[d.y < 0 ? 2 : 3]
                 && (blocked ? !isBlocked(x + d.x, y + d.y, z) : openCorner(x, y, z, d.x, d.y));
         }
@@ -104,7 +102,7 @@ import static gps.WorldPointUtil.unpackWorldY;
      */
     public PrimitiveIntList getNeighbors(int node, VisitedTiles visited, PathfinderConfig config, int wildernessLevel, boolean targetInWilderness, NodeGraph graph, TentativeCosts tentative) {
         // A cheaper arrival with a spent timer can lose to an arrival with that timer ready.
-        if (graph.cooldowns(node) != 0) tentative = null;
+        if (graph.cooldowns(node) != 0 || graph.journey != null) tentative = null;
         if (graph.isTile(node)) return getTileNeighbors(node, visited, config, wildernessLevel, graph, tentative);
         else return getAbstractNodeNeighbors(node, visited, config, targetInWilderness, graph);
     }
@@ -145,12 +143,14 @@ import static gps.WorldPointUtil.unpackWorldY;
             // (whistle -> landing site A -> fly to B) prices itself above the direct whistle-to-B
             // teleport with no special inheritance.
             int transportTravelTime = CostUnits.fromTicks(transport.getDuration());
+            int approach = graph.previous(node) == NodeGraph.NO_NODE && (packedPosition == PlayerOwnedHouse.LANDING || packedPosition == HostedHouse.LANDING)
+                ? config.houseApproachCost(transport) : 0;
             int transportAdditionalCost = config.getAdditionalTransportCost(transport);
             if (tentative != null && tentative.shouldPrune(transport.getDestination(), bankVisited,
-                graph.cost(node) + Math.max(0, transportTravelTime + transportAdditionalCost))) {
+                graph.cost(node) + approach + Math.max(0, transportTravelTime + transportAdditionalCost))) {
                 continue;
             }
-            neighbors.add(graph.createTransport(transport, node, transportAdditionalCost, bankVisited));
+            neighbors.add(graph.createTransport(transport, node, transportAdditionalCost, bankVisited, null, approach));
         }
 
         // Global teleports are only considered from an abstract node, so each
@@ -170,12 +170,11 @@ import static gps.WorldPointUtil.unpackWorldY;
 
         // One walking step costs 1 (Chebyshev-adjacent); stepping through a doorway adds the
         // door's opening + reaction time on top.
-        int walkStepCost = graph.cost(node) + 1;
-        Integer doorMaskBoxed = doorMasks.get(packedPosition);
-        int doorMask = doorMaskBoxed == null ? 0 : doorMaskBoxed;
+        int walkStepCost = graph.cost(node) + graph.unitsPerTile;
+        int doorMask = doorMasks.getOrDefault(packedPosition, 0);
         for (int i = 0; i < traversable.length; i++) {
-            OrdinalDirection d = ORDINAL_VALUES[i];
-            int neighborPacked = WorldPointUtil.packWorldPoint(x + d.x, y + d.y, z);
+            OrdinalDirection d = OrdinalDirection.ALL[i];
+            int neighborPacked = d.stepFrom(packedPosition);
             if (visited.get(neighborPacked, bankVisited)) continue;
 
             if (traversable[i]) {
@@ -199,10 +198,8 @@ import static gps.WorldPointUtil.unpackWorldY;
                         || visited.get(transport.getOrigin(), bankVisited) || config.localReturnBlocked(transport, bankVisited)) {
                         continue;
                     }
-                    if (tentative != null && tentative.shouldPrune(transport.getOrigin(), bankVisited,
-                        graph.cost(node) + WorldPointUtil.distanceBetween(packedPosition, transport.getOrigin()))) {
+                    if (tentative != null && tentative.shouldPrune(transport.getOrigin(), bankVisited, walkStepCost))
                         continue;
-                    }
                     neighbors.add(graph.createTile(transport.getOrigin(), node, bankVisited, 0));
                 }
             }

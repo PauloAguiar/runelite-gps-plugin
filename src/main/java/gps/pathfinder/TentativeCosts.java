@@ -1,7 +1,5 @@
 package gps.pathfinder;
 
-import static gps.WorldPointUtil.*;
-
 /**
  * The best tentative cost seen so far for each (tile, bank) search state — the duplicate-enqueue
  * pruner for cost-ordered (settle-dedup) searches. Without it every settled tile re-enqueues each
@@ -31,8 +29,7 @@ class TentativeCosts {
     boolean shouldPrune(int packedPoint, boolean bankVisited, int candidate) {
         if (candidate > MAX_PRUNABLE || candidate < 0) return false;
         RegionCosts costs = bankVisited ? withBank : withoutBank;
-        return !costs.improve(unpackWorldX(packedPoint), unpackWorldY(packedPoint), unpackWorldPlane(packedPoint),
-            (short) candidate, true);
+        return !costs.improve(packedPoint, (short) candidate, true);
     }
 
     void clear() {

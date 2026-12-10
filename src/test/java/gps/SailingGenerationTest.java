@@ -11,6 +11,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
 import org.junit.After;
@@ -20,6 +23,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 
 /**
  * SERVICE-level sailing generation: the layer every August field finding lived in while the
@@ -180,7 +184,10 @@ public class SailingGenerationTest
 	public void summonFlipTakesEffectOnTheNextGeneration() throws Exception
 	{
 		final boolean[] summon = {true};
-		final Thread clientThread = Thread.currentThread();
+		var bag = Mockito.mock(ItemContainer.class);
+		// Teleport to Boat reaches the character's distant berth after summoning is disabled.
+		Mockito.when(bag.getItems()).thenReturn(new Item[]{new Item(557, 2), new Item(555, 2), new Item(563, 2)});
+
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(),
 			new Class<?>[]{Client.class}, (proxy, method, args) ->
 			{
@@ -189,7 +196,9 @@ public class SailingGenerationTest
 					case "getGameState":
 						return GameState.LOGGED_IN;
 					case "getClientThread":
-						return clientThread;
+						return Thread.currentThread();
+					case "getItemContainer":
+						return args[0].equals(InventoryID.INV) ? bag : null;
 					case "getBoostedSkillLevel":
 						return 99;
 					case "getVarbitValue":
@@ -422,6 +431,19 @@ public class SailingGenerationTest
 					!isSailing(method));
 			}
 		}
+	}
+
+	@Test
+	public void summonStillNeedsAnOwnedBoat() throws Exception
+	{
+		PathfinderConfig config = buildConfig(true, -1, false);
+		config.setPlanningMode(false);
+		config.setBypassItemPossession(false);
+		config.refresh();
+		for (int tile : config.getTransportsPacked(false).keys())
+			if (SailingSea.isMooringLand(tile))
+				for (var row : config.getTransportsPacked(false).get(tile))
+					assertFalse("Cannot summon an unowned boat", row.getType() == TransportType.SAILING);
 	}
 
 	/**

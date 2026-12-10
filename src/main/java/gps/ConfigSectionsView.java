@@ -4,7 +4,6 @@ import com.google.common.collect.ImmutableListMultimap;
 import gps.RouteIcons.Glyph;
 import gps.HostedHouseVisit.Kind;
 import java.awt.*;
-import java.awt.image.*;
 import java.util.*;
 import java.util.List;
 import java.util.function.*;
@@ -12,7 +11,6 @@ import javax.swing.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.client.config.*;
 import net.runelite.client.ui.*;
-import net.runelite.client.util.*;
 
 import static gps.PanelWidgets.*;
 import static gps.TravelText.get;
@@ -78,9 +76,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         return fullWidth(grid);
     }
 
-    private JPanel shell(String id, String state, Color color) {
-        return shell(id, id, state, color);
-    }
+    private JPanel shell(String id, String state, Color color) { return shell(id, id, state, color); }
 
     private JPanel shell(String id, String key, String state, Color color) {
         var label = new JLabel(get(id + ".title"));
@@ -234,9 +230,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         if (!expanded.contains("settings")) return settings;
         if (!edits.isEmpty()) settings.add(houseDetail("Edited: " + escapeHtml(String.join(", ", edits))));
         settings.add(toggle("pohSmartDetect", 0));
-        int count = 0;
-        for (PohMount mount : PohMount.values())
-            if (Boolean.TRUE.equals(plugin.configValue(mount.key, Boolean.class))) count++;
+        int count = PohMount.matching(mount -> enabled(mount.key)).size();
         JPanel mounts = shell("mounts", count + "/" + PohMount.values().length, LIGHT_GRAY_COLOR);
         if (expanded.contains("mounts")) {
             mounts.add(toggle("usePohMountedItems", 0));
@@ -281,9 +275,8 @@ import static net.runelite.client.ui.ColorScheme.*;
             choice.setToolTipText(tooltip(item));
             choice.getAccessibleContext().setAccessibleName(item.name() + ": " + tier);
             group.add(choice);
-            boolean selected = tier == saved;
-            choice.setSelected(selected);
-            choice.setForeground(selected ? BRAND_ORANGE : LIGHT_GRAY_COLOR);
+            choice.setSelected(tier == saved);
+            choice.setForeground(choice.isSelected() ? BRAND_ORANGE : LIGHT_GRAY_COLOR);
             choice.addItemListener(e -> {
                 choice.setForeground(choice.isSelected() ? BRAND_ORANGE : LIGHT_GRAY_COLOR);
                 if (choice.isSelected()) plugin.setPanelConfig(item.keyName(), tier);
@@ -293,18 +286,12 @@ import static net.runelite.client.ui.ColorScheme.*;
         box.add(fullWidth(choices));
     }
 
-    private static JPanel houseDetail(String html) {
-        JPanel row = noteRow(html, null);
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        pad(row, 2, 4, 2, 0);
-        return row;
-    }
+    private static JPanel houseDetail(String html) { return insetRow(noteRow(html, null), 2, 4, 2, 0); }
 
     /** The wilderness travel policy: whether routes may cross the wilderness at all. */
     private JPanel wilderness() {
         boolean avoid = plugin.getGpsConfig().avoidWilderness();
-        return section("wilderness", avoid ? "avoided" : "allowed",
-            avoid ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR, body -> {
+        return section("wilderness", avoid ? "avoided" : "allowed", avoid ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR, body -> {
             body.add(toggle("avoidWilderness", 0));
             body.add(sectionNote("wilderness"));
         });
@@ -370,7 +357,10 @@ import static net.runelite.client.ui.ColorScheme.*;
         String state = warning != null ? warning : balloonsOn ? "on" : "off";
         Color color = warning != null ? PROGRESS_INPROGRESS_COLOR : balloonsOn ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR;
         return section("balloons", state, color, body -> {
-            body.add(spinner("balloonLogWarningThreshold", 0, 100, 1, 28));
+            var threshold = item("balloonLogWarningThreshold");
+            int value = Objects.requireNonNullElse(plugin.configValue(threshold.keyName(), Integer.class), 0);
+            body.add(spinnerRow(threshold.name() + ":", tooltip(threshold), value, 0, 100, 1, 28,
+                v -> plugin.setPanelConfig(threshold.keyName(), v)));
             if (visited && Arrays.stream(counts).anyMatch(count -> count >= 0)) {
                 body.add(note("Log storage:", LIGHT_GRAY_COLOR));
                 body.add(logStacks(counts));
@@ -390,9 +380,8 @@ import static net.runelite.client.ui.ColorScheme.*;
     }
 
     private void sailingControls(JPanel body, boolean sailingOn) {
-        body.add(toggle("sailingTeleportAbandon", 18));
-        body.add(toggle("sailingKeepSailing", 18));
-        body.add(toggle("sailingAssumeSummon", 18));
+        for (String key : List.of("sailingTeleportAbandon", "sailingKeepSailing", "sailingAssumeSummon"))
+            body.add(toggle(key, 18));
 
         // Latest known berths: live varbits once seen this session, the stored snapshot from
         // the last one before that. One two-column row per boat: no glyphs (the panel font has
@@ -407,21 +396,15 @@ import static net.runelite.client.ui.ColorScheme.*;
         else {
             for (var row : berths) {
                 var berthRow = transparentPanel(new BorderLayout(8, 0));
-                pad(berthRow, 3, 18, 0, 0);
-                // A raw JPanel defaults to CENTER alignmentX (0.5); one such row in a vertical
-                // BoxLayout shifts every LEFT-aligned sibling toward mid-column: the sailing
-                // checkboxes rendered half-indented AND clipped off the right edge.
-                berthRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+                insetRow(berthRow, 3, 18, 0, 0);
                 String type = row.length > 2 ? row[2] : "";
-                var name = new JLabel(row[0]);
-                name.setForeground(LIGHT_GRAY_COLOR);
+                var name = label(row[0], LIGHT_GRAY_COLOR);
                 BoatHull hull = BoatHull.fromName(type);
                 if (hull != null) name.setIcon(RouteIcons.hullIcon(hull));
                 name.setIconTextGap(6);
                 name.setToolTipText(row[0] + (type.isEmpty() ? "" : " (" + type + ")") + ", moored at " + row[1]);
-                berthRow.add(name, BorderLayout.CENTER);
-                var port = new JLabel(row[1]);
-                port.setForeground(PROGRESS_COMPLETE_COLOR);
+                berthRow.add(name);
+                var port = label(row[1], PROGRESS_COMPLETE_COLOR);
                 port.setToolTipText(name.getToolTipText());
                 berthRow.add(port, BorderLayout.EAST);
                 body.add(berthRow);
@@ -450,14 +433,12 @@ import static net.runelite.client.ui.ColorScheme.*;
 
         Color stateColor = treesOn && smart && !planted.isEmpty() ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR;
         return section("trees", treesOn ? spiritTreeState(smart, synced, planted.size()) : "off", stateColor, body -> {
-            if (!synced)
-                body.add(NoticesView.setupHelp("trees", plugin::routeToSpiritTree));
+            if (!synced) body.add(NoticesView.setupHelp("trees", plugin::routeToSpiritTree));
             else if (planted.isEmpty()) body.add(note(sidebarText("treesNone"), MEDIUM_GRAY_COLOR));
             else {
                 body.add(note("Detected:", LIGHT_GRAY_COLOR));
-                for (var name : planted) {
+                for (var name : planted)
                     body.add(iconRow("spirit_tree", 18, smallLabel(name, PROGRESS_COMPLETE_COLOR)));
-                }
             }
 
             addMaster(body, toggle("spiritTreeSmartMode", 18), smart);
@@ -474,8 +455,7 @@ import static net.runelite.client.ui.ColorScheme.*;
     /** The body box of an expanded configuration section. */
     private static JPanel bodyOf(JPanel section) {
         var body = column(DARKER_GRAY_COLOR);
-        pad(body, 4, 6, 6, 6);
-        body.setAlignmentX(Component.LEFT_ALIGNMENT);
+        insetRow(body, 4, 6, 6, 6);
         section.add(body);
         return body;
     }
@@ -485,21 +465,14 @@ import static net.runelite.client.ui.ColorScheme.*;
      * HTML-wrapped so text longer than the narrow panel wraps instead of clipping.
      */
     private static JLabel statusLabel(String text, Color color) {
-        var label = new JLabel("<html>" + text + "</html>");
-        label.setForeground(color);
-        label.setAlignmentX(Component.LEFT_ALIGNMENT);
-        pad(label, 0, 0, 4, 0);
-        return label;
+        return insetRow(label("<html>" + text + "</html>", color), 0, 0, 4, 0);
     }
 
     /** A small wrapped note line inside a section body. */
     private static JLabel sectionNote(String id) { return note(get(id + ".note"), MEDIUM_GRAY_COLOR); }
 
     private static JLabel note(String text, Color color) {
-        var note = smallLabel("<html>" + text + "</html>", color);
-        note.setAlignmentX(Component.LEFT_ALIGNMENT);
-        pad(note, 2, 18, 2, 0);
-        return note;
+        return insetRow(smallLabel("<html>" + text + "</html>", color), 2, 18, 2, 0);
     }
 
     /**
@@ -507,29 +480,18 @@ import static net.runelite.client.ui.ColorScheme.*;
      * fit the row height and centred in a fixed-width slot so the row labels align.
      */
     private static JLabel pohIcon(String name) {
-        var label = new JLabel();
+        var label = new JLabel(RouteIcons.asset("/poh/" + name + ".png"), SwingConstants.CENTER);
         label.setPreferredSize(new Dimension(26, 20));
-        label.setHorizontalAlignment(SwingConstants.CENTER);
-        BufferedImage img = ImageUtil.loadImageResource(ConfigSectionsView.class, "/poh/" + name + ".png");
-        double scale = Math.min(1.0, Math.min(26.0 / img.getWidth(), 20.0 / img.getHeight()));
-        if (scale < 1.0)
-            img = ImageUtil.resizeImage(img, (int) Math.round(img.getWidth() * scale), (int) Math.round(img.getHeight() * scale));
-        label.setIcon(new ImageIcon(img));
         return label;
     }
 
-    private static JPanel controlRow(int indent) {
-        var row = panel(new BorderLayout(5, 0), DARKER_GRAY_COLOR);
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        pad(row, 2, indent, 2, 0);
-        return row;
-    }
+    private static JPanel controlRow(int indent) { return insetRow(row(5, DARKER_GRAY_COLOR), 2, indent, 2, 0); }
 
     /** A configuration row decorated with a small icon to the left of its control. */
     private static JPanel iconRow(String pohIconName, int indent, JComponent control) {
         JPanel row = controlRow(indent);
         row.add(pohIcon(pohIconName), BorderLayout.WEST);
-        row.add(control, BorderLayout.CENTER);
+        row.add(control);
         return row;
     }
 
@@ -545,9 +507,7 @@ import static net.runelite.client.ui.ColorScheme.*;
         return icon;
     }
 
-    private static String tooltip(ConfigItem item) {
-        return wrapHtml(item.description(), 220);
-    }
+    private static String tooltip(ConfigItem item) { return wrapHtml(item.description(), 220); }
 
     /**
      * A config checkbox: the item's name as its label, its description as the tooltip; writes the
@@ -557,12 +517,13 @@ import static net.runelite.client.ui.ColorScheme.*;
      */
     private JCheckBox toggle(String key, int indent) {
         ConfigItem item = item(key);
-        var box = check(wrapHtml(item.name(), LABEL_WIDTH - indent),
-            Boolean.TRUE.equals(plugin.configValue(key, Boolean.class)), value -> plugin.setPanelConfig(key, value));
+        var box = check(wrapHtml(item.name(), LABEL_WIDTH - indent), enabled(key), value -> plugin.setPanelConfig(key, value));
         if (indent > 0) pad(box, 2, indent, 2, 0);
         box.setToolTipText(tooltip(item));
         return box;
     }
+
+    private boolean enabled(String key) { return Boolean.TRUE.equals(plugin.configValue(key, Boolean.class)); }
 
     private static JCheckBox check(String label, boolean selected, Consumer<Boolean> change) {
         var box = new JCheckBox(label, selected);
@@ -583,14 +544,6 @@ import static net.runelite.client.ui.ColorScheme.*;
         return box;
     }
 
-    /** A config spinner row: the item's name as caption, its description as tooltip. */
-    private JPanel spinner(String key, int min, int max, int step, int indent) {
-        ConfigItem item = item(key);
-        int value = Objects.requireNonNullElse(plugin.configValue(key, Integer.class), 0);
-        return spinnerRow(item.name() + ":", tooltip(item), value, min, max, step, indent,
-            v -> plugin.setPanelConfig(key, v));
-    }
-
     /** A "Bias (seconds)" spinner row: minus 120 to 120 in steps of 5, wired to the given setter. */
     private JPanel biasSpinner(String section, int value, IntConsumer setter) {
         return spinnerRow(get(section + ".bias"), get(section + ".biasTip"), value, -120, 120, 5, 0, v -> {
@@ -602,10 +555,9 @@ import static net.runelite.client.ui.ColorScheme.*;
     private static JPanel spinnerRow(String caption, String tooltip, int value, int min, int max, int step,
         int indent, IntConsumer setter) {
         JPanel row = controlRow(indent);
-        var label = new JLabel(caption);
-        label.setForeground(LIGHT_GRAY_COLOR);
+        var label = label(caption, LIGHT_GRAY_COLOR);
         label.setToolTipText(tooltip);
-        row.add(label, BorderLayout.CENTER);
+        row.add(label);
         var spinner = new JSpinner(new SpinnerNumberModel(value, min, max, step));
         spinner.setToolTipText(tooltip);
         spinner.addChangeListener(e -> setter.accept((Integer) spinner.getValue()));

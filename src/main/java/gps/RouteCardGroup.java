@@ -5,34 +5,29 @@ import java.util.function.ToIntFunction;
 import lombok.RequiredArgsConstructor;
 import static gps.transport.TransportType.*;
 
-/** One sidebar card. Both original route indexes remain selectable when a spell and tablet share the trip. */
+/** One sidebar card. Both original routes remain selectable when a spell and tablet share the trip. */
 @RequiredArgsConstructor final class RouteCardGroup {
-    private final int first;
-    private final String teleport;
-    private int alternate = -1;
-
-    int firstIndex() { return first; }
-    int alternateIndex() { return alternate; }
-    String label() { return alternate < 0 ? null : teleport; }
+    final RouteOption first;
+    final String label;
+    RouteOption alternate;
 
     static List<RouteCardGroup> of(List<RouteOption> routes, Map<TeleportMethod, MethodAvailability> unavailable,
         ToIntFunction<RouteOption> preference) {
         List<RouteCardGroup> cards = new ArrayList<>();
-        for (int i = 0; i < routes.size(); i++) {
-            RouteOption next = routes.get(i);
+        for (RouteOption next : routes) {
             String name = teleportName(next);
             RouteCardGroup match = null;
             if (name != null) {
                 for (RouteCardGroup card : cards) {
-                    if (card.alternate < 0 && name.equalsIgnoreCase(card.teleport)
-                        && sameTrip(routes.get(card.first), next, unavailable, preference)) {
+                    if (card.alternate == null && name.equalsIgnoreCase(card.label)
+                        && sameTrip(card.first, next, unavailable, preference)) {
                         match = card;
                         break;
                     }
                 }
             }
-            if (match == null) cards.add(new RouteCardGroup(i, name));
-            else match.alternate = i;
+            if (match == null) cards.add(new RouteCardGroup(next, name));
+            else match.alternate = next;
         }
         return cards;
     }
@@ -55,8 +50,7 @@ import static gps.transport.TransportType.*;
     private static boolean sameTrip(RouteOption first, RouteOption next, Map<TeleportMethod, MethodAvailability> unavailable,
         ToIntFunction<RouteOption> preference) {
         TeleportMethod a = first.getMethods().get(0), b = next.getMethods().get(0);
-        return a.getType() != b.getType() && a.getDestination() == b.getDestination()
-            && unavailable.get(a) == unavailable.get(b)
+        return a.getType() != b.getType() && a.getDestination() == b.getDestination() && unavailable.get(a) == unavailable.get(b)
             && first.isUsableNow() == next.isUsableNow() && first.isOncePacked() == next.isOncePacked()
             && preference.applyAsInt(first) == preference.applyAsInt(next) && first.sameItinerary(next);
     }

@@ -13,7 +13,6 @@ import net.runelite.client.util.*;
  * mirroring the base/hover icon swap used by the tile-packs panel controls.
  */
 final class RouteIcons {
-    private static final int SIZE = 16;
 
     /** Each constant loads the matching lowercase filename in /icons. */
     enum Glyph {
@@ -25,17 +24,14 @@ final class RouteIcons {
         MENU, MENU_HOVER, REPORT, DEST_BANK, DEST_BANK_STOP, DEST_PIN, BANNER_WARNING, BANNER_INFO, BANNER_BUSY,
         PRIORITY_NEUTRAL, PRIORITY_NEUTRAL_HOVER, PRIORITY_NEUTRAL_DIM;
 
-        final ImageIcon icon = new ImageIcon(ImageUtil.loadImageResource(RouteIcons.class,
-            "/icons/" + name().toLowerCase(Locale.ROOT) + ".png"));
+        final ImageIcon icon = icon(name().toLowerCase(Locale.ROOT));
     }
 
     // GitHub mark linking to the plugin's repository (report issues / contribute). The rest state
     // sits at the panel's grey-icon weight.
-    static final ImageIcon GITHUB = new ImageIcon(ImageUtil.alphaOffset(
-        ImageUtil.resizeImage(ImageUtil.loadImageResource(RouteIcons.class, "/github.png"), SIZE, SIZE), -70));
+    static final ImageIcon GITHUB = asset("/github.png");
     // Discord invite: the bundled Discord mark (from Quest Helper's resources).
-    static final ImageIcon DISCORD = new ImageIcon(
-        ImageUtil.resizeImage(ImageUtil.loadImageResource(RouteIcons.class, "/discord.png"), SIZE, SIZE));
+    static final ImageIcon DISCORD = asset("/discord.png");
 
     /**
      * The plugin's identity mark: the navigation-blue location pin, matching the GPS overlay's title
@@ -62,9 +58,7 @@ final class RouteIcons {
     static ImageIcon bankButtonIcon(boolean addsStop) { return addsStop ? Glyph.DEST_BANK_STOP.icon : Glyph.DEST_BANK.icon; }
 
     /** The hull glyph for a tier. */
-    static ImageIcon hullIcon(BoatHull hull) {
-        return Glyph.valueOf("BOAT_" + hull.name()).icon;
-    }
+    static ImageIcon hullIcon(BoatHull hull) { return Glyph.valueOf("BOAT_" + hull.name()).icon; }
 
     // Priority tiers (MethodPriority): stacked arrowheads, RimWorld-style — green up = prefer,
     // amber/red down = avoid, grey dash = normal. Hover variants brighten. Index = tier - 1.
@@ -76,6 +70,8 @@ final class RouteIcons {
     private static ImageIcon[] priorityLevels(String prefix) {
         return new ImageIcon[]{icon(prefix + "1"), icon(prefix + "2"), icon(prefix + "3")};
     }
+
+    static ImageIcon asset(String path) { return new ImageIcon(ImageUtil.loadImageResource(RouteIcons.class, path)); }
 
     private static ImageIcon icon(String name) { return new ImageIcon(image(name)); }
 

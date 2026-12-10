@@ -1,5 +1,6 @@
 package gps;
 
+import gps.pathfinder.OrdinalDirection;
 import java.io.*;
 import java.util.*;
 import lombok.AccessLevel;
@@ -47,13 +48,6 @@ import static gps.WorldPointUtil.unpackWorldY;
      */
     public static final int COST_TICKS = 3;
 
-    // Edge-mask bits, matching OrdinalDirection's ordinal order (the search tests
-    // masks by direction index): W, E, S, N, SW, SE, NW, NE.
-    private static final int BIT_WEST = 1;
-    private static final int BIT_EAST = 1 << 1;
-    private static final int BIT_SOUTH = 1 << 2;
-    private static final int BIT_NORTH = 1 << 3;
-
     @RequiredArgsConstructor(access = AccessLevel.PACKAGE) public static final class Door {
         public final int id;
         public final String name;
@@ -86,14 +80,7 @@ import static gps.WorldPointUtil.unpackWorldY;
 
     private static final class Registry {
         static final Map<Integer, List<Door>> DOORS = loadFromResource();
-        static final Map<Integer, Integer> MASKS = buildEdgeMasks(DOORS);
-    }
-
-    private static final class SearchIndex {
-        static final PrimitiveIntHashMap<Integer> MASKS = new PrimitiveIntHashMap<>(Math.max(16, edgeMasks().size() * 2));
-        static {
-            edgeMasks().forEach(MASKS::put);
-        }
+        static final PrimitiveIntHashMap<Integer> MASKS = buildEdgeMasks();
     }
 
     /**
@@ -104,7 +91,9 @@ import static gps.WorldPointUtil.unpackWorldY;
      * Doors placed open in the map data are skipped here exactly as in {@link #doorAt}.
      */
     public static Map<Integer, Integer> edgeMasks() {
-        return Registry.MASKS;
+        var copy = new HashMap<Integer, Integer>();
+        Registry.MASKS.forEach(copy::put);
+        return copy;
     }
 
     /**
@@ -112,71 +101,27 @@ import static gps.WorldPointUtil.unpackWorldY;
      * boxed map allocated an Integer per lookup (plan step N2). Mask values are small, so the
      * stored Integers are the cached ones and a hit allocates nothing.
      */
-    public static PrimitiveIntHashMap<Integer> edgeMaskIndex() {
-        return SearchIndex.MASKS;
-    }
+    public static PrimitiveIntHashMap<Integer> edgeMaskIndex() { return Registry.MASKS; }
 
-    private static Map<Integer, Integer> buildEdgeMasks(Map<Integer, List<Door>> byTile) {
-        // Pass 1: cardinal bits, projected onto both tiles of each gated boundary.
-        Map<Integer, Integer> cardinal = new HashMap<>();
-        for (var doors : byTile.values()) {
-            for (var door : doors) {
-                if (door.placedOpen) continue;
-                if (door.type == TYPE_WALL_STRAIGHT) setEdgeBits(cardinal, door.packedPosition, door.orientation);
-                else {
-                    // Diagonal walls and corner pieces gate the whole tile: every boundary.
-                    for (int orientation = 0; orientation < 4; orientation++)
-                        setEdgeBits(cardinal, door.packedPosition, orientation);
-                }
+    private static PrimitiveIntHashMap<Integer> buildEdgeMasks() {
+        // Both ends of every crossing, including diagonal corner crossings, are at most one
+        // tile from the door. Reuse the directions lookup so search and guidance always agree.
+        var candidates = new HashSet<Integer>();
+        for (int door : Registry.DOORS.keySet()) {
+            for (int x = -1; x <= 1; x++) {
+                for (int y = -1; y <= 1; y++) candidates.add(dxdy(door, x, y));
             }
         }
-
-        // Pass 2: diagonal bits, derived from the cardinal bits of the tile and its neighbours —
-        // candidates are every masked tile plus its 8 neighbours (a tile with no cardinal bits of
-        // its own can still have a gated diagonal past a neighbouring door corner).
-        Map<Integer, Integer> masks = new HashMap<>(cardinal);
-        for (int tile : cardinal.keySet()) {
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    int candidate = dxdy(tile, dx, dy);
-                    int diagonals = diagonalBits(cardinal, candidate);
-                    if (diagonals != 0) masks.merge(candidate, diagonals, (a, b) -> a | b);
-                }
+        var directions = OrdinalDirection.values();
+        var masks = new PrimitiveIntHashMap<Integer>(candidates.size());
+        for (int tile : candidates) {
+            int mask = 0;
+            for (var direction : directions) {
+                if (doorBetween(tile, direction.stepFrom(tile)) != null) mask |= 1 << direction.ordinal();
             }
+            if (mask != 0) masks.put(tile, mask);
         }
         return masks;
-    }
-
-    // Wall orientations in OSRS are W, N, E, S; search direction bits have a different order.
-    private static final int[] WALL_BITS = {BIT_WEST, BIT_NORTH, BIT_EAST, BIT_SOUTH};
-    private static final int[] WALL_X = {-1, 0, 1, 0}, WALL_Y = {0, 1, 0, -1};
-
-    private static void setEdgeBits(Map<Integer, Integer> masks, int tile, int orientation) {
-        int side = orientation >= 0 && orientation < WALL_BITS.length ? orientation : ORIENTATION_SOUTH;
-        int neighbor = dxdy(tile, WALL_X[side], WALL_Y[side]);
-        masks.merge(tile, WALL_BITS[side], (a, b) -> a | b);
-        masks.merge(neighbor, WALL_BITS[opposite(side)], (a, b) -> a | b);
-    }
-
-    /**
-     * The four diagonal-direction bits for a tile: a diagonal crossing is gated when either of its
-     * component cardinal boundaries is — from this tile, or around the corner via a neighbour
-     * (mirroring {@link #doorBetween}'s four component checks).
-     */
-    private static int diagonalBits(Map<Integer, Integer> cardinal, int tile) {
-        int own = cardinal.getOrDefault(tile, 0);
-        int west = cardinal.getOrDefault(dxdy(tile, -1, 0), 0);
-        int east = cardinal.getOrDefault(dxdy(tile, 1, 0), 0);
-        int south = cardinal.getOrDefault(dxdy(tile, 0, -1), 0);
-        int north = cardinal.getOrDefault(dxdy(tile, 0, 1), 0);
-
-        int bits = 0;
-        // Bit order: SW=4, SE=5, NW=6, NE=7 (OrdinalDirection ordinals).
-        if (((own | south) & BIT_WEST) != 0 || ((own | west) & BIT_SOUTH) != 0) bits |= 1 << 4;
-        if (((own | south) & BIT_EAST) != 0 || ((own | east) & BIT_SOUTH) != 0) bits |= 1 << 5;
-        if (((own | north) & BIT_WEST) != 0 || ((own | west) & BIT_NORTH) != 0) bits |= 1 << 6;
-        if (((own | north) & BIT_EAST) != 0 || ((own | east) & BIT_NORTH) != 0) bits |= 1 << 7;
-        return bits;
     }
 
     /**

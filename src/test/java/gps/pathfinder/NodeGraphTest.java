@@ -18,6 +18,39 @@ import net.runelite.api.gameval.VarPlayerID;
 public class NodeGraphTest
 {
 	@Test
+	public void walkOnlySearchCanGoAroundAnExpensiveDoor()
+	{
+		int start = WorldPointUtil.packWorldPoint(2549, 3274, 0);
+		int end = WorldPointUtil.packWorldPoint(2550, 3273, 0);
+		var config = new TestPathfinderConfig(org.mockito.Mockito.mock(net.runelite.api.Client.class), new gps.ShortestPathConfig() { });
+		var search = new Pathfinder(config, start, java.util.Set.of(end));
+		search.run();
+		assertEquals("Two steps around the door beat one diagonal step through it", 2, search.getResult().getTotalCost());
+	}
+
+	@Test
+	public void bankingDoorsWalkingAndTransportPreferencesUseOneElapsedClock()
+	{
+		int a = WorldPointUtil.packWorldPoint(3200, 3200, 0);
+		int b = WorldPointUtil.packWorldPoint(3201, 3200, 0);
+		var graph = new NodeGraph(16);
+		graph.unitsPerTile = 2;
+		int start = graph.createStart(a);
+		int doorDelay = CostUnits.fromTicks(gps.ClosedDoors.COST_TICKS);
+		int door = graph.createTile(b, start, false, doorDelay);
+		int bank = graph.createTile(b, door, true, -40);
+		var row = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_ITEM)
+			.destination(a).duration(5).build();
+		int teleport = graph.createTransport(row, bank, -100, true, null, 8);
+		var steps = graph.getPathSteps(teleport);
+		assertEquals(2 + doorDelay, steps.get(1).getElapsedUnits());
+		assertEquals(15, steps.get(2).getElapsedUnits());
+		assertEquals("house approach plus actual transport", 18, steps.get(3).getElapsedUnits());
+		assertEquals("preferences can waive the transport and bank score; walking remains physical",
+			2 + doorDelay + 8, graph.cost(teleport));
+	}
+
+	@Test
 	public void startNodeHasZeroCostAndNoPrevious()
 	{
 		NodeGraph graph = new NodeGraph(16);

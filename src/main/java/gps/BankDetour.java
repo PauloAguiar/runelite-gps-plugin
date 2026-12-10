@@ -66,9 +66,10 @@ final class BankDetour {
             String then = pending.placeName;
             if (then == null) then = pending.source == null ? "your route" : "the route set by " + pending.source;
             if (!isBankSource(source)) return "Stop at " + source + ", then " + then;
+            if (placeName != null) return placeName + (roundTrip ? " and back, then " : ", then ") + then;
             return (roundTrip ? "Bank and back, then " : "Bank stop, then ") + then;
         }
-        if (placeName != null) return "To " + placeName;
+        if (placeName != null) return "To " + placeName + (roundTrip ? " and back" : "");
         return source == null ? null : "Destination set by " + source;
     }
 

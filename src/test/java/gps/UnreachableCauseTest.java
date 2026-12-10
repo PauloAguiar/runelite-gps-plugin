@@ -91,6 +91,10 @@ public class UnreachableCauseTest
 			generate(service, RAFT_DECK, AlternativeRoutesMode.ALL_EVERYTHING);
 			assertEquals("the all mode already includes everything: no probe needed",
 				AlternativeRoutesService.UnreachableCause.NO_KNOWN_ROUTE, service.lastUnreachableCause());
+			when(config.calculationCutoff()).thenReturn(0);
+			generate(service, RAFT_DECK, AlternativeRoutesMode.OWNED_INVENTORY);
+			assertEquals("a bounded search did not establish that the tile is sealed",
+				AlternativeRoutesService.UnreachableCause.SEARCH_LIMIT, service.lastUnreachableCause());
 		}
 		finally
 		{

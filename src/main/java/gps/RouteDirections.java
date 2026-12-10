@@ -20,7 +20,7 @@ import static gps.transport.TransportType.*;
  */
 final class RouteDirections {
     /**
-     * Running covers 2 tiles per 0.6s game tick; estimates assume the player runs.
+     * One OSRS game tick takes 0.6 seconds.
      */
     static final double SECONDS_PER_TICK = 0.6;
 
@@ -90,10 +90,11 @@ final class RouteDirections {
             if (!banked && to.isBankVisited()) {
                 banked = true;
                 if (route.isViaBank()) {
-                    steps.add(new Step(walkText("the bank"), legStart, i, walkTicks(walk)));
+                    if (walk > 0) steps.add(new Step(walkText("the bank"), legStart, i - 1, walkTicks(walk)));
                     walk = 0;
                     legStart = i;
                     steps.add(withdrawStep(plugin, route, path, i));
+                    if (to.isWalking() && from.getPackedPosition() == to.getPackedPosition()) continue;
                 }
             }
 
@@ -153,49 +154,39 @@ final class RouteDirections {
                 // contribution so an unrecognised transport edge can never inflate the leg with its
                 // coordinate distance.
                 int distance = distanceBetween(from.getPackedPosition(), to.getPackedPosition());
-                walk += Math.max(1, Math.min(distance, 10));
+                walk += Math.min(distance, 10);
             }
         }
         if (walk > 0) {
-            steps.add(new Step(reaches ? walkText("the destination") : "Walk as close as possible (can't reach the target)",
+            steps.add(new Step(reaches ? walkText("the destination") : "Walk to the closest point found",
                 legStart, path.size() - 1, walkTicks(walk)));
         }
-        return alignedToPathCosts(steps, path);
+        return alignedToElapsedTime(steps, path);
     }
 
-    /**
-     * Re-derives each step's duration from the path's cumulative search costs when the path
-     * carries them (plan step N9): a step spanning [start, end] takes {@code (cost[end] -
-     * cost[start]) / 2} ticks, so the per-step times, the overlay's ETA and the route card all
-     * read the one number the search computed. Paths without costs (hand-built, older captures)
-     * keep the estimates above.
-     */
-    private static List<Step> alignedToPathCosts(List<Step> steps, List<PathStep> path) {
-        if (!hasPathCosts(path)) return steps;
+    /** Reconstructed elapsed half-ticks, including the interaction and wait on each edge. */
+    static int[] elapsedAt(List<PathStep> path) {
+        if (path.isEmpty() || path.get(0).getElapsedUnits() < 0) return null;
+        var elapsed = new int[path.size()];
+        for (int i = 1; i < elapsed.length; i++) elapsed[i] = elapsed[i - 1] + path.get(i).getElapsedUnits();
+        return elapsed;
+    }
+
+    private static List<Step> alignedToElapsedTime(List<Step> steps, List<PathStep> path) {
+        var elapsed = elapsedAt(path);
+        if (elapsed == null) return steps;
         List<Step> aligned = new ArrayList<>(steps.size());
         for (var step : steps) {
-            int start = step.startIn(path.size());
-            int end = step.endIn(path.size(), start);
-            int units = Math.max(0, path.get(end).getCost() - path.get(start).getCost());
-            int ticks = (int) Math.round(units / (double) CostUnits.UNITS_PER_TICK);
-            if (step.isTransport() && end > start) ticks = Math.max(0, ticks - path.get(end).getWaitTicks());
-            aligned.add(step.isWait() ? step : step.withTicks(ticks));
+            int start = step.startIn(path.size()), end = step.endIn(path.size(), start);
+            int ticks = (elapsed[end] - elapsed[start] + 1) / CostUnits.UNITS_PER_TICK;
+            if (step.isTransport() && end > start) {
+                ticks -= path.get(end).getWaitTicks();
+                if (!aligned.isEmpty() && aligned.get(aligned.size() - 1).isEmbark())
+                    ticks -= aligned.get(aligned.size() - 1).getTicks();
+            }
+            aligned.add(start == end ? step : step.withTicks(Math.max(0, ticks)));
         }
         return aligned;
-    }
-
-    /**
-     * The bank-withdrawal step's duration in game ticks: the configured bank-pickup cost (in cost
-     * units) converted to ticks — the SAME value the search charges and the route card's ETA adds,
-     * so the overlay total and the card ETA agree on the bank detour. A negative modifier is a
-     * "favour banking" preference, not negative time, so it's clamped out.
-     */
-    static int bankWithdrawTicks(int costBankPickup) {
-        return (int) Math.round(Math.max(0, costBankPickup) / (double) CostUnits.UNITS_PER_TICK);
-    }
-
-    static boolean hasPathCosts(List<PathStep> path) {
-        return !path.isEmpty() && path.stream().noneMatch(step -> step.getCost() == PathStep.UNKNOWN_COST);
     }
 
     /**
@@ -312,10 +303,10 @@ final class RouteDirections {
      */
     private static Step withdrawStep(ShortestPathPlugin plugin, RouteOption route, List<PathStep> path, int pathIndex) {
         List<String> details = pickupLines(plugin, route);
-        int ticks = bankWithdrawTicks(plugin.getPathfinderConfig().getBankPickupCost());
+        int ticks = (CostUnits.BANK_WITHDRAW + 1) / CostUnits.UNITS_PER_TICK;
         if (details.isEmpty())
-            return new Step(withdrawText(plugin, route, path, pathIndex), pathIndex, pathIndex, ticks);
-        return new Step("Withdraw item(s):", pathIndex, pathIndex, ticks, StepKind.PLAIN, details);
+            return new Step(withdrawText(plugin, route, path, pathIndex), pathIndex - 1, pathIndex, ticks);
+        return new Step("Withdraw item(s):", pathIndex - 1, pathIndex, ticks, StepKind.PLAIN, details);
     }
 
     /**
@@ -350,7 +341,7 @@ final class RouteDirections {
         });
         // Connectors first: they are the ones nobody would otherwise know about.
         for (var connector : route.getBankTransports()) {
-            if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(connector)) continue;
+            if (route.receiptCovers(connector)) continue;
             String label = objectText(connector);
             String line = pickupLine(plugin, List.of(connector), label == null ? "the way" : label);
             if (line != null && !details.contains(line)) details.add(line);
@@ -401,7 +392,7 @@ final class RouteDirections {
             if (edge < 0) continue;
             Transport chosen = path.get(edge).getTransport();
             if (chosen != null) {
-                if (!route.getRoundTripPickups().isEmpty() && RoundTripItems.tracks(chosen)) continue;
+                if (route.receiptCovers(chosen)) continue;
                 return pickupLine(plugin, List.of(chosen), method.label());
             }
             List<Transport> rows = plugin.getPathfinderConfig().transportsOnEdge(
@@ -473,8 +464,7 @@ final class RouteDirections {
         String text = objectText(transport);
         int origin = transport.getOrigin();
         int destination = transport.getDestination();
-        return text != null && text.startsWith("Open ")
-            && unpackWorldPlane(origin) == unpackWorldPlane(destination)
+        return text != null && text.startsWith("Open ") && unpackWorldPlane(origin) == unpackWorldPlane(destination)
             && distanceBetween2D(origin, destination) <= 2;
     }
 

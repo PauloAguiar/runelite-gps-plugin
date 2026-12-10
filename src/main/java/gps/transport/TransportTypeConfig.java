@@ -4,7 +4,6 @@ import static gps.ConfigOverrides.override;
 import java.util.*;
 
 import lombok.Getter;
-import lombok.extern.slf4j.Slf4j;
 import gps.*;
 import static gps.transport.TransportType.*;
 
@@ -33,21 +32,21 @@ import static gps.transport.TransportType.*;
  * {@link TeleportationItem} enum
  * via {@code useTeleportationItems} config. The per-transport filtering is
  * handled
- * in {@code PathfinderConfig.checkTeleportationItemRules()}.</li>
+ * in {@link TeleportationItem#allows(boolean)}.</li>
  * <li>{@link TransportType#TRANSPORT} has no enabledGetter because it's the
  * base transport
  * type and is always enabled.</li>
  * </ul>
  */
-@Slf4j public class TransportTypeConfig {
-    private final Map<TransportType, Boolean> enabledStates = new EnumMap<>(TransportType.class);
+public class TransportTypeConfig {
+    private final EnumSet<TransportType> disabled = EnumSet.noneOf(TransportType.class);
     /**
      * The toggles as configured, before {@link #disableUnless}/{@link #setEnabled} adjust the
      * effective states. Snapshotted once per {@link #refresh()} (plan step N5): the catalog
      * classification asked the live config for every one of ~14,000 rows, and each read is a
      * ConfigManager lookup in the client.
      */
-    private final Map<TransportType, Boolean> configEnabledStates = new EnumMap<>(TransportType.class);
+    private final EnumSet<TransportType> configDisabled = EnumSet.noneOf(TransportType.class);
     private final Map<TransportType, Integer> costThresholds = new EnumMap<>(TransportType.class);
     private final ShortestPathConfig config;
     @Getter private TeleportationItem teleportationItemSetting;
@@ -66,8 +65,8 @@ import static gps.transport.TransportType.*;
     public TransportTypeConfig(TransportTypeConfig source) {
         this.config = source.config;
         this.teleportationItemSetting = source.teleportationItemSetting;
-        this.enabledStates.putAll(source.enabledStates);
-        this.configEnabledStates.putAll(source.configEnabledStates);
+        disabled.addAll(source.disabled);
+        configDisabled.addAll(source.configDisabled);
         this.costThresholds.putAll(source.costThresholds);
     }
 
@@ -79,54 +78,21 @@ import static gps.transport.TransportType.*;
         // Cache the teleportation item setting
         teleportationItemSetting = override("useTeleportationItems", config.useTeleportationItems());
 
+        configDisabled.clear();
         for (var type : TransportType.values()) {
-            boolean enabled = getEnabledState(type);
-            enabledStates.put(type, enabled);
-            configEnabledStates.put(type, enabled);
-            int cost = getCostThreshold(type);
-            costThresholds.put(type, cost);
+            if (type != TELEPORTATION_ITEM && type != TELEPORTATION_BOX
+                && !override(type, !type.hasEnabledGetter() || type.getEnabledGetter().apply(config))) configDisabled.add(type);
+            costThresholds.put(type, type.hasCostGetter() ? override(type, type.getCostGetter().apply(config)) : 0);
         }
-    }
-
-    /**
-     * Determines the enabled state for a transport type.
-     * Uses the enabledGetter function from TransportType to look up the config
-     * value.
-     *
-     * <p>
-     * Special handling for teleportation item types which are controlled by
-     * the TeleportationItem enum rather than a simple boolean.
-     */
-    private boolean getEnabledState(TransportType type) {
-        // Special handling for teleportation item types
-        if (type == TELEPORTATION_ITEM || type == TELEPORTATION_BOX)
-            // These are enabled unless TeleportationItem is NONE
-            // The detailed filtering (consumable, inventory, etc.) is done in
-            // PathfinderConfig
-            return teleportationItemSetting != TeleportationItem.NONE;
-
-        // No enabled getter means always enabled: the type has no toggle, only a dev override by its
-        // key (the tests use it to narrow the world to one transport type).
-        boolean configValue = !type.hasEnabledGetter() || type.getEnabledGetter().apply(config);
-        return override(type, configValue);
-    }
-
-    /**
-     * Determines the cost threshold for a transport type.
-     * Uses the costGetter function from TransportType to look up the config value.
-     */
-    private int getCostThreshold(TransportType type) {
-        // No cost getter means no additional cost
-        if (!type.hasCostGetter()) return 0;
-
-        int configValue = type.getCostGetter().apply(config);
-        return override(type, configValue);
+        disabled.clear();
+        disabled.addAll(configDisabled);
+        setTeleportationItemSetting(teleportationItemSetting);
     }
 
     /**
      * Checks if a transport type is enabled in config.
      */
-    public boolean isEnabled(TransportType type) { return enabledStates.getOrDefault(type, true); }
+    public boolean isEnabled(TransportType type) { return !disabled.contains(type); }
 
     /**
      * Gets the cost threshold for a transport type.
@@ -139,11 +105,12 @@ import static gps.transport.TransportType.*;
      */
     public void setTeleportationItemSetting(TeleportationItem setting) {
         this.teleportationItemSetting = setting;
-        boolean enabled = setting != TeleportationItem.NONE;
-        enabledStates.put(TELEPORTATION_ITEM, enabled);
-        enabledStates.put(TELEPORTATION_BOX, enabled);
-        configEnabledStates.put(TELEPORTATION_ITEM, enabled);
-        configEnabledStates.put(TELEPORTATION_BOX, enabled);
+        for (var type : List.of(TELEPORTATION_ITEM, TELEPORTATION_BOX)) {
+            boolean enabled = setting != TeleportationItem.NONE;
+            setEnabled(type, enabled);
+            if (enabled) configDisabled.remove(type);
+            else configDisabled.add(type);
+        }
     }
 
     /**
@@ -151,7 +118,10 @@ import static gps.transport.TransportType.*;
      * Used for runtime modifications (e.g., disabling fairy rings without dramen
      * staff).
      */
-    public void setEnabled(TransportType type, boolean enabled) { enabledStates.put(type, enabled); }
+    public void setEnabled(TransportType type, boolean enabled) {
+        if (enabled) disabled.remove(type);
+        else disabled.add(type);
+    }
 
     /**
      * Disables a transport type unless a condition is met.
@@ -166,9 +136,9 @@ import static gps.transport.TransportType.*;
      * must not fire for a type that is merely quest-locked (that classifies MISSING_QUEST).
      */
     /** The toggle as configured at the last {@link #refresh()}, ignoring later runtime adjustments. */
-    public boolean isEnabledInConfig(TransportType type) { return configEnabledStates.getOrDefault(type, true); }
+    public boolean isEnabledInConfig(TransportType type) { return !configDisabled.contains(type); }
 
     public void disableUnless(TransportType type, boolean condition) {
-        if (!condition) enabledStates.put(type, false);
+        if (!condition) disabled.add(type);
     }
 }

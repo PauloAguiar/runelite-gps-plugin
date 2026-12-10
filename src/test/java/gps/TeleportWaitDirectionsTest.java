@@ -86,6 +86,7 @@ public class TeleportWaitDirectionsTest
 		SwingUtilities.invokeAndWait(() ->
 		{
 			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
 			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			var route = route(ORIGIN, 20, true);

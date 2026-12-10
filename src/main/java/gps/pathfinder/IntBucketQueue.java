@@ -34,8 +34,6 @@ class IntBucketQueue {
     private int cursor;
     private int size;
 
-    int size() { return size; }
-
     boolean isEmpty() { return size == 0; }
 
     void add(int id, int key, boolean bankVisited) {

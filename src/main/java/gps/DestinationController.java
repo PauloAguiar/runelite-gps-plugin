@@ -26,6 +26,7 @@ import net.runelite.api.*;
 
     private volatile int start = WorldPointUtil.UNDEFINED;
     private volatile Set<Integer> targets = Set.of();
+    private Set<Integer> requestedTargets = Set.of();
     // Where the destination came from, for the GPS header: "map pin" for manual targets, the
     // sender's self-declared source for plugin messages (else "another plugin"), null when unset.
     private volatile String source;
@@ -36,6 +37,16 @@ import net.runelite.api.*;
     private volatile boolean roundTrip;
     // The destination a nearest-bank trip replaced, resumed when the trip completes (see BankDetour).
     private final BankDetour bankTrip = new BankDetour();
+    private volatile List<String> packingList = List.of();
+    private RouteOption packedChoice;
+
+    RouteOption packedChoice() { return packedChoice; }
+
+    void cancelPacking() {
+        if (packedChoice != null) clear();
+    }
+
+    List<String> packingList() { return packingList; }
 
     int start() { return start; }
 
@@ -51,7 +62,21 @@ import net.runelite.api.*;
         placeName = null;
     }
 
-    String headerLine() { return BankDetour.headerLine(source, placeName, bankTrip.pending(), roundTrip); }
+    private int namedBankTile = WorldPointUtil.UNDEFINED;
+    private String namedBank;
+
+    synchronized String headerLine() {
+        String label = placeName;
+        if (BankDetour.isBankSource(source)) {
+            int tile = RouteVerdicts.arrivalTile(plugin.getDisplayedRoute());
+            if (tile != namedBankTile) {
+                namedBankTile = tile;
+                namedBank = targets.contains(tile) ? Destinations.bankName(tile) : null;
+            }
+            label = namedBank;
+        }
+        return BankDetour.headerLine(source, label, bankTrip.pending(), roundTrip);
+    }
 
     void routeToPlace(Destinations.Entry place) {
         plugin.getClientThread().invokeLater(() -> {
@@ -109,7 +134,11 @@ import net.runelite.api.*;
     }
 
     /** Another plugin's new destination replaces a bank trip like any other change. */
-    void forgetBankTrip() { bankTrip.cancel(); }
+    void forgetBankTrip() {
+        bankTrip.cancel();
+        packingList = List.of();
+        packedChoice = null;
+    }
 
     /** The destination the current bank trip will resume, or null (see BankDetour.pending). */
     BankDetour.Route pendingResume() { return bankTrip.pending(); }
@@ -153,7 +182,15 @@ import net.runelite.api.*;
      * is resumed once the trip completes (see BankDetour). The tiles are read on the calling
      * thread, as the panel always read them; the destination changes on the client thread.
      */
-    void goToNearest(Destinations.NearestOption option) {
+    void goToNearest(Destinations.NearestOption option) { goToNearest(option, null); }
+
+    void goToNearestBank(boolean trip, RouteOption packed) {
+        if (packed != null && (roundTrip || packed.isRoundTrip())) return;
+        var bank = Destinations.parseNearest(trip ? "bank round trip" : "bank");
+        if (bank != null) goToNearest(bank, packed);
+    }
+
+    private void goToNearest(Destinations.NearestOption option, RouteOption packed) {
         Set<Integer> tiles = Destinations.tilesForCategory(option.id, plugin.getTransports());
         boolean trip = "bank_round_trip".equals(option.id);
         boolean bank = trip || "bank".equals(option.id);
@@ -167,23 +204,31 @@ import net.runelite.api.*;
             setNearestCategory(tiles, label, false);
             return;
         }
-        visitStop(tiles, label, trip);
+        visitStop(tiles, label, trip, packed);
     }
 
     /** A setup or bank stop resumes the previous destination on arrival. */
-    void visitStop(Set<Integer> tiles, String label, boolean trip) {
+    void visitStop(Set<Integer> tiles, String label, boolean trip) { visitStop(tiles, label, trip, null); }
+
+    private void visitStop(Set<Integer> tiles, String label, boolean trip, RouteOption packed) {
         if (tiles.isEmpty()) return;
-        plugin.getClientThread().invokeLater(() -> {
+        plugin.getClientThread().invoke(() -> {
             if (plugin.getPlayerLocation() == WorldPointUtil.UNDEFINED)
                 // Logged out: setTargets would change nothing, so no trip may start either.
                 return;
             // Read before the destination changes: setting it forgets any trip under way.
-            BankDetour.Route replaced = bankTrip.replacing(BankDetour.Route.of(targets, source, placeName, roundTrip, marker.pinnedTile()));
+            BankDetour.Route replaced = bankTrip.replacing(BankDetour.Route.of(requestedTargets, source, placeName, roundTrip, marker.pinnedTile()));
             setSource(label);
             setTargets(new HashSet<>(tiles), false);
             // After setTargets: it resets the round-trip flag and forgets the trip.
             roundTrip = trip;
             bankTrip.begin(replaced);
+            packedChoice = packed;
+            if (packed != null) {
+                List<String> lines = RouteDirections.pickupLines(plugin, packed);
+                if (lines.isEmpty()) lines.add(packed.getBankMethods().isEmpty() ? "Supplies for this route" : TeleportMethod.joinLabels(packed.getBankMethods()));
+                packingList = List.copyOf(lines);
+            }
             routes.recompute();
         });
     }
@@ -195,17 +240,20 @@ import net.runelite.api.*;
      * change. Hops to the client thread.
      */
     void set(int newStart, Set<Integer> ends, boolean canReviveFiltered) {
-        plugin.getClientThread().invokeLater(() -> {
+        plugin.getClientThread().invoke(() -> {
             PathfinderConfig pathfinderConfig = plugin.getPathfinderConfig();
             // The panel's method catalog is the single customization surface: methods the user has
             // excluded there are also excluded here.
             pathfinderConfig.setExcludedMethods(plugin.getUserExclusions());
             pathfinderConfig.refresh();
-            pathfinderConfig.filterLocations(ends, canReviveFiltered);
-            if (ends.isEmpty()) setTarget(WorldPointUtil.UNDEFINED, false);
+            var sites = new HashSet<>(ends);
+            if (canReviveFiltered && ends.equals(targets)) sites.addAll(requestedTargets);
+            requestedTargets = Set.copyOf(sites);
+            pathfinderConfig.filterLocations(sites);
+            if (sites.isEmpty()) setTarget(WorldPointUtil.UNDEFINED, false);
             else {
                 start = newStart;
-                targets = Set.copyOf(ends);
+                targets = Set.copyOf(sites);
             }
         });
     }
@@ -248,7 +296,7 @@ import net.runelite.api.*;
     /** The target set as given (already expanded); empty clears. Client thread. */
     private void setTargets(Set<Integer> newTargets, boolean append) {
         // Any change of destination forgets a bank trip's saved route; a bank trip re-arms after.
-        bankTrip.cancel();
+        forgetBankTrip();
         // Ordinary destinations are one-way; the round-trip entry point re-sets this after.
         roundTrip = false;
         // A fresh destination starts at the default cost band; "show more" widens it from there
@@ -256,7 +304,7 @@ import net.runelite.api.*;
         session.resetCostMultiple();
         if (newTargets == null || newTargets.isEmpty()) {
             start = WorldPointUtil.UNDEFINED;
-            targets = Set.of();
+            requestedTargets = targets = Set.of();
             marker.clear();
             session.clearSelection();
             session.setLimit(routes.defaultLimit());
@@ -269,7 +317,7 @@ import net.runelite.api.*;
         marker.place(newTargets);
         offRoute.reset(here);
         Set<Integer> destinations = new HashSet<>(newTargets);
-        if (append) destinations.addAll(targets);
+        if (append) destinations.addAll(requestedTargets);
         // Arm the journey timer: it starts counting from the player's first movement.
         journey.arm();
         // The routes themselves come from the tick-level auto-compute (keyed on the target-set

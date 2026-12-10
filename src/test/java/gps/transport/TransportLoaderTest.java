@@ -35,6 +35,19 @@ public class TransportLoaderTest
 	}
 
 	@Test
+	public void reusingBuilderKeepsPreviouslyBuiltRequirementsIndependent()
+	{
+		Transport.TransportBuilder builder = new Transport.TransportBuilder()
+			.skillLevels("10 Agility").varbits("55=1");
+		Transport first = builder.build();
+		Transport second = builder.skillLevels("20 Agility").varbits("56=1").build();
+		Assert.assertEquals(10, first.getSkillLevels()[Skill.AGILITY.ordinal()]);
+		Assert.assertEquals(20, second.getSkillLevels()[Skill.AGILITY.ordinal()]);
+		Assert.assertFalse(first.hasVarbit(56));
+		Assert.assertTrue(second.hasVarbit(56));
+	}
+
+	@Test
 	public void testBasicTransportParsing()
 	{
 		String contents = "# Origin\tDestination\tDuration\n" +

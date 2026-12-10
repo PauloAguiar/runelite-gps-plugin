@@ -14,48 +14,22 @@ import gps.*;
 public class SplitFlagMap {
     private static final int FLAG_COUNT = 2;
     private static final int BITS_PER_PLANE = REGION_SIZE * REGION_SIZE * FLAG_COUNT;
-    private static final int WORDS_PER_PLANE = BITS_PER_PLANE / Long.SIZE;
+    private static final int BYTES_PER_PLANE = BITS_PER_PLANE / Byte.SIZE;
     private static final int REGION_MASK = REGION_SIZE - 1;
 
     @Getter private static RegionExtent regionExtents;
 
-    private final byte[] regionMapPlaneCounts;
-    // Every region's collision bits are packed into one shared word array instead of a separate
-    // FlagMap + BitSet + long[] per region. regionWordOffset gives each region's start word, or -1
-    // when the region has no collision data (issue #491).
-    private final long[] flags;
-    private final int[] regionWordOffset;
-    private final RegionExtent bounds;
+    private final RegionExtent bounds = regionExtents;
+    private final byte[][] flags = new byte[bounds.regionCount()][];
 
     public SplitFlagMap(Map<Integer, byte[]> compressedRegions) {
-        bounds = regionExtents;
-        int regionCount = bounds.regionCount();
-        regionMapPlaneCounts = new byte[regionCount];
-        regionWordOffset = new int[regionCount];
-        Arrays.fill(regionWordOffset, -1);
-
-        // First pass: decode each region and reserve it a slice of the shared word array.
-        Map<Integer, long[]> regionWords = new HashMap<>(compressedRegions.size());
-        int totalWords = 0;
-        for (var entry : compressedRegions.entrySet()) {
-            int pos = entry.getKey();
-            int index = bounds.index(unpackX(pos), unpackY(pos));
-            BitSet bits = BitSet.valueOf(entry.getValue());
-            // Same plane-count derivation the old FlagMap used.
-            int planeCount = (bits.size() + BITS_PER_PLANE - 1) / BITS_PER_PLANE;
-            regionMapPlaneCounts[index] = (byte) planeCount;
-            regionWordOffset[index] = totalWords;
-            regionWords.put(index, bits.toLongArray());
-            totalWords += planeCount * WORDS_PER_PLANE;
-        }
-
-        // Second pass: copy each region's words into its reserved slice (trailing zero words from
-        // BitSet.toLongArray are left as the zero-filled remainder of the slice).
-        flags = new long[totalWords];
-        for (var entry : regionWords.entrySet()) {
-            long[] words = entry.getValue();
-            System.arraycopy(words, 0, flags, regionWordOffset[entry.getKey()], words.length);
-        }
+        compressedRegions.forEach((position, bytes) -> {
+            // Each zip member already is a little-endian bit vector. Preserve the prior
+            // BitSet plane-count convention: trailing zeroes do not describe another plane.
+            int length = bytes.length;
+            while (length > 0 && bytes[length - 1] == 0) length--;
+            flags[bounds.index(unpackX(position), unpackY(position))] = Arrays.copyOf(bytes, length);
+        });
     }
 
     public static int unpackX(int position) { return position & 0xFFFF; }
@@ -67,25 +41,19 @@ public class SplitFlagMap {
     public static SplitFlagMap fromResources() {
         Map<Integer, byte[]> compressedRegions = new HashMap<>();
         try (ZipInputStream in = new ZipInputStream(Objects.requireNonNull(ShortestPathPlugin.class.getResourceAsStream("/collision-map.zip")))) {
-            int minX = Integer.MAX_VALUE;
-            int minY = Integer.MAX_VALUE;
-            int maxX = 0;
-            int maxY = 0;
-
+            var xs = new IntSummaryStatistics();
+            var ys = new IntSummaryStatistics();
             ZipEntry entry;
             while ((entry = in.getNextEntry()) != null) {
                 String[] n = entry.getName().split("_");
                 int x = Integer.parseInt(n[0]);
                 int y = Integer.parseInt(n[1]);
-                minX = Math.min(minX, x);
-                minY = Math.min(minY, y);
-                maxX = Math.max(maxX, x);
-                maxY = Math.max(maxY, y);
-
-                compressedRegions.put(SplitFlagMap.packPosition(x, y), Util.readAllBytes(in));
+                xs.accept(x);
+                ys.accept(y);
+                compressedRegions.put(packPosition(x, y), in.readAllBytes());
             }
 
-            regionExtents = new RegionExtent(minX, minY, maxX, maxY);
+            regionExtents = new RegionExtent(xs.getMin(), ys.getMin(), xs.getMax(), ys.getMax());
         }
         catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -94,19 +62,18 @@ public class SplitFlagMap {
         return new SplitFlagMap(compressedRegions);
     }
 
-    public byte getRegionPlaneCounts(int index) { return regionMapPlaneCounts[index]; }
+    public byte getRegionPlaneCounts(int index) {
+        byte[] region = flags[index];
+        return region == null ? 0 : (byte) ((region.length + BYTES_PER_PLANE - 1) / BYTES_PER_PLANE);
+    }
 
     public boolean get(int x, int y, int z, int flag) {
         int index = bounds.forTile(x, y);
-        if (index < 0 || index >= regionWordOffset.length) return false;
-
-        int wordOffset = regionWordOffset[index];
-        if (wordOffset < 0 || z < 0 || z >= regionMapPlaneCounts[index]) return false;
-
-        // SplitFlagMap routes (x, y) to the region that contains it, so the in-region coordinates
-        // are simply the low REGION_SIZE bits; this matches the old FlagMap.index arithmetic.
-        int localBit = (z * REGION_SIZE * REGION_SIZE + (y & REGION_MASK) * REGION_SIZE + (x & REGION_MASK)) * FLAG_COUNT + flag;
-        return (flags[wordOffset + (localBit >> 6)] >>> (localBit & 63) & 1L) != 0L;
+        if (index < 0 || z < 0 || z >= getRegionPlaneCounts(index)) return false;
+        int bit = (z * REGION_SIZE * REGION_SIZE + (y & REGION_MASK) * REGION_SIZE + (x & REGION_MASK)) * FLAG_COUNT + flag;
+        int offset = bit >>> 3;
+        byte[] region = flags[index];
+        return offset < region.length && (region[offset] & 1 << (bit & 7)) != 0;
     }
 
     @RequiredArgsConstructor @Getter public static class RegionExtent {
@@ -114,7 +81,10 @@ public class SplitFlagMap {
 
         int regionCount() { return (getWidth() + 1) * (getHeight() + 1); }
 
-        int index(int regionX, int regionY) { return regionX - minX + (regionY - minY) * (getWidth() + 1); }
+        int index(int regionX, int regionY) {
+            if (regionX < minX || regionX > maxX || regionY < minY || regionY > maxY) return -1;
+            return regionX - minX + (regionY - minY) * (getWidth() + 1);
+        }
 
         int forTile(int x, int y) { return index(x / REGION_SIZE, y / REGION_SIZE); }
 

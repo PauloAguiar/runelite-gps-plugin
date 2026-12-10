@@ -19,7 +19,7 @@ import gps.transport.requirement.*;
  * if any alternative is carried, no pickup is needed. Otherwise the bank hint lists
  * each alternative that the player can complete from the bank.
  */
-public final class BankPickupRequirements {
+@lombok.EqualsAndHashCode(of = {"playerHas", "bankHas", "pouchRunes"}) public final class BankPickupRequirements {
     private static final int[] STAVES = ItemVariations.DRAMEN_STAFF.getIds(),
         STAVES_UNTIL_LUNAR = Arrays.stream(STAVES).filter(id -> id != ItemID.LUNAR_MOONCLAN_LIMINAL_STAFF).toArray();
 
@@ -36,6 +36,7 @@ public final class BankPickupRequirements {
     private final Map<Integer, Integer> playerHas;
     private final Map<Integer, Integer> bankHas = new HashMap<>(), pouchRunes = new HashMap<>();
     private final Integer bankPouch;
+    @lombok.Getter private boolean spentItems;
 
     public BankPickupRequirements(Client client, Item[] bankItems, PathfinderConfig config) {
         this(client, bankItems);
@@ -59,6 +60,7 @@ public final class BankPickupRequirements {
         bankHas.putAll(source.bankHas);
         pouchRunes.putAll(source.pouchRunes);
         bankPouch = source.bankPouch;
+        spentItems = source.spentItems;
     }
 
     /** What a bank step must supply: one phrase per edge for the labels, and the bank slots to light. */
@@ -297,31 +299,46 @@ public final class BankPickupRequirements {
             }
             boolean useStaff = accepts(req.getStaffIds(), staff), useOffhand = accepts(req.getOffhandIds(), offhand);
             if ((useStaff && playerHas.containsKey(staff)) || (useOffhand && playerHas.containsKey(offhand))) continue;
-            int id = firstAvailableId(playerHas, ids, qty);
-            if ((useStaff || useOffhand) && (id < 0 || spent != null)) {
+            int id = bestItem(req, qty, needs, staff, offhand);
+            int missing = qty - playerHas.getOrDefault(id, 0);
+            if ((useStaff || useOffhand) && (missing > 0 || spent != null)) {
                 pickups.put(useStaff ? staff : offhand, 1);
                 continue;
             }
-            if (id < 0) id = pickupItem(ids, qty, pickups);
             if (id < 0) return null;
+            if (missing > 0) {
+                int inPouch = pouchRunes.getOrDefault(id, 0);
+                if (inPouch > 0) pickups.put(bankPouch, 1);
+                if (missing > inPouch) pickups.merge(id, missing - inPouch, Math::max);
+            }
             // The same combination runes supply both elements on this cast.
             if (spent != null) spent.merge(id, qty, Math::max);
         }
         return pickups;
     }
 
-    private int pickupItem(int[] ids, int quantity, Map<Integer, Integer> pickups) {
+    /** Prefer a carried stack, then a combination rune that pays for more of this cast at once. */
+    private int bestItem(ItemRequirement requirement, int quantity, List<ItemRequirement> needs, int staff, int offhand) {
+        int best = -1, bestOverlap = -1;
+        boolean bestCarried = false;
+        int[] ids = requirement.getItemIds();
         if (ids == null) return -1;
         for (int id : ids) {
             int missing = quantity - playerHas.getOrDefault(id, 0);
-            int inPouch = pouchRunes.getOrDefault(id, 0);
-            int loose = Math.max(0, missing - inPouch);
-            if (bankHas.getOrDefault(id, 0) < loose) continue;
-            if (inPouch > 0) pickups.put(bankPouch, 1);
-            if (loose > 0) pickups.merge(id, loose, Math::max);
-            return id;
+            boolean carried = missing <= 0;
+            if (bestCarried && !carried || (long) bankHas.getOrDefault(id, 0) + pouchRunes.getOrDefault(id, 0) < missing) continue;
+            int overlap = 0;
+            if (ids.length > 1) for (var other : needs) {
+                if (other != requirement && accepts(other.getItemIds(), id) && !accepts(other.getStaffIds(), staff)
+                    && !accepts(other.getOffhandIds(), offhand)) overlap += Math.min(quantity, other.getQuantity());
+            }
+            if (best < 0 || carried && !bestCarried || overlap > bestOverlap) {
+                best = id;
+                bestCarried = carried;
+                bestOverlap = overlap;
+            }
         }
-        return -1;
+        return best;
     }
 
     public boolean canPay(int fare, boolean allowBank) {
@@ -343,6 +360,7 @@ public final class BankPickupRequirements {
                 pouchRunes.forEach((id, qty) -> addCount(playerHas, id, qty));
                 pouchRunes.clear();
             }
+            spentItems |= !spent.isEmpty();
             spent.forEach((id, qty) -> playerHas.merge(id, -qty, Integer::sum));
         }
         return true;

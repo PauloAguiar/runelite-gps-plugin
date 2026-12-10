@@ -1,5 +1,7 @@
 package gps;
 
+import gps.pathfinder.CostUnits;
+
 import gps.pathfinder.TestPathfinderConfig;
 import gps.pathfinder.PathStep;
 import gps.pathfinder.PathfinderConfig;
@@ -184,6 +186,22 @@ public class RoundTripConsumableTest
 	}
 
 	@Test
+	public void varrockAndFaladorShareCombinationRunesWithoutWastingTheOtherCast()
+	{
+		PathStep varrock = cast("AIR_RUNE=3&&FIRE_RUNE=1&&LAW_RUNE=1");
+		PathStep falador = cast("AIR_RUNE=3&&WATER_RUNE=1&&LAW_RUNE=1");
+		for (List<PathStep> trip : List.of(List.of(varrock, falador), List.of(falador, varrock)))
+		{
+			RoundTripItems carried = new RoundTripItems(Map.of(4695, 3, 4697, 3, 563, 2), null, id -> 0);
+			assertNull(carried.spend(trip));
+			assertTrue(carried.pickups().isEmpty());
+			RoundTripItems packed = new RoundTripItems(Map.of(563, 2), new Item[]{new Item(4695, 3), new Item(4697, 3)}, id -> 0);
+			assertNull(packed.spend(trip, true));
+			assertEquals(Map.of(4695, 3, 4697, 3), packed.pickups());
+		}
+	}
+
+	@Test
 	public void aBankedPouchAndStaffAreEachPackedOnce()
 	{
 		int pouch = net.runelite.api.gameval.ItemID.BH_RUNE_POUCH;
@@ -223,6 +241,40 @@ public class RoundTripConsumableTest
 		when(bag.getItems()).thenReturn(new Item[]{new Item(995, 60)});
 		var route = loops(sarim, musa, OWNED_INVENTORY).get(0);
 		assertEquals(60, route.getPath().stream().mapToInt(step -> live.effectiveCoinFare(step.getTransport())).sum());
+	}
+
+	@Test
+	public void oneWayFerriesShareTheCoinPurseAndBankStopsCanFundTheRest() throws Exception
+	{
+		TypeOverrides.only(TransportType.SHIP);
+		int departure = WorldPointUtil.packWorldPoint(3064, 3003, 0);
+		int arrival = WorldPointUtil.packWorldPoint(2683, 3268, 1);
+		for (int coins : new int[]{0, 30, 60})
+		{
+			when(bag.getItems()).thenReturn(new Item[]{new Item(995, coins)});
+			for (AlternativeRoutesMode mode : AlternativeRoutesMode.values())
+			{
+				List<RouteOption> routes = plan(departure, arrival, mode, false);
+				for (RouteOption route : routes)
+					if (mode.isOwned() || route.isUsableNow() || route.isOncePacked())
+						assertTrue(mode + " promised more than " + coins + " gp", fare(route) <= coins);
+				if (coins == 30 && mode == OWNED_INVENTORY) assertTrue("Find a longer, affordable journey",
+					routes.stream().anyMatch(r -> r.isReached() && fare(r) == 30));
+				if (coins == 60) assertTrue(routes.stream().anyMatch(r -> r.isReached() && fare(r) == 60));
+			}
+		}
+		when(bag.getItems()).thenReturn(new Item[]{new Item(995, 30)});
+		live.setBankSnapshot(new Item[]{new Item(995, 30)});
+		List<RouteOption> routes = plan(departure, arrival, OWNED_PREPARED, false);
+		assertTrue(routes.stream().anyMatch(r -> !r.isOncePacked() && r.isViaBank() && fare(r) == 60
+			&& r.getRoundTripPickups().equals(Map.of(995, 30))));
+		assertTrue(routes.stream().anyMatch(r -> r.isOncePacked() && fare(r) == 60
+			&& r.getRoundTripPickups().equals(Map.of(995, 30))));
+	}
+
+	private int fare(RouteOption route)
+	{
+		return route.getPath().stream().mapToInt(step -> live.effectiveCoinFare(step.getTransport())).sum();
 	}
 
 	@Test
@@ -288,7 +340,8 @@ public class RoundTripConsumableTest
 			assertTrue(page.get(0).isUsableNow());
 			assertTrue(page.stream().allMatch(route -> uses(route, "Ring of dueling") <= charges));
 			assertTrue(page.stream().anyMatch(route -> route.isOncePacked() && !route.isViaBank()
-				&& route.getRoundTripPickups().isEmpty() && uses(route, "Ring of dueling") == charges));
+				&& route.getRoundTripPickups().equals(Map.of(charges == 1 ? RING_ONE : RING_TWO, 1))
+				&& uses(route, "Ring of dueling") == charges));
 		}
 	}
 
@@ -395,6 +448,7 @@ public class RoundTripConsumableTest
 			RoundTripItems supply = new RoundTripItems(client, items(HG_QUETZALWHISTLE_BASIC), checked, 100, Map.of());
 			for (int use = 0; use < count; use++) assertNull(supply.spend(List.of(step)));
 			assertFalse(supply.available(whistle, true));
+			assertEquals(count > 0, supply.spentSupplies());
 		}
 		live.setCheckedCharges(Map.of(HG_QUETZALWHISTLE_BASIC, 0));
 		Item[] alternatives = {new Item(HG_QUETZALWHISTLE_BASIC, 1), new Item(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1)};
@@ -404,6 +458,10 @@ public class RoundTripConsumableTest
 		assertEquals(MethodAvailability.IN_BANK, routes.getMethodAvailability().get(whistle.method()));
 		var pickup = new gps.transport.BankPickupRequirements(client, alternatives, routes);
 		assertEquals(Map.of(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1), pickup.pickupsFor(whistle, 100));
+		var unlimited = new RoundTripItems(client, alternatives, Map.of(), 100, Map.of());
+		assertNull(unlimited.spend(List.of(step, step), true));
+		assertFalse("An imbued whistle costs no charges, even when it is picked up", unlimited.spentSupplies());
+		assertEquals(Map.of(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1), unlimited.pickups());
 
 	}
 
@@ -417,6 +475,7 @@ public class RoundTripConsumableTest
 			int uses = balance == 7 ? 10 : balance;
 			for (int i = 0; i < uses; i++) assertNull(items.spend(List.of(temple)));
 			assertEquals(balance == 7, items.available(temple.getTransport(), false));
+			assertEquals(balance == 1 || balance == 2, items.spentSupplies());
 		}
 	}
 
@@ -463,7 +522,7 @@ public class RoundTripConsumableTest
 			expected += step.getTransport() == null ? WorldPointUtil.distanceBetween(loop.getPath().get(i - 1).getPackedPosition(), step.getPackedPosition())
 				: 2 * (step.getTransport().getDuration() + step.getWaitTicks());
 		}
-		assertEquals(expected, loop.getRawCost());
+		assertEquals("One withdrawal plus the walk, teleport and actual wait", expected + CostUnits.BANK_WITHDRAW, loop.getRawCost());
 	}
 
 	@Test
@@ -506,8 +565,13 @@ public class RoundTripConsumableTest
 
 	private List<RouteOption> planLoops(int start, int destination, AlternativeRoutesMode mode) throws Exception
 	{
+		return plan(start, destination, mode, true);
+	}
+
+	private List<RouteOption> plan(int start, int destination, AlternativeRoutesMode mode, boolean loop) throws Exception
+	{
 		CompletableFuture<List<RouteOption>> done = new CompletableFuture<>();
-		gps.generate(start, Set.of(destination), Set.of(), mode, 5, 3, true, 0, (routes, catalog, unavailable, finished) -> {
+		gps.generate(start, Set.of(destination), Set.of(), mode, 5, 3, loop, 0, (routes, catalog, unavailable, finished) -> {
 			if (finished) done.complete(routes);
 		});
 		return done.get(60, TimeUnit.SECONDS);

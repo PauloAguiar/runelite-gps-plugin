@@ -22,6 +22,15 @@ public class BankDetourTest
 		WorldPointUtil.packWorldPoint(3185, 3436, 0), WorldPointUtil.packWorldPoint(3253, 3420, 0));
 
 	@Test
+	public void nearestBankUsesTheReachedBoothAndNamesItsOnwardStop()
+	{
+		assertEquals("Al Kharid Bank", Destinations.bankName(WorldPointUtil.packWorldPoint(3269, 3161, 0)));
+		assertEquals("Bank near Grand Exchange", Destinations.bankName(WorldPointUtil.packWorldPoint(3162, 3489, 0)));
+		assertEquals("Al Kharid Bank, then Varrock", BankDetour.headerLine("nearest bank", "Al Kharid Bank",
+			BankDetour.Route.of(VARROCK, "search", "Varrock", false, WorldPointUtil.UNDEFINED), false));
+	}
+
+	@Test
 	public void aBankTripResumesTheDestinationItReplaced()
 	{
 		BankDetour detour = new BankDetour();

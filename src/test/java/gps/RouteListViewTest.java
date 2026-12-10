@@ -49,6 +49,7 @@ public class RouteListViewTest
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			RouteOption actual = costing(16);
@@ -59,10 +60,22 @@ public class RouteListViewTest
 			view.show(List.of(actual, prepared), prepared, false, true, Map.of());
 			List<String> labels = new ArrayList<>();
 			collectLabels(view, labels);
-			assertTrue(labels.contains("Usable now"));
+			assertTrue(labels.contains("Fastest from here"));
+			assertTrue(labels.contains("Faster if packed"));
 			assertTrue(labels.contains("5s"));
 			assertTrue(labels.contains("3s once packed"));
 			assertFalse(labels.contains("3s"));
+			when(plugin.needsBankSync()).thenReturn(true);
+			view.show(List.of(actual, prepared), actual, false, true, Map.of());
+			assertTrue(visibleButton(view, "Bank for this route").getToolTipText().contains("partially"));
+			when(plugin.needsBankSync()).thenReturn(false);
+			when(plugin.isBankRestored()).thenReturn(true);
+			view.show(List.of(actual, prepared), actual, false, true, Map.of());
+			JButton bank = visibleButton(view, "Bank for this route");
+			assertTrue(bank.getToolTipText().contains("saved bank"));
+			assertEquals("pressed", bank.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ENTER")));
+			bank.doClick(0);
+			verify(plugin).selectRoute(prepared, Set.of());
 		});
 	}
 
@@ -71,6 +84,7 @@ public class RouteListViewTest
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_PREPARED);
 			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
@@ -81,8 +95,8 @@ public class RouteListViewTest
 			var tablet = new TeleportMethod(TELEPORTATION_ITEM, "Varrock tablet: GE", landing);
 			var cast = new RouteOption(path, List.of(spell), List.of(1), List.of(4), 16, 16, true, Set.of(), List.of(0), 8);
 			var tab = new RouteOption(path, List.of(tablet), List.of(1), List.of(4), 16, 16, true, Set.of(), List.of(0), 8);
-			cast.markOncePacked();
-			tab.markOncePacked();
+			cast.markUsableNow();
+			tab.markUsableNow();
 			var selectedMethods = new ArrayList<TeleportMethod>();
 			var view = new RouteListView(plugin, (parent, method) -> selectedMethods.add(method));
 			List<RouteOption> routes = List.of(costing(10), cast, costing(22), tab);
@@ -91,27 +105,102 @@ public class RouteListViewTest
 			List<String> labels = new ArrayList<>();
 			collectLabels(view, labels);
 			assertTrue(labels.contains("Routes (3)"));
-			assertTrue(labels.contains("3"));
-			assertFalse(labels.contains("4"));
-			assertEquals(1, Collections.frequency(labels, "5s once packed"));
+			assertEquals(1, Collections.frequency(labels, "5s"));
 			assertNull(visibleButton(view, "Cast spell"));
 			visibleButton(view, PanelWidgets.sidebarText("spellOrTablet", "Varrock teleport to GE")).doClick(0);
-			verify(plugin, never()).selectRoute(anyInt());
+			verify(plugin, never()).selectRoute(any(), anySet());
 			visibleButton(view, "Cast spell").doClick(0);
 			visibleButton(view, "Use tablet").doClick(0);
-			verify(plugin).selectRoute(1);
-			verify(plugin).selectRoute(3);
+			verify(plugin).selectRoute(cast, Set.of(landing + 8));
+			verify(plugin).selectRoute(tab, Set.of(landing + 8));
 			view.show(routes, tab, false, true, banked);
 			JButton useTablet = visibleButton(view, "Use tablet");
 			assertSame(RouteIcons.Glyph.SHOW_ACTIVE.icon, useTablet.getIcon());
 			clickPriority(useTablet.getParent());
 			clickPriority(visibleButton(view, "Cast spell").getParent());
 			assertEquals(List.of(tablet, spell), selectedMethods);
-			verify(plugin, times(2)).selectRoute(anyInt());
+			verify(plugin, times(2)).selectRoute(any(), anySet());
 			view.show(List.of(), null, false, false, Map.of());
 			view.show(routes, null, false, true, banked);
 			assertNull(visibleButton(view, "Use tablet"));
 		});
+	}
+
+	@Test
+	public void slowerRecommendationAndPartialPathHaveAccurateHeadings() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			var primary = costing(35);
+			var alternate = costing(12);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			var view = new RouteListView(plugin, (parent, method) -> { });
+			view.show(List.of(primary, alternate), primary, false, true, Map.of());
+			var labels = new ArrayList<String>();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("Recommended"));
+			when(plugin.routeReachesTarget(any())).thenReturn(false);
+			view.show(List.of(primary, alternate), primary, false, true, Map.of());
+			labels.clear();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("Closest point found"));
+			assertFalse(labels.contains("Fastest from here"));
+		});
+	}
+
+	@Test
+	public void otherRoutesShowElapsedTimesInOrderWhenTheSearchUsedPreferences() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			var plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			when(plugin.routeReachesTarget(any())).thenReturn(true);
+			var primary = costing(10);
+			var slower = costing(100);
+			var quicker = costing(70);
+			var view = new RouteListView(plugin, (parent, method) -> { });
+			view.show(List.of(primary, slower, quicker), primary, false, true, Map.of());
+			visibleButton(view, "Other routes from here (2)").doClick(0);
+			var labels = new ArrayList<String>();
+			collectLabels(view, labels);
+			assertTrue(labels.contains("21s"));
+			assertTrue(labels.indexOf("30s") > labels.indexOf("21s"));
+		});
+	}
+
+	@Test
+	public void keyboardCanOpenMethodPriorityWithEnterOrSpace()
+	{
+		java.util.concurrent.atomic.AtomicInteger clicks = new java.util.concurrent.atomic.AtomicInteger();
+		var action = new IconActionLabel(null, null, "Priority", () -> clicks.incrementAndGet());
+		assertTrue(action.isFocusable());
+		assertEquals("Priority", action.getAccessibleContext().getAccessibleName());
+		for (int key : new int[]{java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.VK_SPACE})
+		{
+			Object binding = action.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key, 0));
+			action.getActionMap().get(binding).actionPerformed(new java.awt.event.ActionEvent(action, 0, ""));
+		}
+		assertEquals(2, clicks.get());
+	}
+
+	@Test
+	public void priorityStaysBrightWhenThePointerMovesFromTheIconToTheRestOfItsRow()
+	{
+		var base = RouteIcons.Glyph.PRIORITY_NEUTRAL.icon;
+		var hover = RouteIcons.Glyph.PRIORITY_NEUTRAL_HOVER.icon;
+		var icon = new IconActionLabel(base, hover, "Priority", () -> { });
+		var row = new javax.swing.JPanel(null);
+		row.setSize(100, 18);
+		row.add(icon);
+		icon.setBounds(75, 0, 18, 18);
+		icon.highlightWithin(row);
+		icon.dispatchEvent(new MouseEvent(icon, MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false));
+		assertSame(hover, icon.getIcon());
+		icon.dispatchEvent(new MouseEvent(icon, MouseEvent.MOUSE_EXITED, 0, 0, -5, 2, 0, false));
+		assertSame(hover, icon.getIcon());
+		row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_EXITED, 0, 0, -1, 2, 0, false));
+		assertSame(base, icon.getIcon());
 	}
 
 	private static JButton visibleButton(Container root, String title)
@@ -142,6 +231,7 @@ public class RouteListViewTest
 	{
 		SwingUtilities.invokeAndWait(() -> {
 			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getClientThread()).thenReturn(mock(net.runelite.client.callback.ClientThread.class));
 			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
 			when(plugin.routeReachesTarget(any())).thenReturn(true);
 			when(plugin.getMethodPriority(any())).thenReturn(MethodPriority.NORMAL);
@@ -156,8 +246,12 @@ public class RouteListViewTest
 				view.show(routes, house, false, true, Map.of());
 				List<String> labels = new ArrayList<>();
 				collectLabels(view, labels);
+				assertTrue(labels.contains("Fastest from here"));
+				assertFalse(labels.contains("Needs host"));
+				visibleButton(view, "Planning only (1)").doClick(0);
+				labels.clear();
+				collectLabels(view, labels);
 				assertTrue(labels.contains("Needs host"));
-				assertEquals(routes.get(0) == direct, labels.contains("Usable now"));
 			}
 		});
 	}
@@ -166,6 +260,7 @@ public class RouteListViewTest
 	{
 		for (Component child : container.getComponents())
 		{
+			if (!child.isVisible()) continue;
 			if (child instanceof JLabel) labels.add(((JLabel) child).getText());
 			if (child instanceof Container) collectLabels((Container) child, labels);
 		}

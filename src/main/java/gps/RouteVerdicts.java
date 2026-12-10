@@ -33,10 +33,13 @@ final class RouteVerdicts {
         return route != null && !endTooFar(route, targets, tolerance);
     }
 
+    static int arrivalTile(RouteOption route) {
+        if (route == null || route.getPath().isEmpty()) return WorldPointUtil.UNDEFINED;
+        return route.getPath().get(route.isRoundTrip() ? route.getTurnaroundIndex() : route.getPath().size() - 1).getPackedPosition();
+    }
+
     private static int closestTargetDistance(RouteOption route, Set<Integer> targets) {
-        List<PathStep> path = route.getPath();
-        int destination = route.isRoundTrip() ? route.getTurnaroundIndex() : path.size() - 1;
-        int endPoint = path.get(destination).getPackedPosition();
+        int endPoint = arrivalTile(route);
         int closest = Integer.MAX_VALUE;
         for (int target : targets) closest = Math.min(closest, WorldPointUtil.distanceBetween(target, endPoint));
         return closest;

@@ -6,10 +6,10 @@ import java.awt.*;
 import java.util.*;
 import java.util.List;
 import javax.swing.*;
-import javax.swing.border.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.client.ui.*;
 
+import static gps.HostedHouseVisit.Kind.*;
 import static gps.transport.parser.TsvParser.resourceRows;
 import static gps.PanelWidgets.*;
 
@@ -30,9 +30,8 @@ final class NoticesView extends JPanel {
     /** The section already names the feature. Show its instructions and action in the available width. */
     static JPanel setupHelp(String key, Runnable action) {
         String[] row = TEXT.get(key);
-        var help = new JPanel(new BorderLayout(0, 3));
-        help.setOpaque(false);
-        help.add(wrappedLabel(row[2]), BorderLayout.CENTER);
+        var help = transparentPanel(new BorderLayout(0, 3));
+        help.add(wrappedLabel(row[2]));
         help.add(actionButton(row[3], action), BorderLayout.SOUTH);
         return fullWidth(help);
     }
@@ -76,9 +75,8 @@ final class NoticesView extends JPanel {
     NoticesView(ShortestPathPlugin plugin, Runnable rerender) {
         this.plugin = plugin;
         this.rerender = rerender;
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-        setBackground(ColorScheme.DARK_GRAY_COLOR);
-        setBorder(new EmptyBorder(4, 0, 6, 0));
+        configureColumn(this, ColorScheme.DARK_GRAY_COLOR);
+        pad(this, 4, 0, 6, 0);
     }
 
     /**
@@ -125,6 +123,8 @@ final class NoticesView extends JPanel {
             plugin.getUnreachableCause() == AlternativeRoutesService.UnreachableCause.MISSING_UNLOCKS,
             hasTarget, showingArrival, arrivalImmediate,
             plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING);
+        if (status != null && hasTarget && plugin.getUnreachableCause() == AlternativeRoutesService.UnreachableCause.SEARCH_LIMIT)
+            status = statusText("searchLimit", Kind.WARNING);
         if (status != null) add(banner(status.kind.icon, status.text, status.kind.accent, null));
 
         // The sync hints (house, spirit trees, balloon logs) live here at the top: inside their
@@ -133,16 +133,16 @@ final class NoticesView extends JPanel {
         // Quest Helper only hands its quest-step destinations to GPS when its own "Use Shortest
         // Path plugin" option is on; with it off, quest steps silently never arrive. Dismissable
         // (the x persists via config) for users who prefer it that way.
-        if (plugin.isQuestHelperPathingOff() && !plugin.getGpsConfig().questHelperBannerDismissed()) {
-            warnings.add(warning("quest", null, dismissButton("questHelperBannerDismissed")));
-        }
+        ShortestPathConfig cfg = plugin.getGpsConfig();
+        if (plugin.isQuestHelperPathingOff() && !cfg.questHelperBannerDismissed())
+            warnings.add(warning("quest", null, dismissQuestWarning()));
         if (plugin.isShortestPathConflict()) warnings.add(warning("conflict", null));
         if (!calculating && hasTarget && plugin.isRouteListStale()) warnings.add(warning("refresh", plugin::recomputeAlternatives));
-        ShortestPathConfig cfg = plugin.getGpsConfig();
         var visit = plugin.hostedHouseVisit();
-        if ((visit == null || visit.kind() == HostedHouseVisit.Kind.OWN || visit.kind() == HostedHouseVisit.Kind.OUTSIDE)
+        var kind = visit == null ? OUTSIDE : visit.kind();
+        if ((kind == OWN || kind == OUTSIDE)
             && cfg.usePoh() && cfg.pohSmartDetect() && !plugin.hasConfirmedHouse() && plugin.getHouseLocationName() != null)
-            warnings.add(visit != null && visit.kind() == HostedHouseVisit.Kind.OWN ? warning("houseHere", plugin.isPohRescanPending() ? null : plugin::rescanPoh)
+            warnings.add(kind == OWN ? warning("houseHere", plugin.isPohRescanPending() ? null : plugin::rescanPoh)
                 : warning("house", plugin::routeToHousePortal));
         if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced())
             warnings.add(warning("trees", plugin::routeToSpiritTree));
@@ -160,8 +160,7 @@ final class NoticesView extends JPanel {
             }
         }
         setVisible(getComponentCount() > 0);
-        revalidate();
-        repaint();
+        relayout(this);
     }
 
     /**
@@ -184,12 +183,12 @@ final class NoticesView extends JPanel {
      * Adds a small persistent-dismiss x to a banner's right edge: clicking writes the given
      * boolean config key and the next render drops the banner for good.
      */
-    private JButton dismissButton(String dismissedConfigKey) {
+    private JButton dismissQuestWarning() {
         var close = subtleButton(new JButton(Glyph.CROSS_DIM.icon));
         pad(close, 0, 4, 0, 2);
         close.setToolTipText("Dismiss permanently");
         close.getAccessibleContext().setAccessibleName("Dismiss permanently");
-        close.addActionListener(e -> plugin.setPanelConfig(dismissedConfigKey, true));
+        close.addActionListener(e -> plugin.setPanelConfig("questHelperBannerDismissed", true));
         return close;
     }
 }

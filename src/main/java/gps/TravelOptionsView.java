@@ -1,8 +1,6 @@
 package gps;
 
 import java.awt.*;
-import java.util.*;
-import java.util.List;
 import javax.swing.*;
 
 import static net.runelite.client.ui.ColorScheme.*;
@@ -20,19 +18,16 @@ import static gps.PanelWidgets.*;
 final class TravelOptionsView extends JPanel {
     private final ShortestPathPlugin plugin;
     private final ConfigSectionsView sections;
-    private final MethodCatalogView catalog;
+    final MethodCatalogView catalog;
     private boolean expanded;
 
     TravelOptionsView(ShortestPathPlugin plugin, Runnable refreshAll) {
         this.plugin = plugin;
         expanded = mainSectionOpen();
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-        setBackground(DARK_GRAY_COLOR);
+        configureColumn(this, DARK_GRAY_COLOR);
         sections = new ConfigSectionsView(plugin, this::rebuild, refreshAll);
-        catalog = new MethodCatalogView(plugin, this::rebuild, () -> {
-            revalidate();
-            repaint();
-        });
+        catalog = new MethodCatalogView(plugin, this::rebuild, () -> relayout(this));
+        rebuild();
     }
 
     private boolean mainSectionOpen() {
@@ -55,41 +50,17 @@ final class TravelOptionsView extends JPanel {
         }
     }
 
-    /** Whether the inputs changed since the slot was last built. */
-    boolean needsRebuild(List<TeleportMethod> newCatalog, Set<TeleportMethod> exclusions,
-        Map<TeleportMethod, MethodAvailability> unavailable) {
-        return getComponentCount() == 0 || !catalog.matchesInputs(newCatalog, exclusions, unavailable, plugin.getRoutesMode());
-    }
-
-    /** Rebuilds the slot for the given inputs, carrying the catalog rows' scroll position over. */
-    void rebuild(List<TeleportMethod> newCatalog, Set<TeleportMethod> exclusions, Map<TeleportMethod, MethodAvailability> unavailable) {
-        catalog.update(newCatalog, exclusions, unavailable);
-        rebuild();
-    }
-
-    /** The tier menu for a method, shared by the route cards and the catalog rows. */
-    void showPriorityMenu(Component anchor, TeleportMethod method) { catalog.showPriorityMenu(anchor, method); }
-
     /** Rebuilds with the current inputs (a header toggle, a tier or funnel change). */
-    private void rebuild() {
-        // The rebuild replaces the method-rows scroll pane; carry its position over so toggling a
-        // method or category (which regenerates routes and re-renders) does not jump the list back
-        // to the top.
-        int rowsScrollPosition = catalog.scrollPosition();
+    void rebuild() {
         catalog.countMethods(plugin.getRoutesMode());
         removeAll();
         add(section());
-        revalidate();
-        repaint();
-        catalog.restoreScroll(rowsScrollPosition);
+        relayout(this);
     }
 
     private JPanel section() {
-        List<TeleportMethod> methods = catalog.catalog();
-        JPanel section = sectionShell(new JLabel("Travel options"),
-            sidebarText("travelOptions"),
-            expanded, this::toggle,
-            methods.isEmpty() ? "" : catalog.enabledCount() + "/" + methods.size(),
+        String count = catalog.summary();
+        JPanel section = sectionShell(new JLabel("Travel options"), sidebarText("travelOptions"), expanded, this::toggle, count,
             LIGHT_GRAY_COLOR, true, this::rebuild);
         if (!expanded) {
             catalog.slotCollapsed();
@@ -97,10 +68,9 @@ final class TravelOptionsView extends JPanel {
         }
 
         var body = column(DARK_GRAY_COLOR);
-        body.setAlignmentX(Component.LEFT_ALIGNMENT);
-        pad(body, 0, 8, 0, 0);
+        insetRow(body, 0, 8, 0, 0);
         for (var part : sections.sections()) body.add(part);
-        if (!methods.isEmpty()) body.add(catalog.section());
+        if (!count.isEmpty()) body.add(catalog.section());
         section.add(body);
         return section;
     }

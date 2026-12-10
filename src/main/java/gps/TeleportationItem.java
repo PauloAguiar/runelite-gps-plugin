@@ -1,28 +1,36 @@
 package gps;
 
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 
-@Getter @RequiredArgsConstructor public enum TeleportationItem {
+@Getter public enum TeleportationItem {
     NONE("None"),
     INVENTORY("Inventory"),
-    INVENTORY_NON_CONSUMABLE("Inventory (perm)"),
+    INVENTORY_NON_CONSUMABLE(INVENTORY),
     INVENTORY_AND_BANK("Inventory and Bank"),
-    INVENTORY_AND_BANK_NON_CONSUMABLE("Inventory and Bank (perm)"),
+    INVENTORY_AND_BANK_NON_CONSUMABLE(INVENTORY_AND_BANK),
     UNLOCKED("Unlocked"),
-    UNLOCKED_NON_CONSUMABLE("Unlocked (perm)"),
+    UNLOCKED_NON_CONSUMABLE(UNLOCKED),
     ALL("All"),
-    ALL_NON_CONSUMABLE("All (perm)"),
+    ALL_NON_CONSUMABLE(ALL),
     ;
 
     private final String type;
+    private final TeleportationItem mode;
 
-    public static TeleportationItem fromType(String type) {
-        for (var teleportationItem : values()) {
-            if (teleportationItem.type.equals(type)) return teleportationItem;
-        }
-        return null;
+    TeleportationItem(String type) {
+        this.type = type;
+        this.mode = this;
     }
+
+    TeleportationItem(TeleportationItem mode) {
+        this.type = mode.type + " (perm)";
+        this.mode = mode;
+    }
+
+    public boolean allows(boolean consumable) { return mode != NONE && (!consumable || mode == this); }
+
+
+    public static TeleportationItem fromType(String type) { return ConfigOverrides.byLabel(values(), type, null); }
 
     @Override public String toString() {
         return type;
