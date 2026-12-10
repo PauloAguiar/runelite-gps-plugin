@@ -348,6 +348,57 @@ public class PathfinderTest
 			.anyMatch(row -> row.getDestination() == island && row.getDisplayInfo().equals("Waterbirth Island")));
 	}
 
+	/** Kathy Corkat's ride north to the colony costs 50 coins, a ring of charos (a), or nothing once Swan Song is under way. */
+	@Test
+	public void kathyRowsNorthForTheFareCharmOrAcceptedQuest()
+	{
+		int south = WorldPointUtil.packWorldPoint(2368, 3486, 0);
+		int north = WorldPointUtil.packWorldPoint(2357, 3641, 0);
+		Item charm = new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1);
+		setupInventory(new Item(ItemID.COINS, 49), new Item(ItemID.RING_OF_CHAROS, 1));
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of(VarbitID.SWANSONG, 0));
+		assertFalse(kathyOffersPassage(south, north));
+		setupInventory(new Item(ItemID.COINS, 50));
+		pathfinderConfig.refresh();
+		assertTrue(kathyOffersPassage(south, north));
+		assertEquals(north, lastTile(runPathfinder(south, north)));
+		setupInventory(charm);
+		pathfinderConfig.refresh();
+		assertTrue("a carried ring can be equipped before speaking", kathyOffersPassage(south, north));
+		setupInventory();
+		setupEquipment(charm);
+		pathfinderConfig.refresh();
+		assertTrue(kathyOffersPassage(south, north));
+		setupEquipment();
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(10);
+		pathfinderConfig.refresh();
+		assertTrue("Herman has accepted the player's help", kathyOffersPassage(south, north));
+	}
+
+	@Test
+	public void kathyOffersAFreeSpokenReturnBeforeTheQuest()
+	{
+		int north = WorldPointUtil.packWorldPoint(2357, 3641, 0);
+		int south = WorldPointUtil.packWorldPoint(2368, 3486, 0);
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of(VarbitID.SWANSONG, 0));
+		assertEquals(south, lastTile(runPathfinder(north, south)));
+		assertTrue(transportsForStep(north, false).stream().anyMatch(row -> row.getDestination() == south
+			&& "Talk-to Kathy Corkat 4299".equals(row.getObjectInfo())));
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(200);
+		pathfinderConfig.refresh();
+		assertTrue(transportsForStep(north, false).stream().anyMatch(row -> row.getDestination() == south
+			&& "Travel Kathy Corkat 4299".equals(row.getObjectInfo())));
+	}
+
+	private boolean kathyOffersPassage(int from, int to)
+	{
+		return transportsForStep(from, false).stream().anyMatch(row -> row.getType() == TransportType.BOAT
+			&& row.getDestination() == to && row.getObjectInfo().contains("Kathy Corkat"));
+	}
+
 	private long ferries(int from, int to)
 	{
 		return transportsForStep(from, false).stream()
