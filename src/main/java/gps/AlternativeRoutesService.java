@@ -1379,9 +1379,10 @@ import static gps.transport.TransportType.*;
         int endpoint = outward.getPath().get(outward.getPath().size() - 1).getPackedPosition();
         RoundTripItems remaining = g.mode.isOwned() ? new RoundTripItems(planningConfig.getRoundTripItems()) : null;
         if (remaining != null && remaining.spend(outward.getPath(), planningConfig.isItemsPacked()) != null) return null;
+        TravelCooldowns cooldowns = new TravelCooldowns(null, outward.getPath());
         Set<TeleportMethod> exhausted = new HashSet<>();
         while (!g.stale()) {
-            PathfinderConfig config = remaining == null ? planningConfig : planningConfig.forReturn(remaining, exhausted);
+            PathfinderConfig config = planningConfig.forReturn(remaining, exhausted, cooldowns);
             long begin = System.nanoTime();
             var back = new Pathfinder(config, endpoint, home, Integer.MAX_VALUE, SearchHeuristic.buildWithField(config, field));
             String label = "return:" + WorldPointUtil.unpackWorldX(endpoint) + "," + WorldPointUtil.unpackWorldY(endpoint);

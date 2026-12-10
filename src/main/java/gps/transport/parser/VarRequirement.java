@@ -98,7 +98,7 @@ import lombok.AccessLevel;
             case BIT_SET:
                 return (currentValue & value) > 0;
             case COOLDOWN_MINUTES:
-                return ((System.currentTimeMillis() / 60000) - currentValue) > value;
+                return ((System.currentTimeMillis() / 60000) - currentValue) >= value;
             default:
                 return false;
         }

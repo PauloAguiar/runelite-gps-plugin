@@ -5,6 +5,7 @@
 section	path
 Land pathfinding	gps/pathfinder/Pathfinder.java
 Land pathfinding	gps/pathfinder/NodeGraph.java
+Land pathfinding	gps/pathfinder/TravelCooldowns.java
 Land pathfinding	gps/pathfinder/CollisionMap.java
 Land pathfinding	gps/pathfinder/SplitFlagMap.java
 Land pathfinding	gps/pathfinder/VisitedTiles.java

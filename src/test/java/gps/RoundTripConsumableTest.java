@@ -5,6 +5,8 @@ import gps.pathfinder.PathStep;
 import gps.pathfinder.PathfinderConfig;
 import gps.transport.Transport;
 import gps.transport.parser.TsvParser;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import gps.transport.TransportType;
@@ -14,6 +16,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import net.runelite.api.*;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.VarbitID;
+import static net.runelite.api.gameval.ItemID.HG_QUETZALWHISTLE_BASIC;
+import static net.runelite.api.gameval.ItemID.HG_QUETZALWHISTLE_PERFECTED_INFINITE;
 import net.runelite.client.callback.ClientThread;
 import org.junit.After;
 import org.junit.Before;
@@ -260,6 +265,48 @@ public class RoundTripConsumableTest
 	}
 
 	@Test
+	public void watsonUsesBothCountFieldsInTheRouteGraphAndRoundTrip() {
+		when(bag.getItems()).thenReturn(items(21389));
+		String label = "Master scroll book: Watson teleport";
+		PathfinderConfig routes = live.copyForPlanning();
+		routes.setPlanningMode(false);
+		routes.setBypassItemPossession(false);
+		for (int count : new int[]{256, 257, 1, 0}) {
+			when(client.getVarbitValue(VarbitID.BOOKOFSCROLLS_WATSON_HIGHBITS)).thenReturn(count / 256);
+			when(client.getVarbitValue(VarbitID.BOOKOFSCROLLS_WATSON_LOWBITS)).thenReturn(count % 256);
+			routes.refresh();
+			Transport watson = Arrays.stream(routes.getUsableTeleports(false))
+				.filter(row -> label.equals(row.getDisplayInfo())).findFirst().orElse(null);
+			assertEquals("Route for " + count + " scrolls", count > 0, watson != null);
+			if (watson != null) {
+				RoundTripItems supply = new RoundTripItems(client, null);
+				PathStep step = new PathStep(watson.getDestination(), false, 4, false, watson);
+				assertNull(supply.spend(Collections.nCopies(count, step)));
+				assertFalse(supply.available(watson, false));
+			}
+		}
+	}
+
+	@Test
+	public void finiteAndImbuedQuetzalWhistlesHaveDifferentReturnAvailability() {
+		Transport whistle = Arrays.stream(live.getAllTransports())
+			.filter(row -> row.getType() == TransportType.QUETZAL_WHISTLE).findFirst().orElseThrow();
+		PathStep step = new PathStep(whistle.getDestination(), false, 4, false, whistle);
+		RoundTripItems finite = new RoundTripItems(Map.of(HG_QUETZALWHISTLE_BASIC, 1), null, id -> 0);
+		assertNull(finite.spend(List.of(step)));
+		assertFalse(finite.available(whistle, false));
+		RoundTripItems upgraded = new RoundTripItems(Map.of(HG_QUETZALWHISTLE_BASIC, 1),
+			items(HG_QUETZALWHISTLE_PERFECTED_INFINITE), id -> 0);
+		assertNull(upgraded.spend(List.of(step)));
+		assertNull(upgraded.spend(Collections.nCopies(3, step), true));
+		assertEquals(Map.of(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1), upgraded.pickups());
+		RoundTripItems banked = new RoundTripItems(Map.of(), new Item[]{new Item(HG_QUETZALWHISTLE_BASIC, 1),
+			new Item(HG_QUETZALWHISTLE_PERFECTED_INFINITE, 1)}, id -> 0);
+		assertNull(banked.spend(Collections.nCopies(3, step), true));
+		assertEquals(upgraded.pickups(), banked.pickups());
+	}
+
+	@Test
 	public void camuletBalancesAndUnlimitedUpgradeUseTheSameAmulet()
 	{
 		PathStep temple = itemStep(6707, 1574, false);
@@ -290,6 +337,23 @@ public class RoundTripConsumableTest
 	private static Item[] items(int id)
 	{
 		return new Item[]{new Item(id, 1)};
+	}
+
+	@Test
+	public void differentMinigamesCannotSpendTheSameCooldownOnBothLegs() throws Exception
+	{
+		TypeOverrides.only(TransportType.TELEPORTATION_MINIGAME);
+		int nightmareZone = WorldPointUtil.packWorldPoint(2609, 3114, 0);
+		int castleWars = WorldPointUtil.packWorldPoint(2442, 3093, 0);
+		for (AlternativeRoutesMode mode : AlternativeRoutesMode.values())
+		{
+			List<RouteOption> routes = loops(nightmareZone, castleWars, mode);
+			for (RouteOption route : routes)
+			{
+				long uses = route.getMethods().stream().filter(m -> m.getType() == TransportType.TELEPORTATION_MINIGAME).count();
+				assertTrue(mode + " used " + uses + " minigame teleports", uses <= 1);
+			}
+		}
 	}
 
 	@Test

@@ -297,10 +297,15 @@ import static gps.transport.TransportType.*;
         roundTripItems = new RoundTripItems(client, includeBankPath ? resolveBankItems() : null);
     }
 
-    public PathfinderConfig forReturn(RoundTripItems remaining, Set<TeleportMethod> exhausted) {
+    @Getter private TravelCooldowns outwardCooldowns;
+
+    public PathfinderConfig forReturn(RoundTripItems remaining, Set<TeleportMethod> exhausted, TravelCooldowns cooldowns) {
         PathfinderConfig copy = copyForParallelSearch();
-        copy.transportAvailabilityWithoutBank = transportAvailabilityWithoutBank.withRemainingItems(remaining, false, exhausted);
-        copy.transportAvailabilityWithBank = transportAvailabilityWithBank.withRemainingItems(remaining, true, exhausted);
+        copy.outwardCooldowns = cooldowns;
+        if (remaining != null) {
+            copy.transportAvailabilityWithoutBank = transportAvailabilityWithoutBank.withRemainingItems(remaining, false, exhausted);
+            copy.transportAvailabilityWithBank = transportAvailabilityWithBank.withRemainingItems(remaining, true, exhausted);
+        }
         return copy;
     }
     /**
@@ -416,6 +421,7 @@ import static gps.transport.TransportType.*;
         copy.bypassItemPossession = bypassItemPossession;
         copy.considerBank = considerBank;
         copy.itemsPacked = itemsPacked;
+        copy.outwardCooldowns = outwardCooldowns;
         copy.excludedMethods = excludedMethods;
         // Boat-location state rides along: inner per-search copies never re-read varbits.
         copy.boatSeen = boatSeen;

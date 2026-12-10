@@ -65,6 +65,9 @@ public class TransportVarPlayerTest
 		VarRequirement v = VarRequirement.varPlayer(5, 5, VarCheckType.COOLDOWN_MINUTES);
 		assertTrue(v.check(values));
 
+		values.put(5, (int) (nowMinutes - 5));
+		assertTrue("Ready when the timer expires", v.check(values));
+
 		values.put(5, (int) (nowMinutes - 3));
 		assertFalse(v.check(values));
 	}

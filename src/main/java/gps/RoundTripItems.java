@@ -9,6 +9,9 @@ import gps.transport.Transport;
 import gps.transport.TransportType;
 import net.runelite.api.Client;
 import net.runelite.api.Item;
+import static net.runelite.api.gameval.ItemID.HG_QUETZALWHISTLE_PERFECTED_INFINITE;
+import static net.runelite.api.gameval.VarbitID.BOOKOFSCROLLS_WATSON_HIGHBITS;
+import static net.runelite.api.gameval.VarbitID.BOOKOFSCROLLS_WATSON_LOWBITS;
 import static gps.transport.parser.TsvParser.resourceRows;
 
 /** Supplies for one proposed round trip. Each outbound alternative starts with its own copy. */
@@ -42,7 +45,9 @@ public final class RoundTripItems {
         carried.forEach((id, count) -> heldUses.put(id, (long) count * PER_COPY.getOrDefault(id, 1)));
         BankPickupRequirements.addItems(bank, bankItems);
         for (int id = 5672; id <= 5684; id++) balances.put(id, readVarbit.applyAsInt(id));
-        for (int id : new int[]{6056, 8253, 6035, 1574}) balances.put(id, readVarbit.applyAsInt(id));
+        for (int id : new int[]{6056, 6035, 1574}) balances.put(id, readVarbit.applyAsInt(id));
+        balances.put(BOOKOFSCROLLS_WATSON_LOWBITS, readVarbit.applyAsInt(BOOKOFSCROLLS_WATSON_HIGHBITS) * 256
+            + readVarbit.applyAsInt(BOOKOFSCROLLS_WATSON_LOWBITS));
         if (balances.get(1574) == 7) balances.put(1574, Integer.MAX_VALUE); // unlimited Camulet upgrade
     }
 
@@ -61,7 +66,8 @@ public final class RoundTripItems {
     static int[] chargeItems(Transport row) {
         if (row == null) return null;
         var items = row.getItemRequirements();
-        return row.getType() == TransportType.TELEPORTATION_ITEM && (row.isConsumable() || row.hasVarbit(1574)) && items != null && items.size() == 1
+        boolean device = row.getType() == TransportType.TELEPORTATION_ITEM || row.getType() == TransportType.QUETZAL_WHISTLE;
+        return device && (row.isConsumable() || row.hasVarbit(1574)) && items != null && items.size() == 1
             ? items.getRequirements().get(0).getItemIds() : null;
     }
 
@@ -108,14 +114,15 @@ public final class RoundTripItems {
                 withdrawals.add(step.getTransport().method());
                 held = PER_COPY.getOrDefault(id, 1);
             }
-            if (key >= 0) {
+            if (key >= 0 || id == HG_QUETZALWHISTLE_PERFECTED_INFINITE) {
                 balances.computeIfPresent(key, (k, left) -> left - 1);
                 heldUses.put(id, held); // the book or amulet itself stays in the bag
                 continue;
             }
             heldUses.put(id, held - 1);
             // No readable per-copy balance for this device. Avoid promising a second charge.
-            if (!PER_COPY.containsKey(id)) for (int variant : ids) unmeasuredUsed.add(variant);
+            if (!PER_COPY.containsKey(id)) for (int variant : ids)
+                if (variant != HG_QUETZALWHISTLE_PERFECTED_INFINITE) unmeasuredUsed.add(variant);
         }
         return null;
     }
@@ -126,7 +133,8 @@ public final class RoundTripItems {
             if (unmeasuredUsed.contains(id)) continue;
             if (heldUses.getOrDefault(id, 0L) > 0) return id;
             if (atBank && bank.getOrDefault(id, 0) > 0
-                && (pickup < 0 || PER_COPY.getOrDefault(id, 1) > PER_COPY.getOrDefault(pickup, 1))) pickup = id;
+                && (pickup < 0 || id == HG_QUETZALWHISTLE_PERFECTED_INFINITE
+                    || PER_COPY.getOrDefault(id, 1) > PER_COPY.getOrDefault(pickup, 1))) pickup = id;
         }
         return pickup;
     }

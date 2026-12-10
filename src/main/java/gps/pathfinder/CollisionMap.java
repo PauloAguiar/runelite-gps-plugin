@@ -231,10 +231,16 @@ import static gps.WorldPointUtil.unpackWorldY;
         int sourceTile = graph.getClosestTilePosition(node);
         boolean bankVisited = graph.bankVisited(node);
         int maxWildernessLevel = graph.abstractKind(node).maxWildernessLevel();
+        TravelCooldowns cooldowns = null;
         for (var transport : config.getUsableTeleports(bankVisited)) {
             if (visited.get(transport.getDestination(), bankVisited)) continue;
             if (!transport.isUsableAtWildernessLevel(maxWildernessLevel)) continue;
             if (config.avoidWilderness(sourceTile, transport.getDestination(), targetInWilderness)) continue;
+            var timer = TravelCooldowns.timer(transport);
+            if (timer != null) {
+                if (cooldowns == null) cooldowns = new TravelCooldowns(config.getOutwardCooldowns(), graph.getPathSteps(node));
+                if (!cooldowns.ready(timer)) continue;
+            }
             neighbors.add(graph.createTransport(transport, node, config.getAdditionalTransportCost(transport), bankVisited));
         }
         return neighbors;
