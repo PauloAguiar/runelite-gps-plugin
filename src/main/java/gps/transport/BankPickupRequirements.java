@@ -360,6 +360,8 @@ import gps.transport.requirement.*;
                 pouchRunes.forEach((id, qty) -> addCount(playerHas, id, qty));
                 pouchRunes.clear();
             }
+            // The conductor checks the ring, then charges the discounted ticket price.
+            if (row.isType(TransportType.MINECART)) spent.remove(ItemID.RING_OF_CHAROS_UNLOCKED);
             spentItems |= !spent.isEmpty();
             spent.forEach((id, qty) -> playerHas.merge(id, -qty, Integer::sum));
         }

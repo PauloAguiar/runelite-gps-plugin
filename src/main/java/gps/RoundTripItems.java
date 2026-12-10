@@ -79,11 +79,13 @@ public final class RoundTripItems {
 
     Map<Integer, Integer> pickups() { return Collections.unmodifiableMap(pickups); }
 
+    private static boolean device(Transport row) { return row.isType(TELEPORTATION_ITEM) || row.isType(QUETZAL_WHISTLE); }
+
     private static int[] consumedItems(Transport row) {
         if (row == null) return null;
         var items = row.getItemRequirements();
-        boolean device = row.getType() == TELEPORTATION_ITEM || row.getType() == QUETZAL_WHISTLE;
-        boolean consumed = row.getType() == HOT_AIR_BALLOON || device && (row.isConsumable() || row.hasVarbit(1574));
+        boolean consumed = row.isType(HOT_AIR_BALLOON) || device(row) && (row.isConsumable() || row.hasVarbit(1574))
+            || row.isType(MINECART) && row.isConsumable();
         return consumed && items != null && items.size() == 1 ? items.getRequirements().get(0).getItemIds() : null;
     }
 
@@ -103,8 +105,8 @@ public final class RoundTripItems {
 
     public boolean available(Transport row, boolean atBank) {
         int fare = PathfinderConfig.baseCoinFare(row);
-        if (fare > 0) return supplies.canPay(PathfinderConfig.scaleCoins(fare, farePercent(row)), atBank);
-        if (spell(row)) return supplies.spend(row, atBank, 100, null);
+        if (fare > 0 && row.getItemRequirements().size() == 1) return supplies.canPay(PathfinderConfig.scaleCoins(fare, farePercent(row)), atBank);
+        if (fare > 0 || spell(row)) return supplies.spend(row, atBank, farePercent(row), null);
         int[] ids = consumedItems(row);
         return ids == null || (balances.getOrDefault(counter(row), 1) > 0 && select(ids, atBank) >= 0);
     }
@@ -164,7 +166,7 @@ public final class RoundTripItems {
         }
         heldUses.put(id, held - 1);
         // No readable per-copy balance for this device. Avoid promising a second charge.
-        if (row.getType() != HOT_AIR_BALLOON && !CheckedCharges.tracked(id) && !PER_COPY.containsKey(id)) for (int variant : ids)
+        if (device(row) && !CheckedCharges.tracked(id) && !PER_COPY.containsKey(id)) for (int variant : ids)
             if (variant != HG_QUETZALWHISTLE_PERFECTED_INFINITE) unmeasuredUsed.add(variant);
         return true;
     }

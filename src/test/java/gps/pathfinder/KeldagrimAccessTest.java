@@ -1,20 +1,27 @@
 package gps.pathfinder;
 
+import gps.RoundTripItems;
 import gps.ShortestPathConfig;
 import gps.WorldPointUtil;
 import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.QuestState;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarbitID;
 import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.*;
 
@@ -52,6 +59,74 @@ public class KeldagrimAccessTest
 		setStage(10);
 		assertRoute(EXCHANGE, STATION);
 		assertRoute(WorldPointUtil.packWorldPoint(2923, 10172, 0), EXCHANGE);
+	}
+
+	@Test
+	public void iceMountainAcceptsTheFareOrAnUnusedTicketForThatDirection()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		int carts = WorldPointUtil.packWorldPoint(2923, 10176, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 150)});
+		setStage(5);
+		assertFalse(cartTo(ice, STATION).isPresent());
+		setStage(10);
+		assertTrue(cartTo(ice, STATION).isPresent());
+		assertTrue(cartTo(carts, ice).isPresent());
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 149)});
+		config.refresh();
+		assertFalse(cartTo(ice, STATION).isPresent());
+		assertFalse(cartTo(carts, ice).isPresent());
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.DWARF_MINECART_TICKET_ICE_KELDA, 1)});
+		config.refresh();
+		Transport ticket = cartTo(ice, STATION).get();
+		assertFalse(cartTo(carts, ice).isPresent());
+		RoundTripItems supplies = config.playerSupplies(null);
+		assertTrue(supplies.debit(ticket, false));
+		assertFalse(supplies.debit(ticket, false));
+	}
+
+	@Test
+	public void twoDiscountTicketsCost150AndPreserveTheRing()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		int carts = WorldPointUtil.packWorldPoint(2923, 10176, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 150), new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1)});
+		setStage(10);
+		Transport toIce = discountCart(carts, ice);
+		Transport toKeldagrim = discountCart(ice, STATION);
+		RoundTripItems supplies = config.playerSupplies(null);
+		assertTrue(supplies.debit(toIce, false));
+		assertTrue(supplies.debit(toKeldagrim, false));
+		assertFalse(supplies.debit(toIce, false));
+	}
+
+	@Test
+	public void aCoinFareDoesNotMakeOtherConsumablesReusable()
+	{
+		Transport spell = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+			.destination(EXCHANGE).itemRequirements("COINS=5&LAW_RUNE=1").build();
+		RoundTripItems supplies = new RoundTripItems(Map.of(ItemID.COINS, 10, ItemID.LAWRUNE, 1), null, id -> 0);
+		assertTrue(supplies.available(spell, false));
+		assertTrue(supplies.debit(spell, false));
+		assertFalse(supplies.available(spell, false));
+		assertFalse(supplies.debit(spell, false));
+	}
+
+	private Transport discountCart(int start, int landing)
+	{
+		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
+			.filter(row -> row.isType(TransportType.MINECART) && row.getDestination() == landing && config.effectiveCoinFare(row) == 75)
+			.findFirst().orElseThrow(AssertionError::new);
+	}
+
+	private java.util.Optional<Transport> cartTo(int start, int landing)
+	{
+		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
+			.filter(row -> row.isType(TransportType.MINECART) && row.getDestination() == landing).findFirst();
 	}
 
 	private void setStage(int stage)
