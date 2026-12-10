@@ -12,6 +12,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -88,6 +89,36 @@ public class PohNexusTest
 		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_45)).thenReturn(2);
 		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_1_TEMP)).thenReturn(34);
 		when(client.getVarbitValue(VarbitID.POH_NEXUS_LEFT_CLICK)).thenReturn(34);
-		assertEquals(List.of("Kourend Castle", "Lumbridge"), PohNexus.destinations(client));
+		PohNexus nexus = new PohNexus(client);
+		assertEquals(List.of("Kourend Castle", "Lumbridge"), nexus.destinations);
+		assertNull(nexus.shortcut);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_LEFT_CLICK)).thenReturn(2);
+		assertEquals("Lumbridge", new PohNexus(client).shortcut);
+	}
+
+	@Test
+	public void aDiaryShortcutUsesTheAlternateNameAndRequiresItsInstalledParent()
+	{
+		Client client = mock(Client.class);
+		EnumComposition entries = mock(EnumComposition.class);
+		StructComposition camelot = mock(StructComposition.class);
+		StructComposition seers = mock(StructComposition.class);
+		when(client.getEnum(1377)).thenReturn(entries);
+		when(entries.getIntValue(4)).thenReturn(454);
+		when(entries.getIntValue(154)).thenReturn(455);
+		when(client.getStructComposition(454)).thenReturn(camelot);
+		when(client.getStructComposition(455)).thenReturn(seers);
+		when(camelot.getIntValue(679)).thenReturn(455);
+		when(camelot.getStringValue(660)).thenReturn("Camelot");
+		when(seers.getStringValue(660)).thenReturn("Seers' Village");
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_LEFT_CLICK)).thenReturn(154);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_1_TEMP)).thenReturn(4);
+		assertNull(new PohNexus(client).shortcut);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_TELE_45)).thenReturn(4);
+		PohNexus nexus = new PohNexus(client);
+		assertEquals(List.of("Camelot"), nexus.destinations);
+		assertEquals("Seers' Village", nexus.shortcut);
+		when(client.getVarbitValue(VarbitID.POH_NEXUS_LEFT_CLICK)).thenReturn(0);
+		assertNull(new PohNexus(client).shortcut);
 	}
 }

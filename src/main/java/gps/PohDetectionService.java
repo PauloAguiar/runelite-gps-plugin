@@ -2,11 +2,12 @@ package gps;
 
 import java.util.*;
 import java.util.function.*;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ObjectID;
-import net.runelite.api.gameval.VarPlayerID;
+import static net.runelite.api.gameval.VarPlayerID.*;
 import net.runelite.client.config.*;
 
 /**
@@ -29,10 +30,10 @@ import net.runelite.client.config.*;
     static final int RESCAN_STABLE_TICKS = 3;
     // The character's saved nexus slots and left-click choice. The *_TEMP variables belong
     // to the open menu and may describe a host's house.
-    private static final Set<Integer> NEXUS_VARPS = Set.of(VarPlayerID.POH_NEXUS_TELEPORT,
-        VarPlayerID.POH_NEXUS_TELEPORT1, VarPlayerID.POH_NEXUS_TELEPORT2, VarPlayerID.POH_NEXUS_TELEPORT3,
-        VarPlayerID.POH_NEXUS_TELEPORT4, VarPlayerID.POH_NEXUS_TELEPORT5, VarPlayerID.POH_NEXUS_TELEPORT6,
-        VarPlayerID.POH_NEXUS_TELEPORT7, VarPlayerID.POH_NEXUS_TELEPORT8, VarPlayerID.POH_NEXUS_TELEPORT9);
+    private static final Set<Integer> NEXUS_VARPS = Set.of(POH_NEXUS_TELEPORT,
+        POH_NEXUS_TELEPORT1, POH_NEXUS_TELEPORT2, POH_NEXUS_TELEPORT3,
+        POH_NEXUS_TELEPORT4, POH_NEXUS_TELEPORT5, POH_NEXUS_TELEPORT6,
+        POH_NEXUS_TELEPORT7, POH_NEXUS_TELEPORT8, POH_NEXUS_TELEPORT9);
 
     /** What the scan reads from the loaded scene. */
     interface Scene {
@@ -64,7 +65,6 @@ import net.runelite.client.config.*;
     /** The portal rows' objects by id, the names for the panel (PathfinderConfig.getPohPortalNames). */
     private final Supplier<Map<Integer, String>> portalNames;
 
-    private volatile boolean scanned;
     private volatile PohScanner.Detected detected;
     // Reset when the player leaves the house, so the next visit re-scans (catching new furniture).
     private boolean foundThisVisit;
@@ -77,9 +77,9 @@ import net.runelite.client.config.*;
     private String lastChunksLogged;
     // Tracks building mode so leaving it re-arms the scan.
     private boolean building;
-    private volatile boolean rescanPending;
-    private volatile boolean confirmed;
-    private boolean confirmedHere;
+    @Getter private volatile boolean rescanPending;
+    @Getter private volatile boolean confirmed;
+    @Getter private boolean confirmedHere;
     private volatile String rescanMessage;
     private int rescanTicks;
     private PohScanner.Detected rescanCandidate;
@@ -106,13 +106,7 @@ import net.runelite.client.config.*;
         return true;
     }
 
-    boolean isRescanPending() { return rescanPending; }
-
     String rescanMessage() { return rescanMessage; }
-
-    boolean isConfirmed() { return confirmed; }
-
-    boolean isConfirmedHere() { return confirmedHere; }
 
     void settingsChanged() { refreshPending = true; }
 
@@ -129,11 +123,11 @@ import net.runelite.client.config.*;
     }
 
     void varpChanged(int varpId) {
-        if (varpId >= 0 && NEXUS_VARPS.contains(varpId)) refreshPending = true;
+        if (NEXUS_VARPS.contains(varpId)) refreshPending = true;
     }
 
     /** Whether the house has been scanned (this session or restored from the last). */
-    boolean isScanned() { return scanned; }
+    boolean isScanned() { return detected != null; }
 
     PohScanner.Detected detected() { return detected; }
 
@@ -173,24 +167,18 @@ import net.runelite.client.config.*;
         spawned.clear();
         chunksLogged = false;
         if (rescanPending) finishRescan("The scene changed. When your house finishes loading, rescan again.");
-        rescanCandidate = null;
-        rescanMatches = 0;
     }
 
     /** Logged out: the next character starts from its own snapshot. */
     void reset() {
-        scanned = false;
         detected = null;
         confirmed = false;
         confirmedHere = false;
-        rescanMessage = null;
-        foundThisVisit = false;
-        attempts = 0;
         spawned.clear();
+        chunksLogged = false;
+        finishRescan(null);
+        rearmVisit();
         lastChunksLogged = null;
-        rescanPending = false;
-        rescanCandidate = null;
-        rescanMatches = 0;
         refreshPending = false;
         building = false;
     }
@@ -198,21 +186,24 @@ import net.runelite.client.config.*;
     /** A game object spawned: recognised house furniture is unambiguous in-house evidence. */
     void furnitureSpawned(int objectId) {
         if (!confirmed && PohScanner.isRecognised(objectId, portalNames.get().keySet()) && spawned.add(objectId)) {
-            foundThisVisit = false;
-            attempts = 0;
+            rearmVisit();
             log.debug("[poh] recognised furniture spawned: {}", objectId);
         }
     }
 
+    private void rearmVisit() {
+        foundThisVisit = false;
+        attempts = 0;
+    }
+
     /** Restores the persisted scan when none has run this session. */
     void restore() {
-        if (scanned) return;
+        if (isScanned()) return;
         String encoded = configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE);
         PohScanner.Detected stored = PohScanner.decode(encoded);
         if (stored != null) {
             detected = stored;
             confirmed = encoded.endsWith(CONFIRMED_SUFFIX);
-            scanned = true;
         }
     }
 
@@ -243,16 +234,14 @@ import net.runelite.client.config.*;
                     log.debug("[poh] instance not judged a house; template chunks: {}", chunks);
                 }
             }
-            foundThisVisit = false;
-            attempts = 0;
+            rearmVisit();
             return;
         }
         // Leaving building mode re-arms the scan: furniture built this visit gets detected without
         // exiting the house.
         boolean buildingNow = buildingMode.getAsBoolean();
         if (building && !buildingNow) {
-            foundThisVisit = false;
-            attempts = 0;
+            rearmVisit();
         }
         building = buildingNow;
         if (rescanPending) {
@@ -307,18 +296,13 @@ import net.runelite.client.config.*;
     private void scanResult(PohScanner.Detected found, boolean replaceDeclarations) {
         PohScanner.Detected snapshot = replaceDeclarations || detected == null ? found : detected.including(found);
         boolean changed = !snapshot.equals(detected);
-        scanned = true;
         detected = snapshot;
         if (!changed && !replaceDeclarations) {
             return; // nothing new this scan: do not churn the config or the panel
         }
         if (replaceDeclarations) {
             // Pin every setting for this character, even when it matches a legacy manual choice.
-            declarations.set("usePohFairyRing", found.fairyRing);
-            declarations.set("usePohSpiritTree", found.spiritTree);
-            declarations.set("usePohObelisk", found.obelisk);
-            declarations.set("pohJewelleryBoxTier", found.jewelleryBox);
-            for (PohMount mount : PohMount.values()) declarations.set(mount.key, found.mounts.contains(mount));
+            found.forEachSetting(declarations);
             configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_POH_FURNITURE, PohScanner.encode(found) + CONFIRMED_SUFFIX);
             confirmed = true;
             confirmedHere = true;

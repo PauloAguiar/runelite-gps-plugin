@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -115,32 +116,122 @@ public class ConfigSectionsViewTest
 	}
 
 	@Test
-	public void savedHousesOfferTheRescanActionWithoutTheInactivePreviewToggle() throws Exception
+	public void firstScanAndRescanRemainReachableWhileManualSettingsStayFolded() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() ->
 		{
-			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
-			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
-			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
-			Runnable refresh = () -> { };
-			ConfigSectionsView view = new ConfigSectionsView(plugin, refresh, refresh);
-			press(view.sections().get(0).getComponent(0));
+			ShortestPathPlugin plugin = housePlugin();
+			ConfigSectionsView view = openedHouse(plugin);
+			JPanel house = view.sections().get(0);
 			String preview = TestConfigKeys.item("pohSmartDetect").name();
-			assertTrue(button(view.sections().get(0), preview) instanceof JCheckBox);
+			assertNotNull(label(house, "Rimmington"));
+			assertNull(button(house, preview));
+			assertNull(find(house, JComboBox.class, box -> true));
+			assertEquals("One house icon on the compact panel", 1, houseIconCount(house));
+			assertNotNull(label(house, "House not scanned yet"));
+			assertNotNull(label(house, "exit portal"));
+			assertNull(label(house, "Portal nexus"));
+			AbstractButton scan = button(house, "Scan my house");
+			assertNotNull(scan);
+			scan.doClick(0);
+			verify(plugin).rescanPoh();
 
+			when(plugin.isPohRescanPending()).thenReturn(true);
+			AbstractButton pending = button(view.sections().get(0), "Scanning house");
+			assertNotNull(pending);
+			assertFalse("An in-progress scan cannot be requested twice", pending.isEnabled());
+			pending.doClick(0);
+			verify(plugin).rescanPoh();
+			when(plugin.isPohRescanPending()).thenReturn(false);
+
+			press(label(house, "Route settings").getParent());
+			assertNotNull(button(view.sections().get(0), preview));
 			when(plugin.hasConfirmedHouse()).thenReturn(true);
 			when(plugin.isPohScanned()).thenReturn(true);
-			JPanel saved = view.sections().get(0);
-			assertNull("A confirmed house has no passive preview", button(saved, preview));
+			house = view.sections().get(0);
+			assertNull("A confirmed house has no passive preview", button(house, preview));
+			assertTrue(button(house, "Rescan my house") instanceof JButton);
+			ShortestPathConfig houseOff = mock(ShortestPathConfig.class);
+			when(plugin.getGpsConfig()).thenReturn(houseOff);
+			house = view.sections().get(0);
+			assertFalse(button(house, TestConfigKeys.item("useTeleportationPortalsPoh").name()).isEnabled());
+			assertTrue("Disabling house routes still allows a rescan", button(house, "Rescan my house").isEnabled());
+		});
+	}
+
+	@Test
+	public void mountedTeleportControlsAndJewelleryBoxHandleANarrowSidebar() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			ShortestPathPlugin plugin = housePlugin();
+			when(plugin.configValue("pohJewelleryBoxTier", JewelleryBoxTier.class)).thenReturn(JewelleryBoxTier.ORNATE);
+			ConfigSectionsView view = openedHouse(plugin);
+			JPanel house = view.sections().get(0);
+			String glory = TestConfigKeys.item(PohMount.GLORY.key).name();
+			assertNull(button(house, glory));
+			press(label(house, "Route settings").getParent());
+			house = view.sections().get(0);
+			Container mounts = label(house, "Mounted teleports").getParent();
+			assertNotNull(label(mounts, "0 of 4"));
+			assertNull(button(house, glory));
+			JComboBox<?> box = find(house, JComboBox.class, b -> b.getSelectedItem() == JewelleryBoxTier.ORNATE);
+			assertNotNull(box);
+			house.setSize(200, house.getPreferredSize().height);
+			layoutTree(house);
+			assertTrue("The full tier fits alongside the drop-down arrow", box.getWidth() >= box.getPreferredSize().width);
+			box.setSelectedItem(JewelleryBoxTier.FANCY);
+			verify(plugin).setPanelConfig("pohJewelleryBoxTier", JewelleryBoxTier.FANCY);
+			press(mounts);
+			house = view.sections().get(0);
 			for (PohMount mount : PohMount.values())
 			{
-				assertTrue(mount.key, button(saved, TestConfigKeys.item(mount.key).name()) instanceof JCheckBox);
+				AbstractButton toggle = button(house, TestConfigKeys.item(mount.key).name());
+				assertTrue(mount.key, toggle instanceof JCheckBox && toggle.isEnabled());
+				toggle.doClick(0);
+				verify(plugin).setPanelConfig(mount.key, true);
 			}
-			AbstractButton rescan = button(saved, "Rescan my house");
-			assertTrue(rescan instanceof JButton);
-			rescan.doClick(0);
-			verify(plugin).rescanPoh();
+			when(plugin.configValue(PohMount.GLORY.key, Boolean.class)).thenReturn(true);
+			house = view.sections().get(0);
+			assertNotNull(label(label(house, "Mounted teleports").getParent(), "1 of 4"));
+			view.collapse();
+			press(view.sections().get(0).getComponent(0));
+			assertNull(button(view.sections().get(0), glory));
+			press(label(view.sections().get(0), "Route settings").getParent());
+			assertNull("Reopening the panel resets nested disclosure state", button(view.sections().get(0), glory));
 		});
+	}
+
+	private static ShortestPathPlugin housePlugin()
+	{
+		ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+		when(plugin.getGpsConfig()).thenReturn(new ShortestPathConfig() { });
+		when(plugin.getHouseLocationName()).thenReturn("Rimmington");
+		when(plugin.nexusDestinations()).thenReturn(null);
+		when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+		return plugin;
+	}
+
+	private static ConfigSectionsView openedHouse(ShortestPathPlugin plugin)
+	{
+		ConfigSectionsView view = new ConfigSectionsView(plugin, () -> { }, () -> { });
+		press(view.sections().get(0).getComponent(0));
+		return view;
+	}
+
+	private static int houseIconCount(Container parent)
+	{
+		int count = 0;
+		for (Component child : parent.getComponents())
+		{
+			if (child instanceof JLabel)
+			{
+				var icon = ((JLabel) child).getIcon();
+				if (icon != null && icon != RouteIcons.CHEVRON_RIGHT && icon != RouteIcons.CHEVRON_DOWN) count++;
+			}
+			if (child instanceof Container) count += houseIconCount((Container) child);
+		}
+		return count;
 	}
 
 	@Test
@@ -148,31 +239,30 @@ public class ConfigSectionsViewTest
 	{
 		SwingUtilities.invokeAndWait(() ->
 		{
-			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
-			when(plugin.getGpsConfig()).thenReturn(mock(ShortestPathConfig.class));
-			when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+			ShortestPathPlugin plugin = housePlugin();
 			when(plugin.hasConfirmedHouse()).thenReturn(true);
 			when(plugin.isPohScanned()).thenReturn(true);
 			when(plugin.getDetectedPohFurniture()).thenReturn(List.of("Ornate jewellery box", "Kharyrll Portal"));
 			List<String> installed = List.of("Kourend Castle", "Lumbridge", "Marim", "Ape Atoll Dungeon", "Annakarl",
 				"Varrock", "Falador", "Camelot", "Ardougne", "Arceuus Library", "Draynor Manor", "Waterbirth Island");
 			when(plugin.nexusDestinations()).thenReturn(installed);
+			when(plugin.nexusShortcut()).thenReturn("Falador");
 			when(plugin.nexusMenuExtras()).thenReturn(List.of("Grand Exchange", "Seers' Village"));
-			Runnable refresh = () -> { };
-			ConfigSectionsView view = new ConfigSectionsView(plugin, refresh, refresh);
-			press(view.sections().get(0).getComponent(0));
+			ConfigSectionsView view = openedHouse(plugin);
 			JPanel house = view.sections().get(0);
 			assertNull("The default panel hides the full furniture list", label(house, "Kharyrll Portal"));
-			assertNull(label(house, "Kourend Castle"));
+			assertNull(label(house, "Lumbridge"));
+			assertNotNull("Show the actual shortcut with the list closed", label(house, "One-click: Falador"));
 			assertNull(label(house, "Grand Exchange"));
 			Container furniture = label(house, "Last house scan").getParent();
-			assertNotNull(label(furniture, "2"));
+			assertNotNull(label(furniture, "2 found"));
 			press(furniture);
 			house = view.sections().get(0);
-			assertNotNull(label(house, "Ornate jewellery box, Kharyrll Portal"));
-			assertNull(label(house, "Kourend Castle"));
-			Container nexus = label(house, "Your nexus").getParent();
-			assertNotNull("Only installed slots count", label(nexus, "12"));
+			assertNotNull(label(house, "Ornate jewellery box"));
+			assertNotNull(label(house, "Kharyrll Portal"));
+			assertNull(label(house, "Lumbridge"));
+			Container nexus = label(house, "Portal nexus").getParent();
+			assertNotNull("Only installed slots count", label(nexus, "12 installed"));
 			press(nexus);
 			house = view.sections().get(0);
 			JLabel names = label(house, String.join(", ", installed));
@@ -184,13 +274,34 @@ public class ConfigSectionsViewTest
 			when(plugin.nexusMenuExtras()).thenReturn(List.of());
 			house = view.sections().get(0);
 			assertNull(label(house, "Kharyrll Portal"));
-			assertNotNull(label(house, "Kourend Castle"));
+			assertNotNull(label(house, "Lumbridge"));
 			assertNull(label(house, "Grand Exchange"));
 			when(plugin.houseRescanMessage()).thenReturn("The house did not finish loading.");
-			press(label(house, "Your nexus").getParent());
+			press(label(house, "Portal nexus").getParent());
 			house = view.sections().get(0);
-			assertNull(label(house, "Kourend Castle"));
+			assertNull(label(house, "Lumbridge"));
 			assertNotNull("Scan feedback stays visible when both lists are closed", label(house, "did not finish loading"));
+		});
+	}
+
+	@Test
+	public void routeSettingsExplainWhichFurnitureChoicesWouldBeReplaced() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			ShortestPathPlugin plugin = housePlugin();
+			when(plugin.hasConfirmedHouse()).thenReturn(true);
+			ConfigSectionsView view = openedHouse(plugin);
+			assertNull(label(view.sections().get(0), "Edited"));
+			when(plugin.houseFurnitureEdits()).thenReturn(List.of("Jewellery box", "Digsite pendant"));
+			JPanel house = view.sections().get(0);
+			Container settings = label(house, "Route settings").getParent();
+			assertNotNull(label(settings, "Edited"));
+			assertNull(label(house, "Digsite pendant"));
+			press(settings);
+			house = view.sections().get(0);
+			assertNotNull(label(house, "Jewellery box, Digsite pendant"));
+			assertNotNull(label(house, "Rescanning replaces"));
 		});
 	}
 
@@ -371,10 +482,10 @@ public class ConfigSectionsViewTest
 			panel.onActivate();
 			assertNotNull(label(panel, "Player-owned house"));
 			press(label(panel, "Player-owned house").getParent());
-			assertNotNull(button(panel, "Rescan my house"));
+			assertNotNull(button(panel, "Scan my house"));
 			panel.onDeactivate();
 			panel.onActivate();
-			assertNull(button(panel, "Rescan my house"));
+			assertNull(button(panel, "Scan my house"));
 			press(label(panel, "Travel options").getParent());
 			assertNull(label(panel, "Player-owned house"));
 			ShortestPathPanel restarted = new ShortestPathPanel(plugin);

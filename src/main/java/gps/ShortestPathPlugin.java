@@ -89,7 +89,7 @@ public class ShortestPathPlugin extends Plugin {
     // Smart house furniture detection (see PohDetectionService); constructed at startup, before the panel.
     private PohDetectionService pohDetection;
     private PohFurnitureSettings houseFurniture;
-    private volatile List<String> nexusDestinations;
+    private volatile PohNexus nexus;
     private volatile List<String> nexusMenuExtras = List.of();
 
     // The persisted choices (exclusions, mode, history, favourites; see ChoiceStore). Suppliers:
@@ -1104,8 +1104,8 @@ public class ShortestPathPlugin extends Plugin {
      */
     private void applyPohPortalScan(boolean changed) {
         if (pathfinderConfig == null || pohDetection == null) return;
-        nexusDestinations = pohDetection.hasNexus() && client.getGameState() == GameState.LOGGED_IN ? PohNexus.destinations(client) : null;
-        nexusMenuExtras = nexusDestinations != null && PohNexus.menuOpen(client) && !PohNexus.differentOpenMenu(client)
+        nexus = pohDetection.hasNexus() && client.getGameState() == GameState.LOGGED_IN ? new PohNexus(client) : null;
+        nexusMenuExtras = nexus != null && PohNexus.menuOpen(client) && !PohNexus.differentOpenMenu(client)
             ? PohNexus.visibleEntries(client, InterfaceID.TelenexusTeleport.EXTRAS) : List.of();
         pathfinderConfig.setPohPortalScan(pohDetection.isConfirmed() ? pohDetection.builtPortals() : null, pohDetection.hasNexus());
         if (changed) {
@@ -1126,7 +1126,29 @@ public class ShortestPathPlugin extends Plugin {
 
     public boolean isPohRescanPending() { return pohDetection != null && pohDetection.isRescanPending(); }
 
-    List<String> nexusDestinations() { return nexusDestinations; }
+    List<String> nexusDestinations() {
+        PohNexus current = nexus;
+        return current == null ? null : current.destinations;
+    }
+
+    String nexusShortcut() {
+        PohNexus current = nexus;
+        return current == null ? null : current.shortcut;
+    }
+
+    List<String> houseFurnitureEdits() {
+        List<String> edits = new ArrayList<>();
+        var saved = hasConfirmedHouse() ? pohDetection().detected() : null;
+        if (saved != null) saved.forEachSetting((key, value) -> {
+            if (!value.equals(configValue(key, value.getClass()))) edits.add(configItem(key).name());
+        });
+        else if (configManager != null) {
+            for (String key : configManager.getRSProfileConfigurationKeys(CONFIG_GROUP, configManager.getRSProfileKey(), ""))
+                if (PohFurnitureSettings.contains(key)) edits.add(configItem(key).name());
+            Collections.sort(edits);
+        }
+        return edits;
+    }
 
     List<String> nexusMenuExtras() { return nexusMenuExtras; }
 

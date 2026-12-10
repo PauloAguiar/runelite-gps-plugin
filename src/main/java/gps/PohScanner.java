@@ -6,7 +6,7 @@ import gps.transport.Transport;
 import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
-import net.runelite.api.gameval.*;
+import static net.runelite.api.gameval.ObjectID.*;
 
 /**
  * Maps the furniture object ids seen in a scanned player-owned house to the config declarations
@@ -33,6 +33,14 @@ public final class PohScanner {
 
         boolean any() {
             return fairyRing || spiritTree || obelisk || jewelleryBox != JewelleryBoxTier.NONE || !portals.isEmpty() || nexus || !mounts.isEmpty();
+        }
+
+        void forEachSetting(PohDetectionService.Declarations declarations) {
+            declarations.set("usePohFairyRing", fairyRing);
+            declarations.set("usePohSpiritTree", spiritTree);
+            declarations.set("usePohObelisk", obelisk);
+            declarations.set("pohJewelleryBoxTier", jewelleryBox);
+            for (PohMount mount : PohMount.values()) declarations.set(mount.key, mounts.contains(mount));
         }
 
         /** A passive visit supplies positive evidence only. A requested rescan replaces the whole snapshot. */
@@ -93,14 +101,14 @@ public final class PohScanner {
     }
 
     private static final Set<Integer> SPIRIT_TREES = Set.of(
-        ObjectID.POH_SPIRIT_TREE, ObjectID.XMAS20_POH_SPIRIT_TREE, ObjectID.LEAGUE_5_POH_SPIRIT_TREE);
+        POH_SPIRIT_TREE, XMAS20_POH_SPIRIT_TREE, LEAGUE_5_POH_SPIRIT_TREE);
     private static final Set<Integer> COMBINED_TREES = Set.of(
-        ObjectID.POH_SPIRIT_RING, ObjectID.XMAS20_POH_SPIRIT_RING, ObjectID.LEAGUE_5_POH_SPIRIT_RING);
+        POH_SPIRIT_RING, XMAS20_POH_SPIRIT_RING, LEAGUE_5_POH_SPIRIT_RING);
     private static final Set<Integer> NEXUS_IDS = Set.of(
-        ObjectID.POH_NEXUS_PORTAL_1, ObjectID.POH_NEXUS_PORTAL_2, ObjectID.POH_NEXUS_PORTAL_3, ObjectID.POH_NEXUS_PORTAL_LEAGUE_5);
+        POH_NEXUS_PORTAL_1, POH_NEXUS_PORTAL_2, POH_NEXUS_PORTAL_3, POH_NEXUS_PORTAL_LEAGUE_5);
     private static final Set<Integer> OTHER_FURNITURE = Set.of(
-        ObjectID.POH_FAIRY_RING, ObjectID.POH_WILDERNESS_OBELISK,
-        ObjectID.POH_JEWELLERY_BOX_1, ObjectID.POH_JEWELLERY_BOX_2, ObjectID.POH_JEWELLERY_BOX_3);
+        POH_FAIRY_RING, POH_WILDERNESS_OBELISK,
+        POH_JEWELLERY_BOX_1, POH_JEWELLERY_BOX_2, POH_JEWELLERY_BOX_3);
 
     /** The physical variants that perform a virtual house departure in the player's actual layout. */
     static IntPredicate exitObjects(Transport exit, int target, Map<Integer, String> portals) {
@@ -111,7 +119,7 @@ public final class PohScanner {
             case SPIRIT_TREE:
                 return id -> SPIRIT_TREES.contains(id) || COMBINED_TREES.contains(id);
             case FAIRY_RING:
-                return id -> id == ObjectID.POH_FAIRY_RING || COMBINED_TREES.contains(id);
+                return id -> id == POH_FAIRY_RING || COMBINED_TREES.contains(id);
             case TELEPORTATION_BOX:
                 PohMount mount = PohMount.fromObject(exit.getObjectInfo());
                 if (mount != null) return mount::matches;
@@ -139,14 +147,12 @@ public final class PohScanner {
         portals.retainAll(portalIds);
         boolean nexus = !Collections.disjoint(objectIds, NEXUS_IDS);
         boolean combinedTree = !Collections.disjoint(objectIds, COMBINED_TREES);
-        boolean fairyRing = combinedTree || objectIds.contains(ObjectID.POH_FAIRY_RING);
+        boolean fairyRing = combinedTree || objectIds.contains(POH_FAIRY_RING);
         boolean spiritTree = combinedTree || !Collections.disjoint(objectIds, SPIRIT_TREES);
-        boolean obelisk = objectIds.contains(ObjectID.POH_WILDERNESS_OBELISK);
+        boolean obelisk = objectIds.contains(POH_WILDERNESS_OBELISK);
         // Tiers are cumulative (each includes the ones below); pick the highest built.
         JewelleryBoxTier box = JewelleryBoxTier.NONE;
-        if (objectIds.contains(ObjectID.POH_JEWELLERY_BOX_3)) box = JewelleryBoxTier.ORNATE;
-        else if (objectIds.contains(ObjectID.POH_JEWELLERY_BOX_2)) box = JewelleryBoxTier.FANCY;
-        else if (objectIds.contains(ObjectID.POH_JEWELLERY_BOX_1)) box = JewelleryBoxTier.BASIC;
+        for (var tier : JewelleryBoxTier.values()) if (objectIds.contains(tier.getSceneId())) box = tier;
         Set<PohMount> mounts = EnumSet.noneOf(PohMount.class);
         for (PohMount mount : PohMount.values()) if (mount.seenIn(objectIds)) mounts.add(mount);
         return new Detected(fairyRing, spiritTree, obelisk, box, portals, nexus, mounts);

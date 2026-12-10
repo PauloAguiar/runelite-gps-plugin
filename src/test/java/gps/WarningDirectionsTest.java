@@ -63,11 +63,14 @@ public class WarningDirectionsTest
 			when(plugin.inHouseScene()).thenReturn(true);
 			view.show(List.of(), false, false);
 			verify(plugin, never()).rescanPoh();
-			button(view, "Rescan my house").doClick(0);
+			button(view, "Scan my house").doClick(0);
 			verify(plugin).rescanPoh();
 			when(plugin.isPohScanned()).thenReturn(true);
 			view.show(List.of(), false, false);
-			assertNull(button(view, "Rescan my house"));
+			assertNotNull("A passive visit still needs an explicit house scan", button(view, "Scan my house"));
+			when(plugin.hasConfirmedHouse()).thenReturn(true);
+			view.show(List.of(), false, false);
+			assertNull(button(view, "Scan my house"));
 		});
 	}
 

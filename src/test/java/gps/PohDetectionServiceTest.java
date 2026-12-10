@@ -3,6 +3,8 @@ package gps;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.runelite.api.gameval.InterfaceID;
@@ -17,6 +19,9 @@ import org.mockito.junit.MockitoJUnitRunner;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -137,6 +142,47 @@ public class PohDetectionServiceTest
 	{
 		return new PohDetectionService(() -> scene, () -> building, () -> smartDetect, declarations,
 			configManager, GROUP, changes::incrementAndGet, () -> portalNames);
+	}
+
+	@Test
+	public void panelReportsExplicitChoicesBeforeScanningAndDifferencesAfterwards() throws ReflectiveOperationException
+	{
+		PohDetectionService service = service();
+		when(configManager.getRSProfileConfiguration(GROUP, PohDetectionService.CONFIG_KEY_POH_FURNITURE))
+			.thenReturn("BASIC,fairyRing,nexus,confirmed", "BASIC,fairyRing,nexus");
+		Map<String, Object> choices = new HashMap<>();
+		choices.put("pohJewelleryBoxTier", JewelleryBoxTier.BASIC);
+		choices.put("usePohFairyRing", true);
+		ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+		var configField = ShortestPathPlugin.class.getDeclaredField("configManager");
+		configField.setAccessible(true);
+		configField.set(plugin, configManager);
+		when(configManager.getRSProfileKey()).thenReturn("rsprofile.test");
+		when(plugin.houseFurnitureEdits()).thenCallRealMethod();
+		when(plugin.hasConfirmedHouse()).thenAnswer(call -> service.isConfirmed());
+		when(plugin.pohDetection()).thenReturn(service);
+		when(plugin.configValue(anyString(), any())).thenAnswer(call -> choices.getOrDefault(call.getArgument(0), false));
+		when(plugin.configItem(anyString())).thenAnswer(call -> TestConfigKeys.item(call.getArgument(0)));
+		assertTrue(plugin.houseFurnitureEdits().isEmpty());
+		when(configManager.getRSProfileConfigurationKeys(GROUP, "rsprofile.test", ""))
+			.thenReturn(List.of("pohMountXerics", "bankSnapshot", "usePohMountedItems"));
+		assertEquals(List.of("Xeric's talisman"), plugin.houseFurnitureEdits());
+		service.restore();
+		assertTrue(plugin.houseFurnitureEdits().isEmpty());
+		choices.put("usePohMountedItems", false);
+		choices.put("useTeleportationPortalsPoh", false);
+		assertTrue(plugin.houseFurnitureEdits().isEmpty());
+		choices.put("usePohFairyRing", false);
+		choices.put("pohJewelleryBoxTier", JewelleryBoxTier.ORNATE);
+		choices.put("pohMountXerics", true);
+		assertEquals(List.of("Fairy ring", "Jewellery box", "Xeric's talisman"), plugin.houseFurnitureEdits());
+		choices.put("usePohFairyRing", true);
+		assertEquals(List.of("Jewellery box", "Xeric's talisman"), plugin.houseFurnitureEdits());
+		service.reset();
+		service.restore();
+		assertEquals("Preview observations do not override explicit keys", List.of("Xeric's talisman"), plugin.houseFurnitureEdits());
+		when(configManager.getRSProfileKey()).thenReturn(null);
+		assertTrue("A logged out player has no character edits", plugin.houseFurnitureEdits().isEmpty());
 	}
 
 	@Test

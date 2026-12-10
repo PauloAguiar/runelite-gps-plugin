@@ -2,18 +2,14 @@ package gps;
 
 import java.util.EnumSet;
 import java.util.Set;
+import lombok.RequiredArgsConstructor;
 import net.runelite.client.config.ConfigManager;
 
 /** Built furniture belongs to a character. Manual mode can use earlier RuneLite profile choices. Auto-detect waits for character evidence. */
-public final class PohFurnitureSettings implements PohDetectionService.Declarations {
+@RequiredArgsConstructor public final class PohFurnitureSettings implements PohDetectionService.Declarations {
     private static final Set<String> FEATURES = Set.of("usePohFairyRing", "usePohSpiritTree", "usePohObelisk", "pohJewelleryBoxTier");
     private final ShortestPathConfig config;
     private final ConfigManager profiles;
-
-    public PohFurnitureSettings(ShortestPathConfig config, ConfigManager profiles) {
-        this.config = config;
-        this.profiles = profiles;
-    }
 
     static boolean contains(String key) {
         if (FEATURES.contains(key)) return true;

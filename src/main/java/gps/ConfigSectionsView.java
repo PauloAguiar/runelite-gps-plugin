@@ -11,8 +11,8 @@ import net.runelite.client.config.*;
 import net.runelite.client.ui.*;
 import net.runelite.client.util.*;
 
-import static gps.PanelWidgets.sectionShell;
-import static gps.PanelWidgets.wrappedLabel;
+import static gps.PanelWidgets.*;
+import static net.runelite.client.ui.ColorScheme.*;
 
 /**
  * The "Travel options" configuration sections (panel series P2, out of the panel class): the
@@ -36,6 +36,8 @@ import static gps.PanelWidgets.wrappedLabel;
     private boolean pohExpanded;
     private boolean furnitureExpanded;
     private boolean nexusExpanded;
+    private boolean houseSettingsExpanded;
+    private boolean mountsExpanded;
     private boolean wildernessExpanded;
     private boolean walkingExpanded;
     private boolean bankExpanded;
@@ -44,7 +46,7 @@ import static gps.PanelWidgets.wrappedLabel;
     private boolean spiritTreeExpanded;
 
     void collapse() {
-        pohExpanded = furnitureExpanded = nexusExpanded = false;
+        pohExpanded = furnitureExpanded = nexusExpanded = houseSettingsExpanded = mountsExpanded = false;
         wildernessExpanded = walkingExpanded = bankExpanded = false;
         balloonExpanded = sailingExpanded = spiritTreeExpanded = false;
     }
@@ -69,8 +71,8 @@ import static gps.PanelWidgets.wrappedLabel;
     }
 
     static Color biasColor(int seconds) {
-        if (seconds == 0) return ColorScheme.LIGHT_GRAY_COLOR;
-        return seconds > 0 ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.PROGRESS_INPROGRESS_COLOR;
+        if (seconds == 0) return LIGHT_GRAY_COLOR;
+        return seconds > 0 ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR;
     }
 
     /** The balloon section's chip: off, on, or "low logs" when an unlocked route's storage is low. */
@@ -95,7 +97,7 @@ import static gps.PanelWidgets.wrappedLabel;
 
     private JPanel logStacks(List<String> types) {
         var grid = new JPanel(new GridLayout(0, 3, 2, 2));
-        grid.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        grid.setBackground(DARKER_GRAY_COLOR);
         grid.setAlignmentX(Component.LEFT_ALIGNMENT);
         grid.setBorder(new EmptyBorder(0, 14, 2, 0));
         int[] counts = plugin.getBalloonStoredCounts();
@@ -109,90 +111,105 @@ import static gps.PanelWidgets.wrappedLabel;
         return sectionShell(title, tooltip, expanded, toggle, stateText, stateColor, false, refresh);
     }
 
-    /**
-     * The player-owned-house declarations: which POH teleport features GPS should assume exist.
-     * Unlike the catalog's include/exclude (what the user WANTS used), these describe what is BUILT
-     * in the house, facts GPS cannot detect from outside the house, so the player states them once.
-     */
+    /** House scan and nexus at a glance; editable route choices live in the settings disclosure. */
     private JPanel poh() {
-        boolean pohOn = plugin.getGpsConfig().usePoh();
-        JPanel section = shell("Player-owned house", "Declare which teleport features are built in your house so routes can use them",
-            pohExpanded, () -> pohExpanded = !pohExpanded,
-            pohOn ? "on" : "off",
-            pohOn ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.LIGHT_GRAY_COLOR);
+        boolean enabled = plugin.getGpsConfig().usePoh();
+        JPanel section = shell("Player-owned house", "Your house and the teleports GPS can use",
+            pohExpanded, () -> pohExpanded = !pohExpanded, enabled ? "on" : "off",
+            enabled ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR);
         if (!pohExpanded) return section;
 
         JPanel body = body();
-
-        // What GPS detected on its own: the house location (varbit), a confidence hint that the
-        // location-gated entries/exits will resolve correctly.
-        String house = plugin.getHouseLocationName();
-        body.add(statusLabel(house != null ? "Your house: " + house : "No house detected (log in, or you don't own one)",
-            house != null ? ColorScheme.LIGHT_GRAY_COLOR : ColorScheme.MEDIUM_GRAY_COLOR));
-
-        body.add(iconRow("house_portal", 0, toggle("usePoh", 0, true)));
+        String location = plugin.getHouseLocationName();
+        body.add(iconRow("house_portal", 0, new JLabel(location == null ? "House location unknown" : location)));
+        body.add(toggle("usePoh", 0, true));
 
         boolean confirmed = plugin.hasConfirmedHouse();
-        if (!confirmed) body.add(iconRow("house_portal", 18, toggle("pohSmartDetect", 0, true)));
         boolean pending = plugin.isPohRescanPending();
-        JButton rescan = new JButton(pending ? "Rescanning house…" : "Rescan my house");
-        rescan.setEnabled(!pending);
-        rescan.setToolTipText("<html>Stand by the exit portal in your own house with building mode off.<br>Rescanning replaces your manual furniture choices.</html>");
-        rescan.addActionListener(e -> plugin.rescanPoh());
-        body.add(iconRow("house_portal", 18, rescan));
+        String action = pending ? "Scanning house..." : confirmed ? "Rescan my house" : "Scan my house";
+        var scan = subtleButton(new JButton(action, pending ? RouteIcons.BANNER_BUSY : RouteIcons.CTRL_REFRESH));
+        scan.setEnabled(!pending);
+        scan.setToolTipText("<html>Stand by your exit portal with building mode off.<br>A scan replaces manual furniture choices.</html>");
+        scan.addActionListener(e -> plugin.rescanPoh());
+        body.add(fullWidth(scan));
+        body.add(Box.createVerticalStrut(3));
         String message = plugin.houseRescanMessage();
-        if (message != null) body.add(houseDetail(message));
-        else if (!pending) body.add(houseDetail(confirmed ? "Rescans replace manual choices." : "Stand by your exit with building mode off."));
-        if (plugin.isPohScanned())
-            body.add(houseList(confirmed ? "Last house scan" : "Seen on visits", "Teleport furniture found by GPS",
-                plugin.getDetectedPohFurniture(), "No teleport furniture found.", furnitureExpanded, () -> furnitureExpanded = !furnitureExpanded));
+        if (message != null) body.add(houseDetail(escapeHtml(message)));
+        else if (!confirmed && !pending)
+            body.add(houseDetail("House not scanned yet.<br>Stand by your exit portal with building mode off."));
 
-        List<String> nexus = plugin.nexusDestinations();
-        if (nexus != null) {
-            JPanel list = houseList("Your nexus", "Open the nexus Teleport Menu to refresh its destinations.",
-                nexus, "No destinations installed.", nexusExpanded, () -> nexusExpanded = !nexusExpanded);
-            List<String> extras = plugin.nexusMenuExtras();
-            if (nexusExpanded && !extras.isEmpty()) list.add(houseDetail("Also in the open menu<br>"
-                + PanelWidgets.escapeHtml(String.join(", ", extras))));
-            body.add(list);
+        if (plugin.isPohScanned()) {
+            List<String> furniture = plugin.getDetectedPohFurniture();
+            JPanel found = shell(confirmed ? "Last house scan" : "Seen on visits", "Teleport furniture seen in the house",
+                furnitureExpanded, () -> furnitureExpanded = !furnitureExpanded, furniture.size() + " found", LIGHT_GRAY_COLOR);
+            if (furnitureExpanded) found.add(houseDetail(listText(furniture, "No teleport furniture found.")));
+            body.add(found);
         }
-
-        ConfigItem tier = item("pohJewelleryBoxTier");
-        var tierInner = new JPanel(new BorderLayout(5, 0));
-        tierInner.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        var tierLabel = new JLabel(tier.name() + ":");
-        tierLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-        tierInner.add(tierLabel, BorderLayout.WEST);
-        var tierBox = new JComboBox<JewelleryBoxTier>(JewelleryBoxTier.values());
-        tierBox.setSelectedItem(plugin.configValue("pohJewelleryBoxTier", JewelleryBoxTier.class));
-        tierBox.setEnabled(pohOn);
-        tierBox.setToolTipText(tooltip(tier));
-        tierBox.addActionListener(e -> plugin.setPanelConfig("pohJewelleryBoxTier", tierBox.getSelectedItem()));
-        tierInner.add(tierBox, BorderLayout.CENTER);
-        body.add(iconRow("jewellery_box", 18, tierInner));
-
-        body.add(iconRow("portal_chamber", 18, toggle("useTeleportationPortalsPoh", 0, pohOn)));
-        body.add(iconRow("mounted_glory", 18, toggle("usePohMountedItems", 0, pohOn)));
-        boolean mountsOn = pohOn && plugin.getGpsConfig().usePohMountedItems();
-        for (PohMount mount : PohMount.values()) body.add(toggle(mount.key, 36, mountsOn));
-        body.add(iconRow("fairy_ring", 18, toggle("usePohFairyRing", 0, pohOn)));
-        body.add(iconRow("spirit_tree", 18, toggle("usePohSpiritTree", 0, pohOn)));
-        body.add(iconRow("obelisk", 18, toggle("usePohObelisk", 0, pohOn)));
-
+        List<String> destinations = plugin.nexusDestinations();
+        if (destinations != null) {
+            JPanel nexus = shell("Portal nexus", "Installed destinations in game order", nexusExpanded,
+                () -> nexusExpanded = !nexusExpanded, destinations.size() + " installed", LIGHT_GRAY_COLOR);
+            String shortcut = plugin.nexusShortcut();
+            if (shortcut != null) nexus.add(houseDetail("One-click: " + escapeHtml(shortcut)));
+            if (nexusExpanded) {
+                nexus.add(houseDetail(listText(destinations, "No destinations installed.")));
+                List<String> extras = plugin.nexusMenuExtras();
+                if (!extras.isEmpty()) nexus.add(houseDetail("Also in the open menu<br>" + listText(extras, "")));
+            }
+            body.add(nexus);
+        }
+        body.add(houseSettings(enabled, confirmed));
         section.add(body);
         return section;
     }
 
-    private JPanel houseList(String title, String tooltip, List<String> names, String empty, boolean expanded, Runnable toggle) {
-        JPanel list = shell(title, tooltip, expanded, toggle, Integer.toString(names.size()), ColorScheme.LIGHT_GRAY_COLOR);
-        if (expanded) list.add(houseDetail(names.isEmpty() ? empty : PanelWidgets.escapeHtml(String.join(", ", names))));
-        return list;
+    private static String listText(List<String> names, String empty) {
+        return names.isEmpty() ? empty : escapeHtml(String.join(", ", names));
+    }
+
+    private JPanel houseSettings(boolean enabled, boolean confirmed) {
+        List<String> edits = plugin.houseFurnitureEdits();
+        JPanel settings = shell("Route settings", "Choose which house teleports GPS can use", houseSettingsExpanded,
+            () -> houseSettingsExpanded = !houseSettingsExpanded, edits.isEmpty() ? "" : "Edited", BRAND_ORANGE);
+        if (!houseSettingsExpanded) return settings;
+        if (!edits.isEmpty()) settings.add(houseDetail("Edited: " + listText(edits, "") + ". Rescanning replaces these choices."));
+        else settings.add(houseDetail("A house scan replaces manual furniture choices."));
+        if (!confirmed) settings.add(toggle("pohSmartDetect", 0, true));
+        settings.add(toggle("useTeleportationPortalsPoh", 0, enabled));
+        settings.add(toggle("usePohFairyRing", 0, enabled));
+        settings.add(toggle("usePohSpiritTree", 0, enabled));
+        settings.add(toggle("usePohObelisk", 0, enabled));
+
+        ConfigItem tier = item("pohJewelleryBoxTier");
+        var tierBox = new JComboBox<>(JewelleryBoxTier.values());
+        var tierLabel = new JLabel(tier.name());
+        tierLabel.setLabelFor(tierBox);
+        tierLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        settings.add(tierLabel);
+        tierBox.setSelectedItem(plugin.configValue(tier.keyName(), JewelleryBoxTier.class));
+        tierBox.setEnabled(enabled);
+        tierBox.setToolTipText(tooltip(tier));
+        tierBox.addActionListener(e -> plugin.setPanelConfig(tier.keyName(), tierBox.getSelectedItem()));
+        settings.add(fullWidth(tierBox));
+
+        int count = 0;
+        for (PohMount mount : PohMount.values())
+            if (Boolean.TRUE.equals(plugin.configValue(mount.key, Boolean.class))) count++;
+        JPanel mounts = shell("Mounted teleports", "Mounted items selected for this house", mountsExpanded,
+            () -> mountsExpanded = !mountsExpanded, count + " of " + PohMount.values().length, LIGHT_GRAY_COLOR);
+        if (mountsExpanded) {
+            mounts.add(toggle("usePohMountedItems", 0, enabled));
+            boolean allowed = enabled && plugin.getGpsConfig().usePohMountedItems();
+            for (PohMount mount : PohMount.values()) mounts.add(toggle(mount.key, 12, allowed));
+        }
+        settings.add(mounts);
+        return settings;
     }
 
     private static JPanel houseDetail(String html) {
-        JPanel row = PanelWidgets.noteRow(html, null);
+        JPanel row = noteRow(html, null);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setBorder(new EmptyBorder(2, 18, 2, 0));
+        row.setBorder(new EmptyBorder(2, 4, 2, 0));
         return row;
     }
 
@@ -202,12 +219,12 @@ import static gps.PanelWidgets.wrappedLabel;
         JPanel section = shell("Wilderness", "Choose whether routes may cross the wilderness",
             wildernessExpanded, () -> wildernessExpanded = !wildernessExpanded,
             avoid ? "avoided" : "allowed",
-            avoid ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.PROGRESS_INPROGRESS_COLOR);
+            avoid ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR);
         if (!wildernessExpanded) return section;
 
         JPanel body = body();
         body.add(toggle("avoidWilderness", 0, true));
-        body.add(note("Routes still enter the wilderness when the destination itself is inside it.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("Routes still enter the wilderness when the destination itself is inside it.", MEDIUM_GRAY_COLOR));
         section.add(body);
         return section;
     }
@@ -227,11 +244,11 @@ import static gps.PanelWidgets.wrappedLabel;
         body.add(statusLabel(bias == 0 ? "No walking preference." : (bias > 0
                     ? "Rank walking as if " + bias + "s faster."
                     : "Rank walking as if " + (-bias) + "s slower."),
-            ColorScheme.LIGHT_GRAY_COLOR));
+            LIGHT_GRAY_COLOR));
         body.add(biasSpinner("Prefer walking by (s):",
             "Positive favors walking. Negative favors other travel methods.",
             bias, plugin::setWalkPreferenceSeconds));
-        body.add(note("In + Bank, the fastest usable route stays first.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("In + Bank, the fastest usable route stays first.", MEDIUM_GRAY_COLOR));
         section.add(body);
         return section;
     }
@@ -256,12 +273,12 @@ import static gps.PanelWidgets.wrappedLabel;
         // stale if the bank changed on another client since it was saved.
         if (plugin.isBankContentsKnown()) {
             String state = plugin.isBankRestored() ? "last saved bank" : "seen this session";
-            body.add(statusLabel("Bank contents: " + state, ColorScheme.LIGHT_GRAY_COLOR));
+            body.add(statusLabel("Bank contents: " + state, LIGHT_GRAY_COLOR));
         }
-        else body.add(statusLabel("Bank contents: unknown, open your bank once", ColorScheme.MEDIUM_GRAY_COLOR));
+        else body.add(statusLabel("Bank contents: unknown, open your bank once", MEDIUM_GRAY_COLOR));
 
         body.add(toggle("rememberBank", 0, true));
-        body.add(note("Opening your bank refreshes the saved items. Turning this off deletes them.", ColorScheme.MEDIUM_GRAY_COLOR));
+        body.add(note("Opening your bank refreshes the saved items. Turning this off deletes them.", MEDIUM_GRAY_COLOR));
 
         // Ranking bias for via-bank routes: finer control than the method tiers, and separate
         // from the withdrawal time already counted inside those routes' ETAs.
@@ -284,8 +301,8 @@ import static gps.PanelWidgets.wrappedLabel;
         boolean smart = config.balloonSmartMode();
         List<String> lowTypes = plugin.getBalloonLowLogTypes();
 
-        Color stateColor = !balloonsOn ? ColorScheme.LIGHT_GRAY_COLOR
-            : (lowTypes.isEmpty() ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.PROGRESS_INPROGRESS_COLOR);
+        Color stateColor = !balloonsOn ? LIGHT_GRAY_COLOR
+            : (lowTypes.isEmpty() ? PROGRESS_COMPLETE_COLOR : PROGRESS_INPROGRESS_COLOR);
         JPanel section = shell("Hot air balloons", "Balloon travel and smart tracking of the stations' Log storage",
             balloonExpanded, () -> balloonExpanded = !balloonExpanded,
             balloonState(balloonsOn, !lowTypes.isEmpty()), stateColor);
@@ -301,7 +318,7 @@ import static gps.PanelWidgets.wrappedLabel;
                 body.add(NoticesView.warning("balloon", plugin::routeToBalloon));
             }
             else {
-                body.add(note("Log storage:", ColorScheme.LIGHT_GRAY_COLOR));
+                body.add(note("Log storage:", LIGHT_GRAY_COLOR));
                 body.add(logStacks(List.of(BalloonLogStorage.TYPE_NAMES)));
             }
         }
@@ -316,7 +333,7 @@ import static gps.PanelWidgets.wrappedLabel;
         JPanel section = shell("Sailing (beta)", "Sail your own boat between mooring points and port berths",
             sailingExpanded, () -> sailingExpanded = !sailingExpanded,
             sailingOn ? "on" : "off",
-            sailingOn ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.LIGHT_GRAY_COLOR);
+            sailingOn ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR);
         if (!sailingExpanded) return section;
 
         JPanel body = body();
@@ -346,14 +363,14 @@ import static gps.PanelWidgets.wrappedLabel;
                 berthRow.setAlignmentX(Component.LEFT_ALIGNMENT);
                 String type = row.length > 2 ? row[2] : "";
                 var name = new JLabel(row[0]);
-                name.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+                name.setForeground(LIGHT_GRAY_COLOR);
                 BoatHull hull = BoatHull.fromName(type);
                 if (hull != null) name.setIcon(RouteIcons.hullIcon(hull));
                 name.setIconTextGap(6);
                 name.setToolTipText(row[0] + (type.isEmpty() ? "" : " (" + type + ")") + ", moored at " + row[1]);
                 berthRow.add(name, BorderLayout.CENTER);
                 var port = new JLabel(row[1]);
-                port.setForeground(ColorScheme.PROGRESS_COMPLETE_COLOR);
+                port.setForeground(PROGRESS_COMPLETE_COLOR);
                 port.setToolTipText(name.getToolTipText());
                 berthRow.add(port, BorderLayout.EAST);
                 body.add(berthRow);
@@ -380,7 +397,7 @@ import static gps.PanelWidgets.wrappedLabel;
         boolean synced = plugin.isSpiritTreeSynced();
         List<String> planted = smart && synced ? plugin.getAvailablePlantedSpiritTrees() : List.of();
 
-        Color stateColor = smart && !planted.isEmpty() ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.LIGHT_GRAY_COLOR;
+        Color stateColor = smart && !planted.isEmpty() ? PROGRESS_COMPLETE_COLOR : LIGHT_GRAY_COLOR;
         JPanel section = shell("Planted spirit trees",
             "Travel to the five farm patches. Your house tree is under Player-owned house.",
             spiritTreeExpanded, () -> spiritTreeExpanded = !spiritTreeExpanded,
@@ -390,15 +407,15 @@ import static gps.PanelWidgets.wrappedLabel;
         JPanel body = body();
         body.add(iconRow("spirit_tree", 0, toggle("spiritTreeSmartMode", 0, true)));
 
-        if (!smart) body.add(note("All farmable spirit trees assumed available.", ColorScheme.MEDIUM_GRAY_COLOR));
+        if (!smart) body.add(note("All farmable spirit trees assumed available.", MEDIUM_GRAY_COLOR));
         else if (!synced)
             body.add(NoticesView.warning("trees", plugin::routeToSpiritTree));
-        else if (planted.isEmpty()) body.add(note("No farm patches available in the travel menu.", ColorScheme.MEDIUM_GRAY_COLOR));
+        else if (planted.isEmpty()) body.add(note("No farm patches available in the travel menu.", MEDIUM_GRAY_COLOR));
         else {
-            body.add(note("Detected:", ColorScheme.LIGHT_GRAY_COLOR));
+            body.add(note("Detected:", LIGHT_GRAY_COLOR));
             for (var name : planted) {
                 var label = new JLabel(name);
-                label.setForeground(ColorScheme.PROGRESS_COMPLETE_COLOR);
+                label.setForeground(PROGRESS_COMPLETE_COLOR);
                 label.setFont(FontManager.getRunescapeSmallFont());
                 body.add(iconRow("spirit_tree", 18, label));
             }
@@ -412,7 +429,7 @@ import static gps.PanelWidgets.wrappedLabel;
     private static JPanel body() {
         var body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        body.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        body.setBackground(DARKER_GRAY_COLOR);
         body.setBorder(new EmptyBorder(4, 6, 6, 6));
         body.setAlignmentX(Component.LEFT_ALIGNMENT);
         return body;
@@ -459,7 +476,7 @@ import static gps.PanelWidgets.wrappedLabel;
     /** A configuration row decorated with a small icon to the left of its control. */
     private static JPanel iconRow(String pohIconName, int leftInset, JComponent control) {
         var row = new JPanel(new BorderLayout(5, 0));
-        row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        row.setBackground(DARKER_GRAY_COLOR);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         row.setBorder(new EmptyBorder(2, leftInset, 2, 0));
@@ -501,11 +518,11 @@ import static gps.PanelWidgets.wrappedLabel;
         var box = new JCheckBox("<html><body style='width:" + (LABEL_WIDTH - indent) + "px'>" + item.name() + "</body></html>",
             Boolean.TRUE.equals(plugin.configValue(key, Boolean.class)));
         if (indent > 0) box.setBorder(new EmptyBorder(2, indent, 2, 0));
-        box.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        box.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+        box.setBackground(DARKER_GRAY_COLOR);
+        box.setForeground(LIGHT_GRAY_COLOR);
         // HTML text ignores the look-and-feel's disabled dimming: mirror it by hand.
         box.addPropertyChangeListener("enabled", e -> box.setForeground(
-            box.isEnabled() ? ColorScheme.LIGHT_GRAY_COLOR : ColorScheme.MEDIUM_GRAY_COLOR));
+            box.isEnabled() ? LIGHT_GRAY_COLOR : MEDIUM_GRAY_COLOR));
         box.setToolTipText(tooltip(item));
         box.setAlignmentX(Component.LEFT_ALIGNMENT);
         box.setFocusPainted(false);
@@ -541,11 +558,11 @@ import static gps.PanelWidgets.wrappedLabel;
     private static JPanel spinnerRow(String caption, String tooltip, int value, int min, int max, int step,
         int indent, boolean enabled, IntConsumer setter) {
         var row = new JPanel(new BorderLayout(5, 0));
-        row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        row.setBackground(DARKER_GRAY_COLOR);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.setBorder(new EmptyBorder(2, indent, 2, 0));
         var label = new JLabel(caption);
-        label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+        label.setForeground(LIGHT_GRAY_COLOR);
         label.setToolTipText(tooltip);
         row.add(label, BorderLayout.CENTER);
         var spinner = new JSpinner(new SpinnerNumberModel(value, min, max, step));

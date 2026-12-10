@@ -151,7 +151,7 @@ final class NoticesView extends JPanel {
         List<String> lowLogs = plugin.getBalloonLowLogTypes();
         if (!lowLogs.isEmpty()) warnings.add(balloonLowBanner.apply(lowLogs));
         ShortestPathConfig cfg = plugin.getGpsConfig();
-        if (cfg.usePoh() && cfg.pohSmartDetect() && !plugin.isPohScanned() && plugin.getHouseLocationName() != null)
+        if (cfg.usePoh() && cfg.pohSmartDetect() && !plugin.hasConfirmedHouse() && plugin.getHouseLocationName() != null)
             warnings.add(plugin.inHouseScene() ? warning("houseHere", plugin.isPohRescanPending() ? null : plugin::rescanPoh)
                 : warning("house", plugin::routeToHousePortal));
         if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced())
