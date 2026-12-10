@@ -154,9 +154,7 @@ public class ShortestPathPlugin extends Plugin {
             configItems.put(item.key(), item.getItem());
         ConfigOverrides.declareKeys(configItems.keySet());
         cacheConfigValues();
-        boatBannerService = new BoatBannerService(client, configManager, CONFIG_GROUP, () -> {
-            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
-        });
+        boatBannerService = new BoatBannerService(client, configManager, CONFIG_GROUP, this::refreshTravelOptions);
         // (Named API constant: POH_BUILDING_MODE is 1 while building.)
         houseFurniture = new PohFurnitureSettings(config, configManager);
         pohDetection = new PohDetectionService(() -> PlayerOwnedHouse.scene(client.getTopLevelWorldView(), () -> PohNexus.differentOpenMenu(client)),
@@ -164,7 +162,7 @@ public class ShortestPathPlugin extends Plugin {
             () -> config.pohSmartDetect(), houseFurniture,
             configManager, CONFIG_GROUP, () -> {
             applyPohPortalScan(true);
-            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+            refreshTravelOptions();
         }, () -> pathfinderConfig == null ? Map.of() : pathfinderConfig.getPohPortalNames());
 
         worldMap = new WorldMapProjection(client);
@@ -176,7 +174,7 @@ public class ShortestPathPlugin extends Plugin {
         bankSnapshots = new BankSnapshotService(configManager, CONFIG_GROUP, config::rememberBank, pathfinderConfig);
         spiritTrees = new SpiritTreeSync(client, clientThread, configManager, CONFIG_GROUP, pathfinderConfig, () -> {
             // The panel's Spirit trees section shows the detected planted trees / sync state.
-            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+            refreshTravelOptions();
             if (hasPathTargets()) {
                 // Spirit-tree availability just became known: refresh the live config and
                 // regenerate so the displayed route can use (or drop) spirit trees accordingly.
@@ -477,7 +475,7 @@ public class ShortestPathPlugin extends Plugin {
             pohDetection.reset();
             if (client.getGameState() == GameState.LOGGED_IN) pohDetection.restore();
             applyPohPortalScan(client.getGameState() == GameState.LOGGED_IN);
-            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+            refreshTravelOptions();
         });
     }
 
@@ -503,7 +501,7 @@ public class ShortestPathPlugin extends Plugin {
         seaObstacles.onTick();
         runPendingTasks();
         routes.maybeAutoCompute();
-        panelVarbits.onTick(client);
+        if (panelVarbits.onTick(client)) refreshTravelOptions();
         Player localPlayer = client.getLocalPlayer();
         if (localPlayer == null) return;
         pohDetection.onTick();
@@ -606,7 +604,7 @@ public class ShortestPathPlugin extends Plugin {
         fairyRingLog.widgetClosed(event.getGroupId());
         if (event.getGroupId() == InterfaceID.TELENEXUS_TELEPORT && !nexusMenuExtras.isEmpty()) {
             nexusMenuExtras = List.of();
-            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+            refreshTravelOptions();
         }
         // Bank closed: one regeneration per bank session, so items withdrawn or deposited are
         // reflected in the method availability (and the catalog counts) — recomputing on every
@@ -659,7 +657,7 @@ public class ShortestPathPlugin extends Plugin {
         applyPohPortalScan(false);
         boatBannerService.restore();
         // The panel's sections label their sync state — reflect what was just restored.
-        if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+        refreshTravelOptions();
     }
 
     @Subscribe public void onPostClientTick(PostClientTick event) {
@@ -808,6 +806,37 @@ public class ShortestPathPlugin extends Plugin {
     /** Runs one nearest-X option (see DestinationController.goToNearest). */
     public void goToNearest(Destinations.NearestOption option) { destination.goToNearest(option); }
 
+    static Set<Integer> warningStops(Transport[] rows, TransportType type, String label) {
+        Set<Integer> stops = new HashSet<>();
+        for (var row : rows) {
+            if (row.getType() == type && (label == null || label.equals(row.getDisplayInfo()))
+                && row.getDestination() != Transport.UNDEFINED_DESTINATION && row.getDestination() != Transport.LOCATION_PERMUTATION)
+                stops.add(row.getDestination());
+        }
+        return stops;
+    }
+
+    void routeToBalloon() {
+        destination.visitStop(warningStops(pathfinderConfig.getAllTransports(), TransportType.HOT_AIR_BALLOON, null), "balloon station", false);
+    }
+
+    void routeToSpiritTree() {
+        destination.visitStop(warningStops(pathfinderConfig.getAllTransports(), TransportType.SPIRIT_TREE, "4: Grand Exchange"),
+            "Grand Exchange spirit tree", false);
+    }
+
+    void routeToHousePortal() {
+        String name = getHouseLocationName();
+        destination.visitStop(warningStops(pathfinderConfig.getAllTransports(), TransportType.TELEPORTATION_PORTAL, "Exit house portal (" + name + ")"),
+            name + " house portal", false);
+    }
+
+    boolean inHouseScene() { return panelVarbits.inHouse(); }
+
+    private void refreshTravelOptions() {
+        if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+    }
+
     /** The panel's "Bank" and "Bank (and back)" quick buttons, and their hotkeys. */
     public void goToNearestBank(boolean roundTrip) {
         String id = roundTrip ? "bank_round_trip" : "bank";
@@ -828,7 +857,7 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     /** Whether the destination is a bank trip that will resume a replaced route (the header draws a bank). */
-    public boolean isBankDetour() { return destination.pendingResume() != null; }
+    public boolean isBankDetour() { return destination.pendingResume() != null && BankDetour.isBankSource(destination.source()); }
 
     /** Whether a bank quick button click now would add a stop (the panel badges the buttons). */
     public boolean bankClickAddsStop() { return destination.bankClickAddsStop(); }
@@ -977,7 +1006,14 @@ public class ShortestPathPlugin extends Plugin {
     }
 
     /** Applies the effective order to a freshly generated list (called from the update stream). */
-    List<RouteOption> sortByEffectiveOrder(List<RouteOption> routes) { return preferences.sorted(routes); }
+    List<RouteOption> sortByEffectiveOrder(List<RouteOption> options) {
+        List<RouteOption> sorted = preferences.sorted(options);
+        if (getRoutesMode() == AlternativeRoutesMode.OWNED_WITH_BANK) {
+            RouteOption first = RouteOption.fastestUsable(options, this::routeReachesTarget);
+            if (first != null && first != sorted.get(0)) return first.aheadOf(sorted);
+        }
+        return sorted;
+    }
 
     // The house location and balloon unlock varbits the panel shows (see PanelVarbits), cached each tick.
     private final PanelVarbits panelVarbits = new PanelVarbits();
@@ -1024,7 +1060,7 @@ public class ShortestPathPlugin extends Plugin {
     public void rescanPoh() {
         clientThread.invokeLater(() -> {
             if (pohDetection != null) pohDetection.requestRescan();
-            if (altPanel != null) SwingUtilities.invokeLater(altPanel::refreshConfigSections);
+            refreshTravelOptions();
         });
     }
 

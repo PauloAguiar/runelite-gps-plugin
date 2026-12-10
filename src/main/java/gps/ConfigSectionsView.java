@@ -12,8 +12,6 @@ import net.runelite.client.config.*;
 import net.runelite.client.ui.*;
 import net.runelite.client.util.*;
 
-import static gps.PanelWidgets.BANNER_WARN_ACCENT;
-import static gps.PanelWidgets.banner;
 import static gps.PanelWidgets.sectionShell;
 import static gps.PanelWidgets.wrappedLabel;
 
@@ -87,16 +85,13 @@ import static gps.PanelWidgets.wrappedLabel;
      * is visible even while the balloon section is collapsed. Shows the low types as item icons.
      */
     JPanel balloonLowBanner(List<String> lowTypes) {
-        JPanel warning = banner(RouteIcons.BANNER_WARNING, "Log storage low", "Restock logs at a balloon station:", BANNER_WARN_ACCENT);
         int[] counts = plugin.getBalloonStoredCounts();
         var icons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         icons.setBackground(ColorScheme.DARKER_GRAY_COLOR);
         for (int i = 0; i < BalloonLogStorage.TYPE_NAMES.length; i++) {
             if (lowTypes.contains(BalloonLogStorage.TYPE_NAMES[i])) icons.add(logIcon(i, counts[i]));
         }
-        warning.add(icons, BorderLayout.SOUTH);
-        warning.setMaximumSize(new Dimension(Integer.MAX_VALUE, warning.getPreferredSize().height));
-        return warning;
+        return NoticesView.warning("logs", plugin::routeToBalloon, icons);
     }
 
     private JPanel shell(String title, String tooltip, boolean expanded, Runnable toggle, String stateText, Color stateColor) {
@@ -302,8 +297,7 @@ import static gps.PanelWidgets.wrappedLabel;
 
         if (balloonsOn && smart) {
             if (!config.balloonStorageSynced()) {
-                body.add(warningBanner("Not synced yet: check the Log storage at a balloon station"
-                    + " once to import your stored log counts."));
+                body.add(NoticesView.warning("balloon", plugin::routeToBalloon));
             }
             else {
                 body.add(note("Log storage:", ColorScheme.LIGHT_GRAY_COLOR));
@@ -404,7 +398,7 @@ import static gps.PanelWidgets.wrappedLabel;
 
         if (!smart) body.add(note("All farmable spirit trees assumed available.", ColorScheme.MEDIUM_GRAY_COLOR));
         else if (!synced)
-            body.add(warningBanner("Not synced yet: open a spirit tree travel menu once to detect" + " your planted trees."));
+            body.add(NoticesView.warning("trees", plugin::routeToSpiritTree));
         else if (planted.isEmpty()) body.add(note("No planted spirit trees detected.", ColorScheme.MEDIUM_GRAY_COLOR));
         else {
             body.add(note("Detected:", ColorScheme.LIGHT_GRAY_COLOR));
@@ -450,21 +444,6 @@ import static gps.PanelWidgets.wrappedLabel;
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         note.setBorder(new EmptyBorder(2, 18, 2, 0));
         return note;
-    }
-
-    /**
-     * An attention note inside a section rendered as a warning banner (amber accent bar plus
-     * warning glyph), matching the panel's other banners; used for the "needs a sync" hints.
-     */
-    private static JPanel warningBanner(String text) {
-        var wrap = new JPanel(new BorderLayout());
-        wrap.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
-        wrap.setBorder(new EmptyBorder(3, 0, 1, 0));
-        JPanel warning = banner(RouteIcons.BANNER_WARNING, text, BANNER_WARN_ACCENT);
-        wrap.add(warning, BorderLayout.CENTER);
-        wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, warning.getPreferredSize().height + 4));
-        return wrap;
     }
 
     /**

@@ -1,8 +1,6 @@
 package gps;
 
 import java.awt.*;
-import java.awt.*;
-import java.awt.event.*;
 import java.util.*;
 import java.util.List;
 import java.util.function.*;
@@ -11,6 +9,7 @@ import javax.swing.border.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.client.ui.*;
 
+import static gps.transport.parser.TsvParser.resourceRows;
 import static gps.PanelWidgets.BANNER_INFO_ACCENT;
 import static gps.PanelWidgets.BANNER_OK_ACCENT;
 import static gps.PanelWidgets.BANNER_TEXT_WIDTH;
@@ -28,9 +27,41 @@ import static gps.PanelWidgets.verticallyCentered;
  * the common "routes found" case, the strip collapses entirely.
  */
 final class NoticesView extends JPanel {
+    private static final Map<String, String[]> TEXT = new HashMap<>();
+    static {
+        for (var row : resourceRows("/notice-text.tsv")) TEXT.put(row[0], row);
+    }
+
+    static JPanel warning(String key, Runnable action) {
+        return warning(key, action, null);
+    }
+
+    static JPanel warning(String key, Runnable action, JComponent details) {
+        String[] row = TEXT.get(key);
+        JPanel panel = banner(RouteIcons.BANNER_WARNING, row[1], row[2], BANNER_WARN_ACCENT);
+        if (action != null) {
+            JButton button = PanelWidgets.subtleButton(new JButton(row[3]));
+            button.addActionListener(event -> action.run());
+            var footer = new JPanel(new BorderLayout(0, 3));
+            footer.setOpaque(false);
+            if (details != null) footer.add(details, BorderLayout.NORTH);
+            footer.add(button, BorderLayout.SOUTH);
+            panel.add(footer, BorderLayout.SOUTH);
+            panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, panel.getPreferredSize().height));
+        }
+        return panel;
+    }
+
+    private static Status statusText(String key, Kind kind) {
+        String[] row = TEXT.get(key);
+        return new Status("<b>" + row[1] + "</b><br>" + row[2], kind);
+    }
+
     /** The status banner's flavour, which picks its icon and accent. */
-    enum Kind {
-        WARNING, OK, INFO
+    @RequiredArgsConstructor enum Kind {
+        WARNING(RouteIcons.BANNER_WARNING, BANNER_WARN_ACCENT), OK(RouteIcons.CHECK, BANNER_OK_ACCENT), INFO(RouteIcons.BANNER_INFO, BANNER_INFO_ACCENT);
+        final Icon icon;
+        final Color accent;
     }
 
     /** What the status banner says. */
@@ -84,22 +115,14 @@ final class NoticesView extends JPanel {
             if (!allStopShort) return null;
             // Plan step N12: the generator tells "reachable with everything, not with what you
             // have" from "no known route" (a sealed tile, or a gap in the map data).
-            return new Status(missingUnlocks ? "<b>Not reachable with what you have.</b><br>A route exists with items or unlocks you lack: "
-                    + "switch to All to see it. Showing the closest reachable point."
-                : "<b>No known route to this destination.</b><br>The spot may be sealed off, or the map may be "
-                    + "missing a connection. Showing the closest reachable point.", Kind.WARNING);
+            return statusText(missingUnlocks ? (allMode ? "lockedAll" : "locked") : "unreachable", Kind.WARNING);
         }
-        if (hasTarget) {
-            // A search ran for the current target but produced nothing: distinct from "no target set".
-            return new Status("<b>No routes found to the target.</b>"
-                + (allMode ? "" : "<br>Try a broader mode (+ Bank, or All)."), Kind.WARNING);
-        }
+        if (hasTarget) return statusText(allMode ? "noRoutesAll" : "noRoutes", Kind.WARNING);
         if (arrived)
             return new Status(arrivedImmediately ? "You're already at your destination." : "Arrived at your destination.", Kind.OK);
         // GPS has no active target. (Quest Helper draws its own line for some steps and does not
         // hand GPS a destination: set one on the map to find routes.)
-        return new Status("<b>No destination set.</b><br>Search a place or amenity above, pick a Nearest button, "
-            + "right-click a spot on the world map, or shift right-click a tile in the game.", Kind.INFO);
+        return statusText("noTarget", Kind.INFO);
     }
 
     /** Rebuilds the strip for the current routes and the plugin's state. EDT. */
@@ -111,7 +134,7 @@ final class NoticesView extends JPanel {
             plugin.getUnreachableCause() == AlternativeRoutesService.UnreachableCause.MISSING_UNLOCKS,
             hasTarget, showingArrival, arrivalImmediate,
             plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING);
-        if (status != null) add(banner(icon(status.kind), status.text, accent(status.kind)));
+        if (status != null) add(banner(status.kind.icon, status.text, status.kind.accent));
 
         // The sync hints (house, spirit trees, balloon logs) live here at the top: inside their
         // (collapsed) sections they were easy to miss.
@@ -120,40 +143,21 @@ final class NoticesView extends JPanel {
         // Path plugin" option is on; with it off, quest steps silently never arrive. Dismissable
         // (the x persists via config) for users who prefer it that way.
         if (plugin.isQuestHelperPathingOff() && !plugin.getGpsConfig().questHelperBannerDismissed()) {
-            warnings.add(withDismiss(banner(RouteIcons.BANNER_WARNING, "Quest Helper isn't routing through GPS",
-                "Turn on <b>Use Shortest Path plugin</b> in Quest Helper's settings so quest" + " steps hand their destinations to GPS.",
-                BANNER_WARN_ACCENT), "questHelperBannerDismissed"));
+            warnings.add(withDismiss(warning("quest", null), "questHelperBannerDismissed"));
         }
-        // Running the original Shortest Path plugin alongside GPS doubles the path rendering and
-        // the plugin-message integrations (both answer Quest Helper's destinations).
-        if (plugin.isShortestPathConflict()) {
-            warnings.add(banner(RouteIcons.BANNER_WARNING, "Shortest Path is also enabled",
-                "Both plugins draw paths and respond to the same integrations. GPS includes its "
-                    + "functionality: disable Shortest Path to avoid doubled rendering.",
-                BANNER_WARN_ACCENT));
-        }
-        // Method toggles no longer recalculate; flag a route list generated with different exclusions.
-        if (!calculating && hasTarget && plugin.isRouteListStale())
-            warnings.add(banner(RouteIcons.BANNER_WARNING, "Exclusions changed: press \"Refresh routes\" to apply.", BANNER_WARN_ACCENT));
+        if (plugin.isShortestPathConflict()) warnings.add(warning("conflict", null));
+        if (!calculating && hasTarget && plugin.isRouteListStale()) warnings.add(warning("refresh", plugin::recomputeAlternatives));
         // Log storage running low at the balloon stations (smart mode, synced, unlocked routes only).
         List<String> lowLogs = plugin.getBalloonLowLogTypes();
         if (!lowLogs.isEmpty()) warnings.add(balloonLowBanner.apply(lowLogs));
         ShortestPathConfig cfg = plugin.getGpsConfig();
-        if (cfg.usePoh() && cfg.pohSmartDetect() && !plugin.isPohScanned()) {
-            warnings.add(banner(RouteIcons.BANNER_WARNING, "House furniture not detected",
-                "Use Rescan my house in your own house to save its teleport furniture.",
-                BANNER_WARN_ACCENT));
-        }
-        if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced()) {
-            warnings.add(banner(RouteIcons.BANNER_WARNING, "Planted spirit trees not synced",
-                "Open a spirit tree's travel menu once to detect which trees you have planted.",
-                BANNER_WARN_ACCENT));
-        }
-        if (cfg.useHotAirBalloons() && cfg.balloonSmartMode() && !cfg.balloonStorageSynced()) {
-            warnings.add(banner(RouteIcons.BANNER_WARNING, "Balloon log storage not synced",
-                "Check the Log storage at a balloon station once so flights can be paid from it.",
-                BANNER_WARN_ACCENT));
-        }
+        if (cfg.usePoh() && cfg.pohSmartDetect() && !plugin.isPohScanned() && plugin.getHouseLocationName() != null)
+            warnings.add(plugin.inHouseScene() ? warning("houseHere", plugin.isPohRescanPending() ? null : plugin::rescanPoh)
+                : warning("house", plugin::routeToHousePortal));
+        if (cfg.useSpiritTrees() && cfg.spiritTreeSmartMode() && !plugin.isSpiritTreeSynced())
+            warnings.add(warning("trees", plugin::routeToSpiritTree));
+        if (cfg.useHotAirBalloons() && cfg.balloonSmartMode() && !cfg.balloonStorageSynced())
+            warnings.add(warning("balloon", plugin::routeToBalloon));
         if (!warnings.isEmpty()) {
             boolean hidden = cfg.hideWarningBanners();
             if (getComponentCount() > 0) add(verticalGap(4));
@@ -170,56 +174,22 @@ final class NoticesView extends JPanel {
         repaint();
     }
 
-    private static Icon icon(Kind kind) {
-        switch (kind) {
-            case OK:
-                return RouteIcons.CHECK;
-            case INFO:
-                return RouteIcons.BANNER_INFO;
-            case WARNING:
-            default:
-                return RouteIcons.BANNER_WARNING;
-        }
-    }
-
-    private static Color accent(Kind kind) {
-        switch (kind) {
-            case OK:
-                return BANNER_OK_ACCENT;
-            case INFO:
-                return BANNER_INFO_ACCENT;
-            case WARNING:
-            default:
-                return BANNER_WARN_ACCENT;
-        }
-    }
-
     /**
      * The compact row heading the warning group: a warning glyph, the count, and a chevron.
      * Clicking it hides the banners below (leaving just this row as the reminder that warnings
      * exist) or shows them again; the choice persists in config.
      */
-    private JPanel warningToggleRow(int count, boolean hidden) {
-        var row = new JPanel(new BorderLayout(6, 0));
-        row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-        row.setBorder(new EmptyBorder(3, 8, 3, 8));
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        var label = new JLabel(count + (count == 1 ? " warning" : " warnings") + (hidden ? " hidden" : ""),
-            RouteIcons.BANNER_WARNING, JLabel.LEFT);
-        label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-        label.setFont(FontManager.getRunescapeSmallFont());
-        row.add(label, BorderLayout.WEST);
-        row.add(new JLabel(hidden ? RouteIcons.CHEVRON_RIGHT : RouteIcons.CHEVRON_DOWN), BorderLayout.EAST);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
-        row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        row.setToolTipText(hidden ? "Show the warnings" : "Hide the warnings (the count stays visible)");
-        row.addMouseListener(new MouseAdapter() {
-            @Override public void mousePressed(MouseEvent e) {
-                plugin.setPanelConfig("hideWarningBanners", !hidden);
-                rerender.run();
-            }
+    private JButton warningToggleRow(int count, boolean hidden) {
+        String label = count + (count == 1 ? " warning" : " warnings") + (hidden ? " · Show" : " · Hide");
+        JButton toggle = PanelWidgets.subtleButton(new JButton(label, RouteIcons.BANNER_WARNING));
+        toggle.setHorizontalAlignment(SwingConstants.LEFT);
+        toggle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        toggle.setMaximumSize(new Dimension(Integer.MAX_VALUE, toggle.getPreferredSize().height));
+        toggle.addActionListener(e -> {
+            plugin.setPanelConfig("hideWarningBanners", !hidden);
+            rerender.run();
         });
-        return row;
+        return toggle;
     }
 
     /**
@@ -227,17 +197,11 @@ final class NoticesView extends JPanel {
      * boolean config key and the next render drops the banner for good.
      */
     private JPanel withDismiss(JPanel banner, String dismissedConfigKey) {
-        var close = new JLabel("✕");
-        close.setFont(FontManager.getRunescapeSmallFont());
-        close.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-        close.setToolTipText("Dismiss permanently");
+        var close = PanelWidgets.subtleButton(new JButton(RouteIcons.CROSS_DIM));
         close.setBorder(new EmptyBorder(0, 4, 0, 2));
-        close.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        close.addMouseListener(new MouseAdapter() {
-            @Override public void mousePressed(MouseEvent e) {
-                plugin.setPanelConfig(dismissedConfigKey, true);
-            }
-        });
+        close.setToolTipText("Dismiss permanently");
+        close.getAccessibleContext().setAccessibleName("Dismiss permanently");
+        close.addActionListener(e -> plugin.setPanelConfig(dismissedConfigKey, true));
         // The x eats ~18px of the CENTER label's fixed HTML width: renarrow the text or its last
         // word clips under the button (screenshot report: 'plugin' became 'plu').
         for (var comp : banner.getComponents()) {

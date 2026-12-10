@@ -80,7 +80,9 @@ public class AllBankRecommendationTest
 		assertTrue("the carry-it-first planning alternative remains below", page.stream().skip(1)
 			.anyMatch(route -> uses(route, "Varrock tablet") && !route.isViaBank() && route.getTotalCost() == 13));
 		assertTrue(uses(routes(GE_BANK, OWNED_INVENTORY).get(0), "Portal Nexus: Varrock"));
-		assertEquals(first.getTotalCost(), routes(GE_BANK, OWNED_WITH_BANK).get(0).getTotalCost());
+		List<RouteOption> owned = routes(GE_BANK, OWNED_WITH_BANK);
+		assertSameRecommendation(first, owned);
+		assertTrue(owned.stream().noneMatch(route -> uses(route, "Varrock tablet") && !route.isViaBank()));
 	}
 
 	@Test
@@ -92,6 +94,7 @@ public class AllBankRecommendationTest
 		assertFalse(first.isViaBank());
 		assertTrue(uses(first, "Portal Nexus: Varrock"));
 		assertEquals(17, first.getTotalCost());
+		assertSameRecommendation(first, routes(GE_TREE, OWNED_WITH_BANK));
 	}
 
 	@Test
@@ -103,6 +106,7 @@ public class AllBankRecommendationTest
 		assertTrue(uses(first, "Varrock tablet"));
 		assertFalse(first.isViaBank());
 		assertEquals(13, first.getTotalCost());
+		assertSameRecommendation(first, routes(GE_BANK, OWNED_WITH_BANK));
 	}
 
 	@Test
@@ -125,6 +129,15 @@ public class AllBankRecommendationTest
 		assertEquals(42, first.getTotalCost());
 		assertFalse(first.isViaBank());
 		assertTrue(uses(first, "Portal Nexus: Varrock"));
+	}
+
+	private static void assertSameRecommendation(RouteOption planning, List<RouteOption> usable)
+	{
+		RouteOption first = RouteOption.fastestUsable(usable, r -> RouteVerdicts.reachesTarget(r, Set.of(VARROCK_SQUARE), 2));
+		assertNotNull(first);
+		assertEquals(planning.getTotalCost(), first.getTotalCost());
+		assertEquals(planning.getMethods(), first.getMethods());
+		assertEquals(planning.isViaBank(), first.isViaBank());
 	}
 
 	private List<RouteOption> routes(int start, AlternativeRoutesMode mode) throws Exception

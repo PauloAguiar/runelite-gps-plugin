@@ -6,7 +6,7 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * The destination a nearest-bank trip replaced, resumed once the trip completes (a player
- * suggestion: bank mid-route, then carry on). Only the nearest-bank action starts a trip and only
+ * suggestion: bank mid-route, then carry on). Bank and setup-warning actions can start a trip. Only
  * an active destination is remembered; any other change of destination (a new pin, a clear,
  * another plugin's target) forgets it, so a resume never surprises. A second bank click during a
  * trip keeps the original destination: what that click replaces is the bank trip itself.
@@ -57,9 +57,14 @@ final class BankDetour {
      * trip will resume a replaced destination, what happens after the bank ("Bank stop, then the
      * route set by map pin"). Null with nothing to say.
      */
+    static boolean isBankSource(String source) {
+        return "nearest bank".equals(source) || "nearest bank (and back)".equals(source);
+    }
+
     static String headerLine(String source, Route pending, boolean roundTrip) {
         if (pending != null) {
             String then = pending.source != null ? "the route set by " + pending.source : "your route";
+            if (!isBankSource(source)) return "Stop at " + source + ", then " + then;
             return (roundTrip ? "Bank and back, then " : "Bank stop, then ") + then;
         }
         return source == null ? null : "Destination set by " + source;

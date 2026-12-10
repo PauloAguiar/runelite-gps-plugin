@@ -19,15 +19,23 @@ final class PanelVarbits {
     // ZEP_MULTI_* in {Entrana, Taverley, Castle Wars, Grand Tree, Crafting Guild, Varrock} order.
     private static final int[] BALLOON_UNLOCKS = {2867, 2868, 2869, 2870, 2871, 2872};
 
+    private volatile boolean inHouse;
+    boolean inHouse() { return inHouse; }
+
     private volatile int houseLocationId;
     private volatile int[] balloonUnlockVarbits = new int[BALLOON_UNLOCKS.length];
 
     /** Client thread, once per game tick. */
-    void onTick(Client client) {
-        houseLocationId = client.getVarbitValue(HOUSE_LOCATION);
+    boolean onTick(Client client) {
+        boolean inside = PlayerOwnedHouse.isHouseScene(client.getTopLevelWorldView());
+        int location = client.getVarbitValue(HOUSE_LOCATION);
+        boolean changed = inside != inHouse || location != houseLocationId;
+        inHouse = inside;
+        houseLocationId = location;
         var unlocks = new int[BALLOON_UNLOCKS.length];
         for (int i = 0; i < unlocks.length; i++) unlocks[i] = client.getVarbitValue(BALLOON_UNLOCKS[i]);
         balloonUnlockVarbits = unlocks;
+        return changed;
     }
 
     /** The owned house's location name, or null without a house. */

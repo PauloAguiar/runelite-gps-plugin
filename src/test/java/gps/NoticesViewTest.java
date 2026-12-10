@@ -37,9 +37,9 @@ public class NoticesViewTest
 	{
 		NoticesView.Status owned = NoticesView.status(false, false, false, false, true, false, false, false);
 		assertEquals(NoticesView.Kind.WARNING, owned.kind);
-		assertTrue(owned.text.contains("Try a broader mode"));
+		assertTrue(owned.text.contains("Show planning routes"));
 		NoticesView.Status all = NoticesView.status(false, false, false, false, true, false, false, true);
-		assertFalse(all.text.contains("Try a broader mode"));
+		assertFalse(all.text.contains("Show planning routes"));
 	}
 
 	@Test

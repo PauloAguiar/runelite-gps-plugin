@@ -227,9 +227,7 @@ import static gps.transport.TransportType.*;
             startWalkSearch(owned);
             if (!runChain(owned)) return null;
         }
-        RouteOption first = candidates.stream()
-            .filter(route -> RouteVerdicts.reachesTarget(route, owned.ends, tolerance))
-            .min(Comparator.comparingInt(RouteOption::getTotalCost).thenComparing(RouteOption::isViaBank)).orElse(null);
+        RouteOption first = RouteOption.fastestUsable(candidates, route -> RouteVerdicts.reachesTarget(route, owned.ends, tolerance));
         if (first != null) first.markUsableNow();
         return first;
     }

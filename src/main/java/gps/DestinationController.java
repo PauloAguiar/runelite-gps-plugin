@@ -149,6 +149,11 @@ import net.runelite.api.*;
             setNearestCategory(tiles, label, false);
             return;
         }
+        visitStop(tiles, label, trip);
+    }
+
+    /** A setup or bank stop resumes the previous destination on arrival. */
+    void visitStop(Set<Integer> tiles, String label, boolean trip) {
         if (tiles.isEmpty()) return;
         plugin.getClientThread().invokeLater(() -> {
             if (plugin.getPlayerLocation() == WorldPointUtil.UNDEFINED)

@@ -79,11 +79,11 @@ public class RouteControllerTest
 	}
 
 	@Test
-	public void newProfilesPlanInAllAndSavedChoicesTakePrecedenceOnRestart()
+	public void newProfilesAllowBankStopsAndSavedPlanningChoicesSurviveRestart()
 	{
-		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", null);
-		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_INVENTORY,
-			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING))
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", "ALL_EVERYTHING", null);
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY,
+			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_WITH_BANK))
 		{
 			controller.start(service);
 			assertEquals(expected, controller.mode());
@@ -107,7 +107,7 @@ public class RouteControllerTest
 		ArgumentCaptor<AlternativeRoutesMode> modes = ArgumentCaptor.forClass(AlternativeRoutesMode.class);
 		verify(service, times(2)).generate(eq(START), targets.capture(), any(), modes.capture(), anyInt(), anyInt(),
 			anyBoolean(), anyInt(), any());
-		assertEquals(List.of(AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_INVENTORY), modes.getAllValues());
+		assertEquals(List.of(AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY), modes.getAllValues());
 		assertEquals("the same destination, regenerated under the new mode", Set.of(TARGET), targets.getAllValues().get(1));
 		assertEquals(AlternativeRoutesMode.OWNED_INVENTORY, controller.mode());
 	}
@@ -133,7 +133,7 @@ public class RouteControllerTest
 	}
 
 	@Test
-	public void anItemChangeRefreshesTheDefaultAllRouteEvenWithTheSidebarClosed()
+	public void anItemChangeRefreshesTheDefaultBankRouteEvenWithTheSidebarClosed()
 	{
 		Client client = org.mockito.Mockito.mock(Client.class);
 		when(plugin.getClient()).thenReturn(client);
@@ -145,7 +145,7 @@ public class RouteControllerTest
 		controller.itemsChanged(null, null, null);
 		controller.refreshCatalogIfDue();
 		controller.refreshCatalogIfDue();
-		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.ALL_EVERYTHING),
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_WITH_BANK),
 			eq(10), anyInt(), eq(false), anyInt(), any());
 	}
 

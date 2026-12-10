@@ -2,6 +2,7 @@ package gps;
 
 import gps.transport.*;
 import java.util.*;
+import java.util.function.Predicate;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.AccessLevel;
@@ -125,6 +126,11 @@ import gps.pathfinder.*;
 
     private boolean usableNow;
     @Setter(AccessLevel.PACKAGE) private Map<Integer, Integer> roundTripPickups = Map.of();
+
+    static RouteOption fastestUsable(List<RouteOption> routes, Predicate<RouteOption> reaches) {
+        return routes.stream().filter(reaches)
+            .min(Comparator.comparingInt(RouteOption::getTotalCost).thenComparing(RouteOption::isViaBank)).orElse(null);
+    }
 
     // Set once on the owned-items search's result, before publishing it to listeners.
     void markUsableNow() { usableNow = true; }

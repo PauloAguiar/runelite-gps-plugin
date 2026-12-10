@@ -273,8 +273,9 @@ final class RouteListView extends JPanel {
 
         var right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
         right.setOpaque(false);
-        if (index == 0 && plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING) {
-            boolean usable = route.isUsableNow();
+        boolean planning = plugin.getRoutesMode() == AlternativeRoutesMode.ALL_EVERYTHING;
+        if (index == 0 && (planning || (plugin.getRoutesMode() == AlternativeRoutesMode.OWNED_WITH_BANK && plugin.routeReachesTarget(route)))) {
+            boolean usable = !planning || route.isUsableNow();
             var status = new JLabel(usable ? (route.isViaBank() ? "Via bank" : "Usable now") : "Planning only");
             status.setFont(FontManager.getRunescapeSmallFont());
             status.setForeground(usable ? ColorScheme.PROGRESS_COMPLETE_COLOR : Color.LIGHT_GRAY);

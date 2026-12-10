@@ -1,0 +1,139 @@
+package gps;
+
+import gps.pathfinder.TestPathfinderConfig;
+import gps.transport.Transport;
+import gps.transport.TransportType;
+import java.awt.Component;
+import java.awt.Container;
+import java.util.List;
+import java.util.Set;
+import javax.swing.AbstractButton;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import net.runelite.api.Client;
+import net.runelite.api.QuestState;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+public class WarningDirectionsTest
+{
+	@Test
+	public void directionsStayVisibleUntilTheBalloonCrateIsChecked() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			ShortestPathConfig config = mock(ShortestPathConfig.class);
+			when(plugin.getGpsConfig()).thenReturn(config);
+			when(config.useHotAirBalloons()).thenReturn(true);
+			when(config.balloonSmartMode()).thenReturn(true);
+			NoticesView view = new NoticesView(plugin, () -> { }, types -> new JPanel());
+			view.show(List.of(), false, false);
+			AbstractButton route = button(view, "Route to a balloon station");
+			assertNotNull(route);
+			route.doClick(0);
+			verify(plugin).routeToBalloon();
+			view.show(List.of(), false, false);
+			assertNotNull(button(view, "Route to a balloon station"));
+			when(config.balloonStorageSynced()).thenReturn(true);
+			view.show(List.of(), false, false);
+			assertNull(button(view, "Route to a balloon station"));
+		});
+	}
+
+	@Test
+	public void aHouseWarningRoutesOutsideAndRescansOnlyOnAnExplicitClickInside() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			ShortestPathConfig config = mock(ShortestPathConfig.class);
+			when(plugin.getGpsConfig()).thenReturn(config);
+			when(config.usePoh()).thenReturn(true);
+			when(config.pohSmartDetect()).thenReturn(true);
+			NoticesView view = new NoticesView(plugin, () -> { }, types -> new JPanel());
+			view.show(List.of(), false, false);
+			assertNull(button(view, "Route to my house portal"));
+			when(plugin.getHouseLocationName()).thenReturn("Rimmington");
+			view.show(List.of(), false, false);
+			button(view, "Route to my house portal").doClick(0);
+			verify(plugin).routeToHousePortal();
+			when(plugin.inHouseScene()).thenReturn(true);
+			view.show(List.of(), false, false);
+			verify(plugin, never()).rescanPoh();
+			button(view, "Rescan my house").doClick(0);
+			verify(plugin).rescanPoh();
+			when(plugin.isPohScanned()).thenReturn(true);
+			view.show(List.of(), false, false);
+			assertNull(button(view, "Rescan my house"));
+		});
+	}
+
+	@Test
+	public void bankWarningFollowsTheModeAndUsesTheExistingBankAction() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			ShortestPathPlugin plugin = mock(ShortestPathPlugin.class);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.ALL_EVERYTHING);
+			PanelHeaderView view = new PanelHeaderView(plugin);
+			for (String label : List.of("Inventory", "+ Bank")) assertNotNull(button(view, label));
+			assertNull(button(view, "All"));
+			assertTrue(button(view, "Show planning routes").isSelected());
+			button(view, "Show planning routes").doClick(0);
+			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_WITH_BANK);
+			button(view, "Route to a bank").doClick(0);
+			verify(plugin).goToNearestBank(false);
+			button(view, "Inventory").doClick(0);
+			verify(plugin).setRoutesMode(AlternativeRoutesMode.OWNED_INVENTORY);
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_INVENTORY);
+			view.refresh();
+			assertNull(button(view, "Route to a bank"));
+			assertFalse(button(view, "Show planning routes").isVisible());
+			when(plugin.getRoutesMode()).thenReturn(AlternativeRoutesMode.OWNED_WITH_BANK);
+			view.refresh();
+			assertNotNull(button(view, "Route to a bank"));
+			button(view, "Show planning routes").doClick(0);
+			verify(plugin).setRoutesMode(AlternativeRoutesMode.ALL_EVERYTHING);
+			when(plugin.isBankContentsKnown()).thenReturn(true);
+			view.refresh();
+			assertNull(button(view, "Route to a bank"));
+		});
+	}
+
+	@Test
+	public void setupStopsMatchTheShippedMapWithoutAssumingPlayerUnlocks()
+	{
+		Transport[] data = new TestPathfinderConfig(mock(Client.class), new ShortestPathConfig() { }, QuestState.NOT_STARTED, false, false)
+			.getAllTransports();
+		Set<Integer> stations = ShortestPathPlugin.warningStops(data, TransportType.HOT_AIR_BALLOON, null);
+		assertEquals(Set.of(tile(2808, 3354), tile(2941, 3420), tile(2923, 3302), tile(3299, 3482), tile(2459, 3110), tile(2478, 3456)), stations);
+		assertEquals(Set.of(tile(3185, 3508)), ShortestPathPlugin.warningStops(data, TransportType.SPIRIT_TREE, "4: Grand Exchange"));
+		for (int i : new int[]{1, 2, 3, 4, 5, 6, 8, 9, 13}) {
+			String name = PanelVarbits.houseLocationName(i);
+			Set<Integer> portal = ShortestPathPlugin.warningStops(data, TransportType.TELEPORTATION_PORTAL, "Exit house portal (" + name + ")");
+			assertEquals(name, 1, portal.size());
+			if (i == 1) assertEquals(Set.of(tile(2953, 3224)), portal);
+		}
+		BankDetour.Route prior = BankDetour.Route.of(Set.of(tile(3212, 3424)), "map pin", false, WorldPointUtil.UNDEFINED);
+		assertEquals("Stop at balloon station, then the route set by map pin", BankDetour.headerLine("balloon station", prior, false));
+	}
+
+	private static int tile(int x, int y)
+	{
+		return WorldPointUtil.packWorldPoint(x, y, 0);
+	}
+
+	private static AbstractButton button(Container root, String label)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (child instanceof AbstractButton && label.equals(((AbstractButton) child).getText())) return (AbstractButton) child;
+			if (child instanceof Container)
+			{
+				AbstractButton found = button((Container) child, label);
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+}

@@ -1,0 +1,16 @@
+Notice	Title	Instruction	Action
+quest	Quest Helper isn’t routing through GPS	In RuneLite settings, open Quest Helper and enable <b>Use Shortest Path plugin</b>.
+conflict	Two plugins are drawing paths	In RuneLite settings, switch off <b>Shortest Path</b> to keep the GPS route.
+refresh	Travel choices changed	Refresh to apply your new selection.	Refresh routes
+house	House furniture not detected	Enter your own house with building mode off. Near the exit portal, choose <b>Rescan my house</b> under Travel options.	Route to my house portal
+houseHere	House furniture not detected	In your own house, turn building mode off and stand near the exit portal before rescanning.	Rescan my house
+trees	Planted spirit trees not synced	After Tree Gnome Village, open a spirit tree’s <b>Travel</b> menu to save your planted trees.	Route to the GE spirit tree
+balloon	Balloon log storage not synced	At a balloon station, right-click <b>Log storage</b> and choose <b>Check</b>.	Route to a balloon station
+logs	Log storage low	Bring the logs shown and deposit enough to reach your warning threshold.	Route to a balloon station
+bank	Bank contents unknown	Open a bank to let GPS see which teleports you can withdraw.	Route to a bank
+locked	Not reachable with what you have.	Select <b>+ Bank</b> and turn on <b>Show planning routes</b> to see other options. GPS marks the closest reachable point.
+lockedAll	Not reachable with what you have.	Check the missing requirements on the route card or choose a nearby entrance.
+unreachable	No known route to this destination.	Choose a walkable tile beside the entrance or across the obstruction. GPS marks the closest reachable point.
+noRoutes	No routes found to the target.	Choose <b>+ Bank</b> and <b>Show planning routes</b>, or try a nearby entrance.
+noRoutesAll	No routes found to the target.	Choose a nearby entrance or a walkable tile on the world map.
+noTarget	No destination set.	Search for a place, use Find nearest, or right-click a tile on the world map.

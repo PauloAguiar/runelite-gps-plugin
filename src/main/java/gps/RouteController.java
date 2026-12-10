@@ -26,8 +26,8 @@ import net.runelite.api.*;
     private final CatalogRefresher catalogRefresh = new CatalogRefresher();
     // The async generator; created at startup with the planning copy, null before and after.
     private AlternativeRoutesService service;
-    // New profiles start in the planning view. An explicit choice takes precedence on every startup.
-    private static final AlternativeRoutesMode DEFAULT_MODE = AlternativeRoutesMode.ALL_EVERYTHING;
+    // New profiles consider bank stops with optional planning routes hidden. An explicit choice takes precedence on every startup.
+    private static final AlternativeRoutesMode DEFAULT_MODE = AlternativeRoutesMode.OWNED_WITH_BANK;
     private volatile AlternativeRoutesMode mode = DEFAULT_MODE;
     private volatile List<TeleportMethod> catalog = new ArrayList<>();
     // Catalog methods the player cannot use in the current mode, mapped to why (the panel markers).
@@ -231,7 +231,7 @@ import net.runelite.api.*;
     /** Coalesce item changes. Keep the automatic All recommendation current even when only its overlay is visible. */
     void refreshCatalogIfDue() {
         if (service == null || !catalogRefresh.isDirty()) return;
-        boolean updateRoute = mode == AlternativeRoutesMode.ALL_EVERYTHING && plugin.hasPathTargets()
+        boolean updateRoute = mode != AlternativeRoutesMode.OWNED_INVENTORY && plugin.hasPathTargets()
             && !plugin.isRoundTripWanted() && session.selected() == null && !exclusions.isStale();
         if (!catalogRefresh.claim(plugin.getClient().getTickCount(), updateRoute || (panelVisible && plugin.panel() != null),
             session.inFlight(), GameState.LOGGED_IN.equals(plugin.getClient().getGameState()))) return;

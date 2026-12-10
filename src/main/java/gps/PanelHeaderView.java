@@ -1,19 +1,17 @@
 package gps;
 
 import java.awt.*;
-import java.awt.*;
 import javax.swing.*;
 import javax.swing.border.*;
 import net.runelite.client.ui.*;
 import net.runelite.client.util.*;
 
-import static gps.PanelWidgets.banner;
 import static gps.PanelWidgets.control;
 
 /**
  * The panel header (panel series P5, out of the panel class): the GPS title with the Report an
  * issue button, the GitHub and Discord marks and the burger of occasional actions; the copy box
- * the issue report fills; the segmented mode picker (Inventory, + Bank, All); and the
+ * the issue report fills; the two route buttons and optional planning checkbox; and the
  * bank-contents warning that belongs with the mode it explains. Report, GitHub and Discord stay
  * in the header row by the owner's decision (reverted from the burger on 2026-09-07).
  */
@@ -28,9 +26,8 @@ final class PanelHeaderView extends JPanel {
     // The "bank contents unknown" warning, sitting directly under the mode buttons (it is about
     // the "+ Bank" mode) rather than down in the notices strip. Repopulated on each refresh.
     private final JPanel modeBankWarning = new JPanel();
-    private final JButton inventoryModeButton = new JButton("Inventory");
-    private final JButton bankModeButton = new JButton("+ Bank");
-    private final JButton allModeButton = new JButton("All");
+    private final JCheckBox planning = new JCheckBox("Show planning routes");
+    private final JButton inventory = new JButton("Inventory"), bank = new JButton("+ Bank");
 
     PanelHeaderView(ShortestPathPlugin plugin) {
         super(new BorderLayout());
@@ -39,43 +36,46 @@ final class PanelHeaderView extends JPanel {
         setBorder(new EmptyBorder(0, 0, 8, 0));
         add(titleRow(), BorderLayout.NORTH);
 
-        var bottom = new JPanel(new BorderLayout());
-        bottom.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        var northStack = new JPanel();
-        northStack.setLayout(new BoxLayout(northStack, BoxLayout.Y_AXIS));
-        northStack.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        var controls = new JPanel();
+        controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
+        controls.setBackground(ColorScheme.DARK_GRAY_COLOR);
         buildReportBox();
         reportBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         reportBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 200));
-        northStack.add(reportBox);
+        controls.add(reportBox);
         JPanel modeRow = modeRow();
         modeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        northStack.add(modeRow);
-        bottom.add(northStack, BorderLayout.NORTH);
+        controls.add(modeRow);
+        planning.setOpaque(false);
+        planning.setFont(FontManager.getRunescapeSmallFont());
+        planning.setToolTipText("Also show trips that need items or unlocks you may be missing.");
+        planning.addActionListener(e -> plugin.setRoutesMode(planning.isSelected()
+            ? AlternativeRoutesMode.ALL_EVERYTHING : AlternativeRoutesMode.OWNED_WITH_BANK));
+        controls.add(planning);
 
         // The bank-contents warning belongs with the mode buttons it explains (+ Bank mode).
         modeBankWarning.setLayout(new BoxLayout(modeBankWarning, BoxLayout.Y_AXIS));
         modeBankWarning.setBackground(ColorScheme.DARK_GRAY_COLOR);
         modeBankWarning.setBorder(new EmptyBorder(6, 0, 0, 0));
-        bottom.add(modeBankWarning, BorderLayout.SOUTH);
-        add(bottom, BorderLayout.SOUTH);
+        modeBankWarning.setAlignmentX(Component.LEFT_ALIGNMENT);
+        controls.add(modeBankWarning);
+        add(controls, BorderLayout.SOUTH);
         refresh();
     }
 
     /** The mode buttons' highlight and the bank-contents warning, from the plugin's current state. */
     void refresh() {
         AlternativeRoutesMode mode = plugin.getRoutesMode();
-        styleModeButton(inventoryModeButton, mode == AlternativeRoutesMode.OWNED_INVENTORY);
-        styleModeButton(bankModeButton, mode == AlternativeRoutesMode.OWNED_WITH_BANK);
-        styleModeButton(allModeButton, mode == AlternativeRoutesMode.ALL_EVERYTHING);
+        boolean allowBank = mode != AlternativeRoutesMode.OWNED_INVENTORY;
+        styleModeButton(inventory, !allowBank);
+        styleModeButton(bank, allowBank);
+        planning.setSelected(mode == AlternativeRoutesMode.ALL_EVERYTHING);
+        planning.setVisible(allowBank);
 
-        // Explain a missing bank snapshot when the player explicitly asks for bank routes.
+        // Both of these modes can recommend a stop at the bank.
         modeBankWarning.removeAll();
-        if (mode == AlternativeRoutesMode.OWNED_WITH_BANK && !plugin.isBankContentsKnown()) {
-            modeBankWarning.add(banner(RouteIcons.BANNER_WARNING, "Bank contents unknown", plugin.getGpsConfig().rememberBank()
-                    ? "Open your bank once so banked items can be found. GPS will remember it for future sessions."
-                    : "Open your bank once so banked items can be found.",
-                ColorScheme.PROGRESS_ERROR_COLOR));
+        if (allowBank && !plugin.isBankContentsKnown()) {
+            modeBankWarning.add(NoticesView.warning("bank", () -> plugin.goToNearestBank(false)));
         }
         modeBankWarning.setVisible(modeBankWarning.getComponentCount() > 0);
         modeBankWarning.revalidate();
@@ -181,20 +181,15 @@ final class PanelHeaderView extends JPanel {
         reportBox.add(reportScroll, BorderLayout.CENTER);
     }
 
-    /**
-     * One segmented row, ordered by inclusiveness (each step considers strictly more methods):
-     * what you carry, plus your bank, everything in the game.
-     */
+    /** The two travel choices. Either can use the character’s unlocked networks. */
     private JPanel modeRow() {
-        var modeRow = new JPanel(new GridLayout(1, 3, 4, 0));
+        var modeRow = new JPanel(new GridLayout(1, 2, 4, 0));
         modeRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
         modeRow.setBorder(new EmptyBorder(8, 0, 0, 0));
-        modeRow.add(modeButton(inventoryModeButton, AlternativeRoutesMode.OWNED_INVENTORY,
-            "Use methods available with your inventory and equipment."));
-        modeRow.add(modeButton(bankModeButton, AlternativeRoutesMode.OWNED_WITH_BANK,
-            "<html>Also allow a bank stop to pick up items.<br>Open your bank to sync its contents.</html>"));
-        modeRow.add(modeButton(allModeButton, AlternativeRoutesMode.ALL_EVERYTHING,
-            "<html>Show the fastest usable route, including a pickup from your known bank if it saves time.<br>Other options can require missing items or unlocks.</html>"));
+        modeRow.add(modeButton(inventory, AlternativeRoutesMode.OWNED_INVENTORY,
+            "Skip bank stops. Use what you carry or wear and travel you have unlocked."));
+        modeRow.add(modeButton(bank, AlternativeRoutesMode.OWNED_WITH_BANK,
+            "<html>Show routes you can use with your own items.<br>Stop at a bank when it saves time.</html>"));
         return modeRow;
     }
 
@@ -202,7 +197,10 @@ final class PanelHeaderView extends JPanel {
         button.setToolTipText(tooltip);
         button.setFont(FontManager.getRunescapeSmallFont());
         button.setFocusPainted(false);
-        button.addActionListener(e -> plugin.setRoutesMode(mode));
+        button.addActionListener(e -> {
+            if (mode == AlternativeRoutesMode.OWNED_INVENTORY || plugin.getRoutesMode() != AlternativeRoutesMode.ALL_EVERYTHING)
+                plugin.setRoutesMode(mode);
+        });
         return button;
     }
 
