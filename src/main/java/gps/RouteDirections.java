@@ -90,7 +90,7 @@ final class RouteDirections {
             if (!banked && to.isBankVisited()) {
                 banked = true;
                 if (route.isViaBank()) {
-                    if (walk > 0) steps.add(new Step(walkText("the bank"), legStart, i - 1, walkTicks(walk)));
+                    if (walk > 0) steps.add(new Step("Walk to the bank", legStart, i - 1, walkTicks(walk)));
                     walk = 0;
                     legStart = i;
                     steps.add(withdrawStep(plugin, route, path, i));
@@ -158,7 +158,7 @@ final class RouteDirections {
             }
         }
         if (walk > 0) {
-            steps.add(new Step(reaches ? walkText("the destination") : "Walk to the closest point found",
+            steps.add(new Step(reaches ? "Walk to the destination" : "Walk to the closest point found",
                 legStart, path.size() - 1, walkTicks(walk)));
         }
         return alignedToElapsedTime(steps, path);
@@ -261,8 +261,6 @@ final class RouteDirections {
         steps.add(new Step("Sail to " + destination, i - 1, i, sailTicks, StepKind.TRANSPORT));
     }
 
-    private static String walkText(String target) { return "Walk to " + target; }
-
     /**
      * The instruction for a method step. Fairy rings get their own glyph and phrasing: the raw
      * data label is a spaced dial code ("A I Q", chained hops "A I R - D L R"), which reads
@@ -304,9 +302,15 @@ final class RouteDirections {
     private static Step withdrawStep(ShortestPathPlugin plugin, RouteOption route, List<PathStep> path, int pathIndex) {
         List<String> details = pickupLines(plugin, route);
         int ticks = (CostUnits.BANK_WITHDRAW + 1) / CostUnits.UNITS_PER_TICK;
-        if (details.isEmpty())
-            return new Step(withdrawText(plugin, route, path, pathIndex), pathIndex - 1, pathIndex, ticks);
-        return new Step("Withdraw item(s):", pathIndex - 1, pathIndex, ticks, StepKind.PLAIN, details);
+        if (!details.isEmpty()) return new Step("Withdraw item(s):", pathIndex - 1, pathIndex, ticks, StepKind.PLAIN, details);
+
+        // The bank-tile hint resolves these same phrases. An unknown bank yields no items.
+        var config = plugin.getPathfinderConfig();
+        var items = BankPickupRequirements.compute(plugin.getClient(), config.getBankSnapshot(), config,
+            (from, to) -> EdgeTransports.forRouteEdge(config, route, from, to),
+            Set.of(path.get(pathIndex).getPackedPosition()), path, pathIndex).phrases;
+        String pickup = items.isEmpty() ? "item" : String.join(", ", items);
+        return new Step("Withdraw " + pickup + " for: " + TeleportMethod.joinLabels(route.getBankMethods()), pathIndex - 1, pathIndex, ticks);
     }
 
     /**
@@ -424,24 +428,6 @@ final class RouteDirections {
             if (!names.isEmpty()) return String.join(", ", names) + " — " + label;
         }
         return null;
-    }
-
-    /**
-     * The single-line fallback: the same pickup phrases as the bank-tile overlay hint,
-     * then the bare method list when even those are unknown. The singleton location set
-     * stands in for the bank-destination guard: this call site already KNOWS index
-     * {@code pathIndex} is the tile where the path flips banked.
-     */
-    private static String withdrawText(ShortestPathPlugin plugin, RouteOption route, List<PathStep> path, int pathIndex) {
-        Item[] bank = plugin.getPathfinderConfig().getBankSnapshot();
-        if (bank != null) {
-            List<String> items = BankPickupRequirements.compute(plugin.getClient(), bank, plugin.getPathfinderConfig(),
-                (a, b) -> EdgeTransports.forRouteEdge(plugin.getPathfinderConfig(), route, a, b),
-                Set.of(path.get(pathIndex).getPackedPosition()), path, pathIndex).phrases;
-            if (!items.isEmpty())
-                return "Withdraw " + String.join(", ", items) + " for: " + TeleportMethod.joinLabels(route.getBankMethods());
-        }
-        return "Withdraw item for: " + TeleportMethod.joinLabels(route.getBankMethods());
     }
 
     /** Seconds as "59s" or "1m 5s". */
