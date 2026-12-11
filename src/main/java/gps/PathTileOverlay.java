@@ -364,8 +364,7 @@ public class PathTileOverlay extends Overlay {
     private static Shape circleRing(Rectangle bounds, double phase) {
         double radius = Math.max(8, bounds.width) * (0.25 + phase * 1.1);
         double flatten = Math.min(1, Math.max(0.1, bounds.getHeight() / Math.max(1, bounds.width)));
-        return new Ellipse2D.Double(bounds.getCenterX() - radius, bounds.getCenterY() - radius * flatten,
-            radius * 2, radius * 2 * flatten);
+        return new Ellipse2D.Double(bounds.getCenterX() - radius, bounds.getCenterY() - radius * flatten, radius * 2, radius * 2 * flatten);
     }
 
     private static boolean directionChanges(int previous, int current, int next) {

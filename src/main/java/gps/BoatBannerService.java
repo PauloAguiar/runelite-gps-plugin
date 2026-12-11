@@ -65,8 +65,7 @@ import net.runelite.client.config.*;
         for (BoatSlot slot : BoatSlot.ALL) {
             if (!slot.owned(client)) continue;
             BoatHull hull = slot.hull(client);
-            rows.add(new String[]{decodeBoatName(slot), SailingPorts.portName(slot.port(client)),
-                hull == null ? "" : hull.displayName()});
+            rows.add(new String[]{decodeBoatName(slot), SailingPorts.portName(slot.port(client)), hull == null ? "" : hull.displayName()});
         }
         banner = rows;
         live = true;

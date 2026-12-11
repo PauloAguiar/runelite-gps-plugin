@@ -29,8 +29,7 @@ import net.runelite.api.worldmap.*;
     int worldPointAt(int pixelX, int pixelY) {
         View view = view();
         if (view == null || pixelX == Integer.MIN_VALUE || pixelY == Integer.MIN_VALUE) return WorldPointUtil.UNDEFINED;
-        return WorldPointUtil.dxdy(view.center,
-            (int) ((pixelX - view.pixelX(view.center)) / view.zoom),
+        return WorldPointUtil.dxdy(view.center, (int) ((pixelX - view.pixelX(view.center)) / view.zoom),
             (int) ((view.pixelY(view.center) - pixelY) / view.zoom));
     }
 
