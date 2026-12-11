@@ -332,8 +332,19 @@ public class PathTileOverlay extends Overlay {
 
     private static final Stroke PULSE_STROKE = new BasicStroke(2.2f);
 
-    /** Both markers use two fading rings. A teleport expands the tile outline; an arrival
-     * uses an ellipse that flattens with the pitch of the camera. */
+    /**
+     * Both markers use two fading rings, looping. They are drawn every frame (scene overlays repaint
+     * continuously) off wall-clock time, so the motion stays smooth regardless of game ticks.
+     * <ul>
+     * <li>DIAMOND, "teleport from here": the tile outline expands out from the tile the player casts
+     * from. For a cast-from-anywhere teleport that tile sits under the player, drawing the eye to
+     * "teleport now".</li>
+     * <li>CIRCLE, the journey's end: a circle grows out of the destination tile. A circle drawn on the
+     * ground plane projects to an ellipse with the same height/width ratio as the projected tile
+     * itself (the yaw factor cancels out of a square tile's bounding box, leaving only the pitch
+     * compression), so it is a perfect circle seen top-down and flattens as the camera drops.</li>
+     * </ul>
+     */
     private void drawPulse(Graphics2D graphics, int location, Color colour, Pulse pulse) {
         PrimitiveIntList points = toLocalInstance(client, location);
         long time = System.currentTimeMillis();
@@ -344,6 +355,8 @@ public class PathTileOverlay extends Overlay {
             if (tile == null || tile.npoints == 0) continue;
             Rectangle bounds = tile.getBounds();
             for (int ring = 0; ring < 2; ring++) {
+                // Stagger the two rings by half a period so one is always small and bright while the
+                // other is large and faint: a continuous outward pulse.
                 double phase = ((time + ring * 700) % 1400) / 1400.0;
                 int alpha = (int) Math.round((pulse == Pulse.DIAMOND ? 170 : 180) * (1 - phase));
                 if (alpha == 0) continue;
@@ -363,6 +376,7 @@ public class PathTileOverlay extends Overlay {
 
     private static Shape circleRing(Rectangle bounds, double phase) {
         double radius = Math.max(8, bounds.width) * (0.25 + phase * 1.1);
+        // Ground-plane flattening from the tile's own projection; clamped for degenerate polygons.
         double flatten = Math.min(1, Math.max(0.1, bounds.getHeight() / Math.max(1, bounds.width)));
         return new Ellipse2D.Double(bounds.getCenterX() - radius, bounds.getCenterY() - radius * flatten, radius * 2, radius * 2 * flatten);
     }

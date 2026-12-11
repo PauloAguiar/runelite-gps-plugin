@@ -31,6 +31,8 @@ public final class BalloonLogStorage {
     private static final Pattern LEFT = Pattern.compile("You have (?:(?<count>\\d+) sets|one set) of (?<type>.*) left in storage\\.");
     private static final Pattern USED_LAST = Pattern.compile("You used the last of your (?<type>.*)\\.");
     private static final Pattern STORED = Pattern.compile("You put the (?<type>.*) in the crate\\. You now have (?<count>\\d+) stored\\.");
+    // "You need 1 X logs to make this trip" fires when neither inventory nor storage can pay: the
+    // storage is empty for that type.
     private static final Pattern NEEDED = Pattern.compile("You need 1 (?<type>.*) logs to make this trip\\.");
     private static final Pattern[] CHANGES = {STORED, LEFT, USED_LAST, NEEDED};
     private static final Pattern CHECK = Pattern.compile(

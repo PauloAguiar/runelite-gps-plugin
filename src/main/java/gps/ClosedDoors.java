@@ -86,6 +86,8 @@ import static gps.WorldPointUtil.unpackWorldY;
         return door.placedOpen == present ? State.OPEN : State.CLOSED;
     }
 
+    // Loaded on first use; the holder's class initialisation publishes the doors and their masks
+    // together, so edgeMasks() can never observe the registry without them.
     private static final class Registry {
         static final Map<Integer, List<Door>> DOORS = loadFromResource();
         static final Map<Integer, Integer> MASKS = buildEdgeMasks(DOORS);
@@ -153,6 +155,7 @@ import static gps.WorldPointUtil.unpackWorldY;
     private static final int[] WALL_BITS = {BIT_WEST, BIT_NORTH, BIT_EAST, BIT_SOUTH};
     private static final int[] WALL_X = {-1, 0, 1, 0}, WALL_Y = {0, 1, 0, -1};
 
+    /** Marks the boundary on the door's edge: one bit on its own tile, the opposite on the neighbour. */
     private static void setEdgeBits(Map<Integer, Integer> masks, int tile, int orientation) {
         int side = orientation >= 0 && orientation < WALL_BITS.length ? orientation : ORIENTATION_SOUTH;
         int neighbor = dxdy(tile, WALL_X[side], WALL_Y[side]);

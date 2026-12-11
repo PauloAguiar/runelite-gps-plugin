@@ -32,7 +32,8 @@ public final class SailingPorts {
             fields = Arrays.stream(row, 1, row.length).mapToInt(Integer::parseInt).toArray();
         }
 
-        // A named boat still belongs to the player when the owned flag lags, even in port 0.
+        // The owned varbit alone is unreliable (Where's My Boat's field lesson); a set name
+        // descriptor (name part 1) also proves ownership, and covers Port Sarim's port id 0.
         public boolean owned(Client client) { return client.getVarbitValue(fields[0]) > 0 || namePart(client, 1) > 0; }
 
         public int port(Client client) { return client.getVarbitValue(fields[1]); }

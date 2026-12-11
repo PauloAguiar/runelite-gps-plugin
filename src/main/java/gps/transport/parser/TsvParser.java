@@ -58,6 +58,10 @@ public class TsvParser {
         }
     }
 
+    /**
+     * Parses TSV content into a list of TransportRecords.
+     * The first line must be a header line (optionally starting with #).
+     */
     public List<TransportRecord> parse(String contents) {
         try (var scanner = new Scanner(contents)) {
             return readRecords(scanner);
@@ -71,6 +75,7 @@ public class TsvParser {
         while (scanner.hasNextLine()) {
             String line = scanner.nextLine();
             if (line.startsWith(PREFIX_COMMENT) || line.isBlank()) continue;
+            // The -1 limit keeps trailing empty cells.
             String[] cells = line.split(DELIM_COLUMN, -1);
             Map<String, String> fields = new HashMap<>();
             for (int i = 0; i < Math.min(headers.length, cells.length); i++) fields.put(headers[i], cells[i]);
