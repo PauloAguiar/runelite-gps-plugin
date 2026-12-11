@@ -1,4 +1,4 @@
-# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Varbits	Duration	Display info	VarPlayers	Note
+# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Varbits	Duration	Display info	VarPlayers	Note	Meta
 # Fishing Platform								
 2720 3301 0	2782 3273 0	Travel Holgart 7789			Sea Slug		9	Fishing Platform
 2782 3273 0	2720 3301 0	Travel Holgart 5070			Sea Slug		9	Witchaven
@@ -23,9 +23,10 @@
 								
 # Rellekka, Waterbirth Island								
 # Jarvald quotes the pre-Trials fare for the outbound journey and its return. Talking also works before quick travel is unlocked.
-2621 3683 0	2544 3761 0	Talk-to Jarvald 6535		COINS=1000			7	Waterbirth Island	347<9	Ask to join the expedition. The 1,000 coins cover your return.
-2621 3683 0	2544 3761 0	Talk-to Jarvald 6535			The Fremennik Trials		7	Waterbirth Island
-2544 3761 0	2621 3683 0	Talk-to Jarvald 10407					7	Rellekka		Ask to return to Rellekka.
+2621 3683 0	2544 3761 0	Talk-to Jarvald 6535		COINS=1000			7	Waterbirth Island	347<9	Ask to join the expedition. The 1,000 coins cover your return.	~duration
+2621 3683 0	2544 3761 0	Waterbirth Island Jarvald 6535			The Fremennik Trials		7	Waterbirth Island
+2544 3761 0	2621 3683 0	Talk-to Jarvald 10407					7	Rellekka	347<9	Ask to return to Rellekka.	~duration
+2544 3761 0	2621 3683 0	Rellekka Jarvald 10407			The Fremennik Trials		7	Rellekka
 								
 # Rellekka, Jatizso								
 2644 3709 0	2421 3781 0	Jatizso Mord Gunnars 1900			The Fremennik Trials		10	Jatizso
@@ -175,11 +176,11 @@
 # Kathy Corkat: use the dialogue on the west bank and the spoken return at Piscatoris.
 # Swan Song: accepting Herman's request (stage 10) makes subsequent northbound trips free.
 # OSRS Wiki: Swan Song, Kathy Corkat, Transcript:Kathy Corkat. The ride ends outside the colony.
-2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298		COINS=50		2098<10	10	Piscatoris Fishing Colony		Ask Kathy for a ride downstream and accept the fare.
-2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298		6465=1		2098<10	10	Piscatoris Fishing Colony		Wear your ring of charos (a) and charm Kathy.
-2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298				2098>9	10	Piscatoris Fishing Colony		Ask Kathy for a ride to the colony.
-2357 3641 0	2368 3486 0	Talk-to Kathy Corkat 4299				2098<200	10	West of Gnome Stronghold		Accept Kathy's offer of a lift up the river.
-2357 3641 0	2368 3486 0	Travel Kathy Corkat 4299				2098>199	10	West of Gnome Stronghold
+2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298		COINS=50		2098<10	10	Piscatoris Fishing Colony		Ask Kathy for a ride downstream and accept the fare.	~duration
+2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298		6465=1		2098<10	10	Piscatoris Fishing Colony		Wear your ring of charos (a) and charm Kathy.	~duration
+2368 3486 0	2357 3641 0	Talk-to Kathy Corkat 4298				2098>9	10	Piscatoris Fishing Colony		Ask Kathy for a ride to the colony.	~duration
+2357 3641 0	2368 3486 0	Talk-to Kathy Corkat 4299				2098<200	10	Gnome Stronghold		Accept Kathy's offer of a lift up the river.	~duration
+2357 3641 0	2368 3486 0	Travel Kathy Corkat 4299				2098>199	10	Gnome Stronghold
 								
 # Sailing Row Boats Amenities								
 # Vatrachos Island Boat								

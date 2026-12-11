@@ -344,8 +344,12 @@ public class PathfinderTest
 		pathfinderConfig = new TestPathfinderConfig(client, config, QuestState.FINISHED, false, false);
 		pathfinderConfig.refresh();
 		assertEquals(1, ferries(mainland, island));
-		assertTrue(transportsForStep(mainland, false).stream()
-			.anyMatch(row -> row.getDestination() == island && row.getDisplayInfo().equals("Waterbirth Island")));
+		// The Trials unlock Jarvald's quick-travel options both ways.
+		assertTrue(transportsForStep(mainland, false).stream().anyMatch(row -> row.getDestination() == island
+			&& "Waterbirth Island Jarvald 6535".equals(row.getObjectInfo())));
+		assertEquals(1, ferries(island, mainland));
+		assertTrue(transportsForStep(island, false).stream().anyMatch(row -> row.getDestination() == mainland
+			&& "Rellekka Jarvald 10407".equals(row.getObjectInfo())));
 	}
 
 	/** Kathy Corkat's ride north to the colony costs 50 coins, a ring of charos (a), or nothing once Swan Song is under way. */
