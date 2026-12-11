@@ -1,124 +1,89 @@
 package gps;
 
-import gps.pathfinder.*;
+import gps.pathfinder.PathfinderConfig;
 import java.util.*;
-import java.util.*;
-import java.util.regex.*;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import net.runelite.api.*;
-import net.runelite.api.gameval.InterfaceID;
-import net.runelite.api.widgets.*;
-import net.runelite.client.callback.*;
-import net.runelite.client.config.*;
+import net.runelite.api.events.ScriptPreFired;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.util.Text;
 
-/**
- * The planted spirit trees (plan step L17, out of the plugin class): read once per session from
- * the spirit-tree travel menu when it opens, persisted per character so the next session starts
- * synced, and restored from that snapshot until the live menu is seen. The pathfinder config
- * holds the set (null = never synced: farmable trees are then treated conservatively).
- */
+/** Tracks the five farmable spirit trees from the travel menu, with a snapshot per character. */
 @RequiredArgsConstructor final class SpiritTreeSync {
-    /** RSProfile-scoped: the planted spirit trees detected from the travel menu, comma-separated. */
     static final String CONFIG_KEY_SPIRIT_TREES = "plantedSpiritTrees";
+    private static final int MENU = 217, MENU_NEW = 9142;
+    static final String TITLE = "Spirit Tree Locations";
+    static final String DISABLED_COLOUR = "<col=5f5f5f>";
+    // Older builds could save an empty string after reading an unrelated menu.
+    private static final String CONFIRMED_NONE = "none";
 
-    private static final Pattern LABEL_MENU = Pattern.compile("<col=735a28>(.+)</col>: (<col=5f5f5f>)?(.+)");
-    private static final Pattern LABEL_MENU_NEW = Pattern.compile("<col=ffffff>(.+)</col>: (<col=5f5f5f>)?(.+)");
-    // Tree Gnome Village is always the first row and always available; a cheap length check
-    // before the regex. "<col=735a28>1</col>: Tree Gnome Village" and its new-menu twin are 39.
-    private static final int FIRST_ROW_LENGTH = 39;
-
-    private final Client client;
-    private final ClientThread clientThread;
     private final ConfigManager configManager;
     private final String configGroup;
     private final PathfinderConfig pathfinderConfig;
     private final Runnable onSynced;
-
-    // Whether the travel menu has been parsed THIS session. Distinct from the set being non-null:
-    // a restored snapshot fills the set but must not block the fresher live read when the menu
-    // opens (a newly planted tree only shows up in the menu).
     @Getter(AccessLevel.PACKAGE) private boolean parsedLive;
 
-    /** Whether the travel menu has been seen this session or restored, so the planted set is known. */
     boolean isSynced() { return pathfinderConfig.availableSpiritTrees != null; }
 
-    /** Whether the set came from the live menu this session rather than the snapshot. */
-
-    /** The farmable trees detected as planted-and-grown (menu order), or empty when not synced. */
+    /** The planted patches in menu order. */
     List<String> planted() {
         Set<String> available = pathfinderConfig.availableSpiritTrees;
         if (available == null) return List.of();
-        List<String> planted = new ArrayList<>();
-        for (var name : PathfinderConfig.FARMABLE_SPIRIT_TREES) {
-            if (available.contains(name)) planted.add(name);
-        }
+        List<String> planted = new ArrayList<>(PathfinderConfig.FARMABLE_SPIRIT_TREES);
+        planted.retainAll(available);
         return planted;
     }
 
-    /** A widget opened: the travel menu (either interface) is parsed once per session. */
-    void widgetLoaded(int groupId) {
-        if (parsedLive) return;
-        switch (groupId) {
-            case InterfaceID.MENU:
-                clientThread.invokeLater(() -> parseMenu(false));
-                break;
-            case InterfaceID.MENU_NEW:
-                clientThread.invokeLater(() -> parseMenu(true));
-                break;
-            default:
-                break;
+    /**
+     * Both the classic and modern menu scripts receive the title followed by the pipe-separated
+     * options. Read the server's list before the UI adds hotkeys, colours the numbering or hides rows.
+     */
+    void scriptPreFired(ScriptPreFired event) {
+        if ((event.getScriptId() != MENU && event.getScriptId() != MENU_NEW) || event.getScriptEvent() == null) return;
+        Object[] args = event.getScriptEvent().getArguments();
+        if (args == null || args.length < 3 || !TITLE.equals(args[1])) return;
+        for (int i = 2; i < args.length; i++) {
+            if (args[i] instanceof String) {
+                Set<String> available = parseOptions((String) args[i]);
+                if (available == null) return;
+                parsedLive = true;
+                if (available.equals(pathfinderConfig.availableSpiritTrees)) return;
+                pathfinderConfig.availableSpiritTrees = available;
+                configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_SPIRIT_TREES,
+                    available.isEmpty() ? CONFIRMED_NONE : String.join(",", planted()));
+                onSynced.run();
+                return;
+            }
         }
     }
 
-    /** Restores the persisted set when none is known yet (login, plugin start). */
-    void restore() {
-        if (pathfinderConfig.availableSpiritTrees != null) return;
-        String raw = configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_SPIRIT_TREES);
-        if (raw != null)
-            pathfinderConfig.availableSpiritTrees = raw.isEmpty() ? new HashSet<>() : new HashSet<>(Arrays.asList(raw.split(",")));
+    /** Unplanted patches are present but grey. A partial menu cannot replace a good snapshot. */
+    private static Set<String> parseOptions(String options) {
+        Set<String> seen = new HashSet<>();
+        Set<String> available = new HashSet<>();
+        for (String row : options.split("\\|")) {
+            String name = Text.removeTags(row).trim();
+            if (!PathfinderConfig.FARMABLE_SPIRIT_TREES.contains(name)) continue;
+            if (!seen.add(name)) return null;
+            if (!row.contains(DISABLED_COLOUR)) available.add(name);
+        }
+        return seen.size() == PathfinderConfig.FARMABLE_SPIRIT_TREES.size() ? available : null;
     }
 
-    /** Logged out: the next character starts from its own snapshot. */
+    /** Restore old whole-menu snapshots as well as the current patch-only format. */
+    void restore() {
+        if (isSynced()) return;
+        String raw = configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_SPIRIT_TREES);
+        if (raw == null || raw.isEmpty()) return;
+        Set<String> names = new HashSet<>(Arrays.asList(raw.split(",")));
+        boolean validEmpty = CONFIRMED_NONE.equals(raw) || names.contains("Tree Gnome Village");
+        names.retainAll(PathfinderConfig.FARMABLE_SPIRIT_TREES);
+        if (validEmpty || !names.isEmpty()) pathfinderConfig.availableSpiritTrees = names;
+    }
+
     void reset() {
         pathfinderConfig.availableSpiritTrees = null;
         parsedLive = false;
-    }
-
-    private void parseMenu(boolean newMenu) {
-        // Referencing
-        // https://github.com/trs/runelite-teleport-maps/blob/e006270494500ab8e4826903b377bb945ca9fc96/src/main/java/com/mjhylkema/TeleportMaps/components/adventureLog/SpiritTreeMap.java#L141
-        Widget container = newMenu ? client.getWidget(InterfaceID.MENU_NEW, 9) : client.getWidget(InterfaceID.MENU, 3);
-        if (container == null) return;
-        Widget[] children = container.getDynamicChildren();
-        if (children == null || children.length == 0) return;
-        var rows = new String[children.length];
-        for (int i = 0; i < children.length; i++) rows[i] = children[i].getText();
-        Set<String> available = parseLabels(rows, newMenu);
-        if (available == null) return;
-        pathfinderConfig.availableSpiritTrees = available;
-        parsedLive = true;
-        // Persist per character, so next session starts synced instead of asking for a travel-menu
-        // visit again. (Comma-safe: no spirit tree location name contains a comma.)
-        configManager.setRSProfileConfiguration(configGroup, CONFIG_KEY_SPIRIT_TREES, String.join(",", available));
-        onSynced.run();
-    }
-
-    /**
-     * The usable trees named in the menu rows, or null when the rows are not the spirit-tree
-     * travel menu. A greyed row (group 2, the disabled colour tag) is a tree the player cannot use.
-     */
-    static Set<String> parseLabels(String[] rows, boolean newMenu) {
-        if (rows == null || rows.length == 0 || rows[0] == null || rows[0].length() != FIRST_ROW_LENGTH) return null;
-        Pattern pattern = newMenu ? LABEL_MENU_NEW : LABEL_MENU;
-        Set<String> available = new HashSet<>();
-        for (var row : rows) {
-            if (row == null) continue;
-            Matcher matcher = pattern.matcher(row);
-            if (!matcher.matches() || matcher.group(2) != null) continue;
-            available.add(matcher.group(3));
-        }
-        return available;
     }
 }

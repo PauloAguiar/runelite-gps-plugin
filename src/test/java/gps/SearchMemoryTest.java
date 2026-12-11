@@ -2,6 +2,7 @@ package gps;
 
 import com.google.gson.Gson;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -10,8 +11,11 @@ import org.mockito.junit.MockitoJUnitRunner;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -49,15 +53,32 @@ public class SearchMemoryTest
 	}
 
 	@Test
-	public void theFavouriteListIsCapped()
+	public void aFullListRejectsANewNameAndPersistsAnUpdatedFavouriteAcrossRestarts()
 	{
+		AtomicReference<String> profileValue = new AtomicReference<>();
+		doAnswer(call -> {
+			profileValue.set(call.getArgument(2));
+			return null;
+		}).when(configManager).setConfiguration(eq("gps"), eq(ChoiceStore.CONFIG_KEY_FAVORITES), anyString());
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_FAVORITES)).thenAnswer(call -> profileValue.get());
 		SearchMemory memory = memory();
-		for (int i = 0; i < ChoiceStore.FAVORITES_LIMIT + 5; i++)
+		for (int i = 0; i < ChoiceStore.FAVORITES_LIMIT; i++)
 		{
-			memory.addFavorite("Spot " + i, i);
+			assertTrue(memory.addFavorite("Spot " + i, i));
 		}
+
+		SearchMemory reopened = memory();
+		reopened.load();
+		assertEquals(ChoiceStore.FAVORITES_LIMIT, reopened.favorites().size());
+		assertFalse(reopened.addFavorite("Another place", 1234));
+		verify(configManager, times(ChoiceStore.FAVORITES_LIMIT)).setConfiguration(eq("gps"), eq(ChoiceStore.CONFIG_KEY_FAVORITES), anyString());
+		assertTrue(reopened.addFavorite("Spot 0", 1234));
+
+		memory.load();
 		assertEquals(ChoiceStore.FAVORITES_LIMIT, memory.favorites().size());
-		assertTrue("the extras were not added", names(memory.favorites()).contains("Spot 0"));
+		assertEquals(1, names(memory.favorites()).stream().filter("Spot 0"::equals).count());
+		assertEquals(1234, memory.favorites().get(ChoiceStore.FAVORITES_LIMIT - 1).packedPosition);
+		assertFalse(names(memory.favorites()).contains("Another place"));
 	}
 
 	@Test

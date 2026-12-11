@@ -1,6 +1,7 @@
 package gps;
 
 import java.awt.Font;
+import java.io.InputStream;
 import net.runelite.client.config.FontType;
 import net.runelite.client.ui.FontManager;
 import org.junit.Test;
@@ -15,6 +16,49 @@ import static org.junit.Assert.assertTrue;
  */
 public class OverlayFontsTest
 {
+	@Test
+	public void directionMarkersFitRuneLitesOwnFonts() throws Exception
+	{
+		// RuneLite's composed fonts may gain extra glyphs from the operating system.
+		for (Font font : RouteDirectionsOverlay.fontsFor(null))
+		{
+			assertReadableMarkers(font);
+		}
+		// The bundled faces also exercise the fallback on systems with complete glyph coverage.
+		for (String file : new String[]{"runescape.ttf", "runescape_bold.ttf", "runescape_small.ttf"})
+		{
+			try (InputStream stream = FontManager.class.getResourceAsStream(file))
+			{
+				assertReadableMarkers(Font.createFont(Font.TRUETYPE_FONT, stream));
+			}
+		}
+	}
+
+	private static void assertReadableMarkers(Font font)
+	{
+		String[][] rows = {
+			{"      • Use Construct. cape(t)", "      - Use Construct. cape(t)"},
+			{"✓ 1. Construction cape: Tele to POH", "1. Construction cape: Tele to POH"},
+			{"2. 🍄 Fairy ring to AIR → DLR", "2. Fairy ring to AIR -> DLR"},
+			{"3. ⛵ Embark at Port Sarim", "3. Embark at Port Sarim"}
+		};
+		for (String[] row : rows)
+		{
+			String rendered = RouteDirectionsOverlay.labelFor(font, row[0]);
+			assertEquals(font.canDisplayUpTo(row[0]) < 0 ? row[0] : row[1], rendered);
+			assertEquals(-1, font.canDisplayUpTo(rendered));
+		}
+	}
+
+	@Test
+	public void aFontThatSupportsTheDetailMarkerKeepsIt()
+	{
+		Font font = new Font(Font.DIALOG, Font.PLAIN, 14);
+		String original = "      • Use Construct. cape(t)";
+		assertEquals(-1, font.canDisplayUpTo(original));
+		assertEquals(original, RouteDirectionsOverlay.labelFor(font, original));
+	}
+
 	@Test
 	public void theNativeFacesKeepTheirHierarchy()
 	{

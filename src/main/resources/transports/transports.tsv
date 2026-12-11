@@ -4411,8 +4411,17 @@
 2726 3801 0	2726 3805 1	Ascend Steps 19690							
 2727 3805 1	2727 3801 0	Descend Steps 19691							
 2727 3801 0	2727 3805 1	Ascend Steps 19690							
-2740 3830 1	2744 3830 1	Climb Rocky handholds 19846							
-2744 3830 1	2740 3830 1	Climb Rocky handholds 19847							
+# Eagle eyries. The desert boulder can only be cleared from the surface side.
+# Feldip permits descent before the vine grows. The polar cliff needs 35 Agility both ways.
+2740 3830 1	2744 3830 1	Climb Rocky handholds 19846	35 Agility
+2744 3830 1	2740 3830 1	Climb Rocky handholds 19847	35 Agility
+2328 3496 0	1994 4983 3	Enter Cave entrance 19926				2780>14
+1994 4983 3	2328 3496 0	Exit Cave entrance 19891
+3405 3159 0	3419 9562 0	Enter Cave 19798				3088=1
+3405 3159 0	3419 9562 0	Enter Cave 19798	45 Strength			3088=0		6		Push the boulder away from the entrance.
+3419 9562 0	3405 3159 0	Exit Cave 19791				3088=1
+2513 2927 0	2526 9324 0	Climb Tall vine 19988				3109=3		5		Climb the vine, then enter the cave.
+2526 9324 0	2513 2927 0	Exit Cave 19759						5		Climb down the vine.
 2744 3830 1	2707 10205 0	Enter Cave 19762							
 2707 10205 0	2744 3830 1	Exit Cave 19764							
 2707 10206 0	2744 3830 1	Exit Cave 19764							
@@ -4811,6 +4820,14 @@
 2836 3257 0	2833 9658 0	Enter Hole 25154						1	
 									
 # Lunar Isle									
+# Lunar Isle return: Sirsal Banker (3843), not Birds-Eye Jack. Player-observed ejection landing.
+# About 9 seconds per OSRS Wiki, Return Orb. 2448>124 is the first visit to Lunar Isle.
+2097 3919 0	2630 3678 0	Talk-to Sirsal Banker 3843		9083=0		2448>124;4494=0;4534=0		15	Sirsal Banker to Rellekka	Without a Seal of Passage, the banker sends you to Rellekka.
+2098 3919 0	2630 3678 0	Talk-to Sirsal Banker 3843		9083=0		2448>124;4494=0;4534=0		15	Sirsal Banker to Rellekka	Without a Seal of Passage, the banker sends you to Rellekka.
+# The orb restores the banker's return route. Same area in the side-by-side footage; tile estimated from banker arrival.
+# 29712 transforms into 30160 after the elite tasks; use requires the claimed reward. About 7 seconds (OSRS Wiki).
+2101 3918 0	2630 3678 0	Teleport Return Orb 30160				2448>124;4534=1		12	Lunar Return Orb to Rellekka	Western Rellekka docks. Landing tile approximate.
+2100 3917 0	2630 3678 0	Teleport Return Orb 30160				2448>124;4534=1		12	Lunar Return Orb to Rellekka	Western Rellekka docks. Landing tile approximate.
 2128 3893 2	2126 3893 1	Climb Ladder 16961						2	
 2126 3893 1	2128 3893 2	Climb Ladder 16959						2	
 2118 3893 1	2118 3895 0	Climb Ladder 16962						2	
@@ -7848,7 +7865,9 @@
 3144 3471 0	2440 3089 0	Join Castle Wars Zamorakian recruiter 10732						4
 
 # Al Kharid (upstream 8e25aaee Add Shantay Pass arrest transport to Port Sarim jail (#576))
-3304 3124 0	3013 3180 0	Talk-to Shantay 4642						4	Shantay Pass arrest
+3304 3124 0	3013 3180 0	Talk-to Shantay 4642						15	Shantay Pass arrest	Say you're an outlaw and refuse the fine twice.
+# The cell door blocks walking. Pick-lock only works from the inside; attempts retry automatically.
+3014 3181 0	3014 3182 0	Pick-lock Door 9565						10	Leave the Port Sarim jail cell	Wait for the lock to open.
 
 # Wilderness (upstream 20dcdff2 Add Mage Arena entrance/exit levers to transports (#560))
 3105 3956 0	3105 3951 0	Pull Lever 9706					267>0	5

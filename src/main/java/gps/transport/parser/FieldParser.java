@@ -7,6 +7,14 @@ package gps.transport.parser;
  * @param <T> The type of object produced by this parser
  */
 public interface FieldParser<T> {
+    // These decoders have no per-row state. Destination and transport data use the same grammar.
+    SkillRequirementParser SKILLS = new SkillRequirementParser();
+    ItemRequirementParser ITEMS = new ItemRequirementParser();
+    QuestParser QUESTS = new QuestParser();
+    WorldPointParser POINT = new WorldPointParser();
+    VarRequirementParser VARBITS = new VarRequirementParser(VarRequirement.VarType.VARBIT);
+    VarRequirementParser VARPLAYERS = new VarRequirementParser(VarRequirement.VarType.VARPLAYER);
+
     /**
      * Parses a string value into the target type.
      *

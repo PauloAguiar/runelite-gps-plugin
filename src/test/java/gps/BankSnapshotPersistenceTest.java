@@ -46,11 +46,11 @@ public class BankSnapshotPersistenceTest
 	}
 
 	@Test
-	public void nothingWorthSavingEncodesToNull()
+	public void aConfirmedEmptyBankSurvivesRestartButAnUnknownBankDoesNot()
 	{
 		assertNull(BankSnapshotService.encode(null));
-		assertNull(BankSnapshotService.encode(new Item[0]));
-		assertNull(BankSnapshotService.encode(new Item[]{new Item(-1, 0), new Item(4151, 0)}));
+		assertArrayEquals(new Item[0], BankSnapshotService.decode(BankSnapshotService.encode(new Item[0])));
+		assertArrayEquals(new Item[0], BankSnapshotService.decode(BankSnapshotService.encode(new Item[]{new Item(-1, 0), new Item(4151, 0)})));
 	}
 
 	@Test
@@ -59,6 +59,10 @@ public class BankSnapshotPersistenceTest
 		assertNull(BankSnapshotService.decode(null));
 		assertNull(BankSnapshotService.decode(""));
 		assertNull(BankSnapshotService.decode("garbage"));
+		assertNull(BankSnapshotService.decode(","));
+		assertNull(BankSnapshotService.decode("995:2,"));
+		assertNull(BankSnapshotService.decode("995:-1"));
+		assertNull(BankSnapshotService.decode("-1:20"));
 		assertNull(BankSnapshotService.decode("995:100,2434")); // pair missing quantity
 		assertNull(BankSnapshotService.decode("995:abc"));      // non-numeric quantity
 		assertNull(BankSnapshotService.decode(":5"));           // pair missing id

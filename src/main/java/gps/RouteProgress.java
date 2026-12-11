@@ -2,7 +2,6 @@ package gps;
 
 import gps.pathfinder.*;
 import java.util.*;
-import java.util.*;
 import lombok.RequiredArgsConstructor;
 
 /**
@@ -39,29 +38,24 @@ final class RouteProgress {
      * available (callers fall back to straight-line rules).
      */
     static Map<Integer, Integer> walkDistances(CollisionMap map, int fromPacked, int radius) {
-        if (map == null) return null;
+        return map == null ? null : walkDistances(fromPacked, radius, map::canStep);
+    }
+
+    /** Flood the loaded walking graph once; the caller supplies its collision rules. */
+    static Map<Integer, Integer> walkDistances(int start, int radius, java.util.function.BiPredicate<Integer, Integer> canStep) {
         Map<Integer, Integer> distances = new HashMap<>();
-        distances.put(fromPacked, 0);
+        distances.put(start, 0);
         var queue = new ArrayDeque<Integer>();
-        queue.add(fromPacked);
-        int x = WorldPointUtil.unpackWorldX(fromPacked);
-        int y = WorldPointUtil.unpackWorldY(fromPacked);
-        int plane = WorldPointUtil.unpackWorldPlane(fromPacked);
+        queue.add(start);
         while (!queue.isEmpty()) {
-            int tile = queue.poll();
+            int tile = queue.remove();
             int steps = distances.get(tile);
             if (steps >= radius) continue;
-            int tx = WorldPointUtil.unpackWorldX(tile);
-            int ty = WorldPointUtil.unpackWorldY(tile);
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    if (dx == 0 && dy == 0) continue;
-                    int next = WorldPointUtil.packWorldPoint(tx + dx, ty + dy, plane);
-                    if (!distances.containsKey(next) && Math.max(Math.abs(tx + dx - x), Math.abs(ty + dy - y)) <= radius
-                        && map.canStep(tile, next)) {
-                        distances.put(next, steps + 1);
-                        queue.add(next);
-                    }
+            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) {
+                int next = WorldPointUtil.dxdy(tile, dx, dy);
+                if (!distances.containsKey(next) && canStep.test(tile, next)) {
+                    distances.put(next, steps + 1);
+                    queue.add(next);
                 }
             }
         }
@@ -91,30 +85,16 @@ final class RouteProgress {
             // distanceBetween is MAX_VALUE across planes, so other-plane tiles filter out here.
             int straight = WorldPointUtil.distanceBetween(packed, playerPacked);
             Integer walked = walk != null ? walk.get(packed) : null;
-            boolean beyondDoor = i >= doorGate;
-            boolean eligible;
-            int metric;
-            if (walk != null) {
-                // Wall-aware rules: same tile always counts; "on path" needs a genuinely walkable
-                // single step; near-line matches must be walkable in about their straight-line
-                // distance, or the "closeness" is through a wall.
-                if (beyondDoor) eligible = straight == 0;
-                else if (walked != null && walked <= 1) eligible = true;
-                else {
-                    eligible = walked != null && Math.abs(i - reachedIndex) <= STEP_WINDOW && straight <= NEAR_DISTANCE
-                        && walked <= straight + REACH_SLACK;
-                }
-                metric = walked != null ? walked : straight;
+            int offset = Math.abs(i - reachedIndex);
+            int metric = walked == null ? straight : walked;
+            if (i >= doorGate) {
+                if (straight != 0) continue;
             }
             else {
-                // Legacy straight-line rules (no collision map yet).
-                boolean incremental = !beyondDoor && Math.abs(i - reachedIndex) <= STEP_WINDOW && straight <= NEAR_DISTANCE;
-                boolean onPath = straight <= (beyondDoor ? 0 : 1);
-                eligible = incremental || onPath;
-                metric = straight;
+                // A collision map can rule out a nearby tile even when it looks close on screen.
+                if (walk != null && walked == null) continue;
+                if (metric > 1 && (offset > STEP_WINDOW || straight > NEAR_DISTANCE || metric > straight + REACH_SLACK)) continue;
             }
-            if (!eligible) continue;
-            int offset = Math.abs(i - reachedIndex);
             if (metric < bestDistance || (metric == bestDistance && offset < bestOffset)) {
                 best = i;
                 bestDistance = metric;

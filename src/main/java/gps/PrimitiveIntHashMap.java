@@ -35,7 +35,6 @@ public class PrimitiveIntHashMap<V> {
     private Object[] values;
     private int size;
     private int capacity;
-    private int maxSize;
     private int mask;
 
     /**
@@ -59,9 +58,7 @@ public class PrimitiveIntHashMap<V> {
             throw new IllegalArgumentException("Load factor must be between 0 and 1");
 
         this.loadFactor = loadFactor;
-        size = 0;
-        setNewSize(initialSize);
-        recreateArrays();
+        allocate(initialSize);
     }
 
     /**
@@ -73,7 +70,6 @@ public class PrimitiveIntHashMap<V> {
         this.loadFactor = source.loadFactor;
         this.size = source.size;
         this.capacity = source.capacity;
-        this.maxSize = source.maxSize;
         this.mask = source.mask;
         this.keys = source.keys.clone();
         this.values = source.values.clone();
@@ -145,8 +141,7 @@ public class PrimitiveIntHashMap<V> {
      */
     @SuppressWarnings("unchecked") public V getOrDefault(int key, V defaultValue) {
         int slot = findSlot(key);
-        if (slot < 0) return defaultValue;
-        return (V) values[slot];
+        return values[slot] == null ? defaultValue : (V) values[slot];
     }
 
     /**
@@ -167,87 +162,52 @@ public class PrimitiveIntHashMap<V> {
     @SuppressWarnings({"unchecked"}) public <E> V put(int key, V value) {
         if (value == null) throw new IllegalArgumentException("Cannot insert a null value");
 
-        int i = (hash(key) & 0x7FFFFFFF) & mask;
-        while (values[i] != null) {
-            if (keys[i] == key) {
-                V previous = (V) values[i];
-                if (previous instanceof Collection<?> && value instanceof Collection<?>) { // append
-                    try {
-                        Collection<E> prevCollection = (Collection<E>) values[i];
-                        Collection<E> newCollection = (Collection<E>) value;
-                        prevCollection.addAll(newCollection);
-                    }
-                    catch (ClassCastException | UnsupportedOperationException e) {
-                        // If the collections contain incompatible types or the operation is not
-                        // supported, just replace instead of append
-                        values[i] = value;
-                    }
+        int i = findSlot(key);
+        V previous = (V) values[i];
+        if (previous != null) {
+            if (previous instanceof Collection<?> && value instanceof Collection<?>) {
+                try {
+                    ((Collection<E>) previous).addAll((Collection<E>) value);
+                    return previous;
                 }
-                else { // replace
-                    values[i] = value;
+                catch (ClassCastException | UnsupportedOperationException e) {
+                    // Incompatible or immutable collections fall back to replacement.
                 }
-                return previous;
             }
-            i = (i + 1) & mask;
+            values[i] = value;
+            return previous;
         }
-
         keys[i] = key;
         values[i] = value;
-        incrementSize();
+        if (++size >= capacity) rehash();
         return null;
     }
 
     private int findSlot(int key) {
-        int i = (hash(key) & 0x7FFFFFFF) & mask;
-        while (values[i] != null) {
-            if (keys[i] == key) return i;
-            i = (i + 1) & mask;
-        }
-        return -1;
+        int i = hash(key) & mask;
+        while (values[i] != null && keys[i] != key) i = (i + 1) & mask;
+        return i;
     }
 
-    private void incrementSize() {
-        size++;
-        if (size >= capacity) rehash();
+    private void allocate(int requested) {
+        // Strictly round up to the next power of two, capped at the largest positive power.
+        int length = Integer.highestOneBit(Math.min(1 << 29, Math.max(MINIMUM_SIZE - 1, requested))) << 1;
+        mask = length - 1;
+        capacity = (int) (length * loadFactor);
+        keys = new int[length];
+        values = new Object[length];
     }
 
-    private int getNewMaxSize(int size) {
-        int nextPow2 = -1 >>> Integer.numberOfLeadingZeros(size);
-        if (nextPow2 >= (Integer.MAX_VALUE >>> 1)) return (Integer.MAX_VALUE >>> 1) + 1;
-        return nextPow2 + 1;
-    }
-
-    private void setNewSize(int size) {
-        if (size < MINIMUM_SIZE) size = MINIMUM_SIZE - 1;
-
-        maxSize = getNewMaxSize(size);
-        mask = maxSize - 1;
-        capacity = (int) (maxSize * loadFactor);
-    }
-
-    private void growCapacity() { setNewSize(maxSize); }
-
-    // Grow the table then rehash all the values into it and discard the old arrays
     private void rehash() {
-        growCapacity();
-
         int[] oldKeys = keys;
         Object[] oldValues = values;
-        recreateArrays();
-
+        allocate(oldKeys.length);
         for (int i = 0; i < oldValues.length; ++i) {
             if (oldValues[i] == null) continue;
-
-            int slot = (hash(oldKeys[i]) & 0x7FFFFFFF) & mask;
-            while (values[slot] != null) slot = (slot + 1) & mask;
+            int slot = findSlot(oldKeys[i]);
             keys[slot] = oldKeys[i];
             values[slot] = oldValues[i];
         }
-    }
-
-    private void recreateArrays() {
-        keys = new int[maxSize];
-        values = new Object[maxSize];
     }
 
     /**
@@ -258,7 +218,7 @@ public class PrimitiveIntHashMap<V> {
      */
     public double calculateFullness() {
         if (size == 0) return Double.NaN;
-        return 100.0 * (double) size / (double) maxSize;
+        return 100.0 * size / keys.length;
     }
 
     /**

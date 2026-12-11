@@ -1,7 +1,6 @@
 package gps;
 
-import java.io.*;
-import java.util.*;
+import static gps.transport.parser.TsvParser.resourceRows;
 import java.util.*;
 import lombok.*;
 
@@ -40,38 +39,16 @@ import lombok.*;
 
     private static Map<String, ItemVariations> load() {
         Map<String, ItemVariations> families = new LinkedHashMap<>();
-        for (var row : rows("/item-variations.tsv")) {
+        for (var row : resourceRows("/item-variations.tsv")) {
             ItemVariations family = families.computeIfAbsent(row[0], ItemVariations::new);
             family.ids = Arrays.copyOf(family.ids, family.ids.length + 1);
             family.ids[family.ids.length - 1] = Integer.parseInt(row[1]);
         }
-        for (var row : rows("/rune-sources.tsv")) {
+        for (var row : resourceRows("/rune-sources.tsv")) {
             ItemVariations rune = families.get(row[0]);
             rune.staves = row.length > 1 && !row[1].isEmpty() ? families.get(row[1]) : null;
             rune.offhands = row.length > 2 && !row[2].isEmpty() ? families.get(row[2]) : null;
         }
         return families;
-    }
-
-    /** The data rows of a TSV resource: comment lines and the header skipped, fields tab-split. */
-    static List<String[]> rows(String resource) {
-        List<String[]> rows = new ArrayList<>();
-        try (InputStream in = ItemVariations.class.getResourceAsStream(resource);
-            Scanner scanner = new Scanner(in, "UTF-8")) {
-            boolean header = true;
-            while (scanner.hasNextLine()) {
-                String line = scanner.nextLine();
-                if (line.isEmpty() || line.startsWith("#")) continue;
-                if (header) {
-                    header = false;
-                    continue;
-                }
-                rows.add(line.split("\t"));
-            }
-        }
-        catch (IOException e) {
-            throw new IllegalStateException(resource, e);
-        }
-        return rows;
     }
 }

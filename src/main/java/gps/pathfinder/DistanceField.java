@@ -4,7 +4,6 @@ import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldPlane;
 import static gps.WorldPointUtil.unpackWorldX;
 import static gps.WorldPointUtil.unpackWorldY;
-import static net.runelite.api.Constants.REGION_SIZE;
 
 import java.util.*;
 import gps.*;
@@ -33,13 +32,12 @@ import gps.transport.*;
  * {@link #UNREACHED}; the heuristic maps them to its floor, which the consistency argument covers
  * because a forward transport edge into the flooded region implies its reversed edge existed in
  * the flood (so its origin would have been flooded) — EXCEPT teleport/transport landings on
- * blocked tiles, which the walking flood cannot step onto; {@link #patchBlockedLandings} values
+ * blocked tiles, which the walking flood cannot step onto; {@link #patchBlockedLanding} values
  * those from their step-off neighbours after the flood (leaving them at the floor overestimated
  * the remaining cost, burying genuinely cheap routes through such landings).
  */
 public final class DistanceField {
     public static final int UNREACHED = Integer.MAX_VALUE;
-    private static final short EMPTY = -1;
     // Distances are stored as shorts; anything longer than this is indistinguishable from
     // unreached for heuristic purposes (searches never run that far).
     private static final int MAX_DISTANCE = Short.MAX_VALUE - 1;
@@ -49,14 +47,7 @@ public final class DistanceField {
     // unflooded tile's true remaining provably exceeds the horizon, so reporting the horizon as its
     // heuristic is always admissible); overshooting just floods a little more.
     private static final int HORIZON_SLACK = 64;
-    // The eight neighbour offsets (four cardinals, then four diagonals), shared by expandWalking and
-    // patchBlockedLandings. Static so the per-tile flood never re-allocates them.
-    private static final int[] DX = {-1, 1, 0, 0, -1, 1, -1, 1};
-    private static final int[] DY = {0, 0, -1, 1, -1, -1, 1, 1};
-
-    private final SplitFlagMap.RegionExtent regionExtents;
-    private final int widthInclusive;
-    private final short[][] regions;
+    private final RegionCosts costs;
     private final CollisionMap map;
     // Reused scratch for expandWalking's neighbour walkability. The flood is single-threaded per
     // DistanceField instance, so one buffer avoids a boolean[8] allocation on every settled tile —
@@ -73,54 +64,15 @@ public final class DistanceField {
 
     private DistanceField(CollisionMap map) {
         this.map = map;
-        regionExtents = SplitFlagMap.getRegionExtents();
-        widthInclusive = regionExtents.getWidth() + 1;
-        int heightInclusive = regionExtents.getHeight() + 1;
-        regions = new short[widthInclusive * heightInclusive][];
+        costs = new RegionCosts(map);
     }
 
     /** The field value for a packed tile: cost lower bound to the nearest target, or UNREACHED. */
-    public int distance(int packedPosition) {
-        int x = unpackWorldX(packedPosition);
-        int y = unpackWorldY(packedPosition);
-        int plane = unpackWorldPlane(packedPosition);
-        int regionIndex = getRegionIndex(x / REGION_SIZE, y / REGION_SIZE);
-        if (regionIndex < 0 || regionIndex >= regions.length) return UNREACHED;
-        short[] region = regions[regionIndex];
-        if (region == null) return UNREACHED;
-        int index = tileIndex(x, y, plane, region.length);
-        if (index < 0) return UNREACHED;
-        short value = region[index];
-        return value == EMPTY ? UNREACHED : value;
-    }
+    public int distance(int packedPosition) { return costs.distance(packedPosition); }
 
-    /** Relaxes a tile to the given distance; true when it improved (and should be enqueued). */
-    private boolean relax(int x, int y, int plane, int distance) {
-        int regionIndex = getRegionIndex(x / REGION_SIZE, y / REGION_SIZE);
-        if (regionIndex < 0 || regionIndex >= regions.length) return false;
-        short[] region = regions[regionIndex];
-        if (region == null) {
-            byte planeCount = map.getRegionPlaneCounts(regionIndex);
-            region = new short[planeCount * REGION_SIZE * REGION_SIZE];
-            Arrays.fill(region, EMPTY);
-            regions[regionIndex] = region;
-        }
-        int index = tileIndex(x, y, plane, region.length);
-        if (index < 0) return false;
-        short clamped = (short) Math.min(distance, MAX_DISTANCE);
-        short current = region[index];
-        if (current != EMPTY && current <= clamped) return false;
-        region[index] = clamped;
-        return true;
-    }
-
-    private int getRegionIndex(int regionX, int regionY) {
-        return (regionX - regionExtents.minX) + (regionY - regionExtents.minY) * widthInclusive;
-    }
-
-    private static int tileIndex(int x, int y, int plane, int regionLength) {
-        int index = (plane * REGION_SIZE + (y % REGION_SIZE)) * REGION_SIZE + (x % REGION_SIZE);
-        return index < regionLength ? index : -1;
+    private void relax(int packed, int distance, IntBucketQueue queue) {
+        int cost = Math.min(distance, MAX_DISTANCE);
+        if (costs.improve(packed, (short) cost, false)) queue.add(packed, cost, false);
     }
 
     /**
@@ -169,35 +121,24 @@ public final class DistanceField {
         var field = new DistanceField(map);
         PrimitiveIntHashMap<Map<Integer, Integer>> reverseTransports = buildReverseTransportIndex(config);
         var settled = new VisitedTiles(map);
-        var fifo = new IntDeque(4096);
-        // Transport relaxations only (a few tens of thousands at most): boxed entries are fine.
-        // Entry = (distance << 32) | (packed & 0xFFFFFFFF); natural ordering sorts by distance.
-        var heap = new PriorityQueue<Long>();
+        var queue = new IntBucketQueue();
         // Bounded mode: cheapest cast cost per origin-free teleport landing, for in-flood floor
-        // discovery. Null = unbounded (full flood).
-        PrimitiveIntHashMap<Integer> landingCasts = costMultiple > 0 ? buildTeleportLandingIndex(config) : null;
+        // discovery. Even an unbounded flood needs these destinations for blocked landings.
+        var landingCasts = buildTeleportLandingIndex(config);
         int cheapestFloor = Integer.MAX_VALUE;
         long horizonTarget = Long.MAX_VALUE;
 
-        for (int target : targets) {
-            int x = unpackWorldX(target);
-            int y = unpackWorldY(target);
-            int plane = unpackWorldPlane(target);
-            if (field.relax(x, y, plane, 0)) fifo.addLast(target);
-        }
+        for (int target : targets) field.relax(target, 0, queue);
 
-        while (!fifo.isEmpty() || !heap.isEmpty()) {
-            int packed;
-            if (!heap.isEmpty() && (fifo.isEmpty() || (heap.peek() >>> 32) < field.distance(fifo.peekFirst())))
-                packed = (int) (long) heap.poll();
-            else packed = fifo.pollFirst();
+        while (!queue.isEmpty()) {
+            int packed = queue.poll();
             int x = unpackWorldX(packed);
             int y = unpackWorldY(packed);
             int plane = unpackWorldPlane(packed);
             if (!settled.set(x, y, plane, false)) continue;
             int distance = field.distance(packed);
 
-            if (landingCasts != null) {
+            if (costMultiple > 0) {
                 // Everything below the popped distance is settled (cost-ordered), so once it passes
                 // the horizon nothing else can matter: unflooded tiles provably lie beyond it.
                 if (distance > horizonTarget) {
@@ -211,23 +152,18 @@ public final class DistanceField {
                 }
             }
 
-            field.expandWalking(packed, x, y, plane, distance, fifo, settled, config, reverseTransports);
+            field.expandWalking(x, y, plane, distance, queue, settled, config, reverseTransports);
 
             Map<Integer, Integer> intoHere = reverseTransports.get(packed);
             if (intoHere != null) {
                 for (var edge : intoHere.entrySet()) {
                     int origin = edge.getKey();
-                    int cost = edge.getValue();
-                    int candidate = distance + cost;
-                    int ox = unpackWorldX(origin);
-                    int oy = unpackWorldY(origin);
-                    int oplane = unpackWorldPlane(origin);
-                    if (!settled.get(ox, oy, oplane, false) && field.relax(ox, oy, oplane, candidate))
-                        heap.add(((long) candidate << 32) | (origin & 0xFFFFFFFFL));
+                    if (!settled.get(origin, false)) field.relax(origin, distance + edge.getValue(), queue);
                 }
             }
         }
-        field.patchBlockedLandings(config, reverseTransports.keys());
+        reverseTransports.forEach((landing, edges) -> field.patchBlockedLanding(landing));
+        landingCasts.forEach((landing, cost) -> field.patchBlockedLanding(landing));
         return field;
     }
 
@@ -245,40 +181,21 @@ public final class DistanceField {
      * origin-free teleport landings, which have no reverse edges, and landings whose step-off
      * neighbours settled only after the horizon cut the flood.
      */
-    private void patchBlockedLandings(PathfinderConfig config, int[] transportDestinations) {
-        Set<Integer> landings = new HashSet<>();
-        for (int destination : transportDestinations) landings.add(destination);
-        for (boolean bankVisited : new boolean[]{false, true}) {
-            for (var teleport : config.getUsableTeleports(bankVisited)) {
-                if (teleport.getDestination() != WorldPointUtil.UNDEFINED) landings.add(teleport.getDestination());
-            }
+    private void patchBlockedLanding(int landing) {
+        int x = unpackWorldX(landing);
+        int y = unpackWorldY(landing);
+        int plane = unpackWorldPlane(landing);
+        if (distance(landing) != UNREACHED || !map.isBlocked(x, y, plane)) return;
+        // Forward step-off adjacency from a blocked tile (CollisionMap.getTileNeighbors'
+        // isBlocked branch): any unblocked cardinal; diagonals need both flanking cardinals too.
+        map.walkingDirections(x, y, plane, traversable);
+        int best = UNREACHED;
+        for (int i = 0; i < 8; i++) {
+            if (!traversable[i]) continue;
+            int neighbour = distance(OrdinalDirection.ALL[i].stepFrom(landing));
+            if (neighbour != UNREACHED && neighbour + 1 < best) best = neighbour + 1;
         }
-        for (int landing : landings) {
-            int x = unpackWorldX(landing);
-            int y = unpackWorldY(landing);
-            int plane = unpackWorldPlane(landing);
-            if (distance(landing) != UNREACHED || !map.isBlocked(x, y, plane)) continue;
-            // Forward step-off adjacency from a blocked tile (CollisionMap.getTileNeighbors'
-            // isBlocked branch): any unblocked cardinal; diagonals need both flanking cardinals too.
-            boolean westBlocked = map.isBlocked(x - 1, y, plane);
-            boolean eastBlocked = map.isBlocked(x + 1, y, plane);
-            boolean southBlocked = map.isBlocked(x, y - 1, plane);
-            boolean northBlocked = map.isBlocked(x, y + 1, plane);
-            boolean[] stepOpen = {
-                !westBlocked, !eastBlocked, !southBlocked, !northBlocked,
-                !map.isBlocked(x - 1, y - 1, plane) && !westBlocked && !southBlocked,
-                !map.isBlocked(x + 1, y - 1, plane) && !eastBlocked && !southBlocked,
-                !map.isBlocked(x - 1, y + 1, plane) && !westBlocked && !northBlocked,
-                !map.isBlocked(x + 1, y + 1, plane) && !eastBlocked && !northBlocked,
-            };
-            int best = UNREACHED;
-            for (int i = 0; i < 8; i++) {
-                if (!stepOpen[i]) continue;
-                int neighbour = distance(packWorldPoint(x + DX[i], y + DY[i], plane));
-                if (neighbour != UNREACHED && neighbour + 1 < best) best = neighbour + 1;
-            }
-            if (best != UNREACHED) relax(x, y, plane, best);
-        }
+        if (best != UNREACHED) costs.improve(landing, (short) Math.min(best, MAX_DISTANCE), false);
     }
 
     /**
@@ -287,47 +204,17 @@ public final class DistanceField {
      * the forward rules for transport endpoints standing on blocked tiles (e.g. fairy ring
      * platforms) with a superset bias — extra edges only shorten the field, which is safe.
      */
-    private void expandWalking(int packed, int x, int y, int plane, int distance,
-        IntDeque fifo, VisitedTiles settled, PathfinderConfig config,
+    private void expandWalking(int x, int y, int plane, int distance, IntBucketQueue queue, VisitedTiles settled, PathfinderConfig config,
         PrimitiveIntHashMap<Map<Integer, Integer>> reverseTransports) {
-        boolean fromBlocked = map.isBlocked(x, y, plane);
-        if (map.isBlocked(x, y, plane)) {
-            boolean westBlocked = map.isBlocked(x - 1, y, plane);
-            boolean eastBlocked = map.isBlocked(x + 1, y, plane);
-            boolean southBlocked = map.isBlocked(x, y - 1, plane);
-            boolean northBlocked = map.isBlocked(x, y + 1, plane);
-            traversable[0] = !westBlocked;
-            traversable[1] = !eastBlocked;
-            traversable[2] = !southBlocked;
-            traversable[3] = !northBlocked;
-            traversable[4] = !map.isBlocked(x - 1, y - 1, plane) && !westBlocked && !southBlocked;
-            traversable[5] = !map.isBlocked(x + 1, y - 1, plane) && !eastBlocked && !southBlocked;
-            traversable[6] = !map.isBlocked(x - 1, y + 1, plane) && !westBlocked && !northBlocked;
-            traversable[7] = !map.isBlocked(x + 1, y + 1, plane) && !eastBlocked && !northBlocked;
-        }
-        else {
-            // Diagonals composed exactly like CollisionMap's private sw/se/nw/ne: the diagonal is
-            // walkable when all four half-edges around it are.
-            boolean w = map.w(x, y, plane);
-            boolean e = map.e(x, y, plane);
-            boolean s = map.s(x, y, plane);
-            boolean n = map.n(x, y, plane);
-            traversable[0] = w;
-            traversable[1] = e;
-            traversable[2] = s;
-            traversable[3] = n;
-            traversable[4] = s && map.w(x, y - 1, plane) && w && map.s(x - 1, y, plane);
-            traversable[5] = s && map.e(x, y - 1, plane) && e && map.s(x + 1, y, plane);
-            traversable[6] = n && map.w(x, y + 1, plane) && w && map.n(x - 1, y, plane);
-            traversable[7] = n && map.e(x, y + 1, plane) && e && map.n(x + 1, y, plane);
-        }
+        boolean fromBlocked = map.walkingDirections(x, y, plane, traversable);
         for (int i = 0; i < 8; i++) {
-            int nx = x + DX[i];
-            int ny = y + DY[i];
+            var direction = OrdinalDirection.ALL[i];
+            int nx = x + direction.x;
+            int ny = y + direction.y;
             boolean canStep = traversable[i];
             if (!canStep && map.isBlocked(nx, ny, plane)) {
                 int neighborPacked = packWorldPoint(nx, ny, plane);
-                boolean cardinal = Math.abs(DX[i] + DY[i]) == 1;
+                boolean cardinal = i < 4;
                 if (cardinal && config.getTransportsPacked(true)
                     .getOrDefault(neighborPacked, TransportAvailability.EMPTY_TRANSPORTS).length > 0) {
                     // Mirror of the forward rule that lets a path step onto a blocked tile hosting
@@ -349,7 +236,7 @@ public final class DistanceField {
                 }
             }
             if (!canStep || settled.get(nx, ny, plane, false)) continue;
-            if (relax(nx, ny, plane, distance + 1)) fifo.addLast(packWorldPoint(nx, ny, plane));
+            relax(packWorldPoint(nx, ny, plane), distance + 1, queue);
         }
     }
 
@@ -397,10 +284,7 @@ public final class DistanceField {
     static PrimitiveIntHashMap<Map<Integer, Integer>> buildReverseTransportIndex(PathfinderConfig config) {
         var index = new PrimitiveIntHashMap<Map<Integer, Integer>>(4096);
         for (boolean bankVisited : new boolean[]{false, true}) {
-            PrimitiveIntHashMap<Transport[]> transports = config.getTransportsPacked(bankVisited);
-            for (int origin : transports.keys()) {
-                Transport[] set = transports.get(origin);
-                if (set == null) continue;
+            config.getTransportsPacked(bankVisited).forEach((origin, set) -> {
                 for (var transport : set) {
                     int destination = transport.getDestination();
                     if (destination == WorldPointUtil.UNDEFINED) continue;
@@ -417,7 +301,7 @@ public final class DistanceField {
                     // and house-mediated best routes only surfaced after "+" (user capture pair).
                     byOrigin.merge(origin, cost, Math::min);
                 }
-            }
+            });
         }
         return index;
     }

@@ -7,14 +7,16 @@ holding a teleport's key from the nexus enum (game cache enum 1377, client scrip
 portal destination this writes two rows with the same landing:
   menu row        "Teleport Portal Nexus 33408", any slot holding the key, 3 ticks (open the
                   Teleport Menu, press the key)
-  left-click row  the left-click varbit holding the key, 1 tick
+  left-click row  the same installed slot plus its selected left-click key, 1 tick
 Varrock, Camelot and Watchtower slots also offer their Grand Exchange, Seers' Village and
-Yanille alternates, so those rows are gated on the primary's slot (and the alternate's own key
-for the left-click). The chamber's own toggle varbits (4560, 4585, 4548) are dropped; the
+Yanille alternates when the matching diary reward is claimed. Those rows need the primary
+slot and diary reward, plus the alternate's own key for left-click. The chamber's toggle
+varbits (4560, 4585, 4548) are dropped; the
 respawn and Troll Stronghold state gates are kept. The block between the markers is regenerated
 on every run; the chamber rows are the source of truth, so edit those and rerun:
   python scripts/derive_nexus_rows.py
 """
+import csv
 import io
 import os
 import sys
@@ -26,10 +28,17 @@ END = '# <<< Portal nexus rows'
 ORIGIN = '1928 5731 0'
 ACTION = 'Teleport Portal Nexus 33408'
 LEFT_CLICK = 6653
-SLOTS = list(range(6654, 6669)) + [6554, 6555, 6556] + list(range(10080, 10092)) + list(range(10019, 10024)) + list(range(20111, 20121))
+with open(os.path.join(ROOT, 'src', 'main', 'resources', 'poh', 'nexus-slots.tsv'), encoding='utf-8') as slots_file:
+    SLOTS = [int(row['personalVarbit']) for row in csv.DictReader(slots_file, delimiter='\t')]
 TOGGLES = {'4560', '4585', '4548'}
 MENU_TICKS = '3'
 LEFT_CLICK_TICKS = '1'
+# The game checks these reward tiers when adding the bonus row to the menu (scripts 2674 and 2664).
+ALTERNATE_REWARDS = {
+    'Grand Exchange Portal': '4520=1||4521=1||4522=1',
+    "Seers' Village Portal": '4517=1||4518=1',
+    'Yanille Portal': '4501=1||4502=1',
+}
 # Chamber display info -> (slot key, left-click key); alternates ride on the primary's slot.
 KEYS = {
     'Varrock Portal': (1, 1), 'Grand Exchange Portal': (1, 151), 'Lumbridge Portal': (2, 2), 'Falador Portal': (3, 3),
@@ -93,13 +102,15 @@ def main():
             continue
         seen.add(key)
         slot_key, click_key = keys
+        if display in ALTERNATE_REWARDS:
+            gates.append(ALTERNATE_REWARDS[display])
         menu_gate = '||'.join('%d=%d' % (slot, slot_key) for slot in SLOTS)
-        for gate, ticks in ((menu_gate, MENU_TICKS), ('%d=%d' % (LEFT_CLICK, click_key), LEFT_CLICK_TICKS)):
+        for shortcut, ticks in (([], MENU_TICKS), (['%d=%d' % (LEFT_CLICK, click_key)], LEFT_CLICK_TICKS)):
             out = [''] * len(columns)
             out[col['Origin']] = ORIGIN
             out[col['Destination']] = fields[col['Destination']]
             out[col['menuOption menuTarget objectID']] = ACTION
-            out[col['Varbits']] = ';'.join(gates + [gate])
+            out[col['Varbits']] = ';'.join(gates + [menu_gate] + shortcut)
             out[col['Duration']] = ticks
             out[col['Display info']] = nexus_name(display)
             out[col['Quests']] = fields[col['Quests']]

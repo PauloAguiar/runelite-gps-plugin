@@ -1,16 +1,14 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
 import gps.pathfinder.*;
 import gps.transport.*;
 import gps.transport.requirement.*;
 import java.util.*;
-import java.util.*;
 import lombok.*;
-import gps.transport.*;
 import net.runelite.api.*;
-import net.runelite.api.*;
-import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.*;
+import static net.runelite.api.gameval.ItemID.COINS;
 import static gps.transport.TransportType.*;
 
 /**
@@ -22,9 +20,11 @@ import static gps.transport.TransportType.*;
  */
 final class RouteDirections {
     /**
-     * Running covers 2 tiles per 0.6s game tick; estimates assume the player runs.
+     * One OSRS game tick takes 0.6 seconds.
      */
     static final double SECONDS_PER_TICK = 0.6;
+
+    private enum StepKind { PLAIN, TRANSPORT, DOOR, OBSTACLE, EMBARK, WAIT }
 
     /**
      * One direction step, the route-path index range [start, end] it spans, and its estimated
@@ -34,55 +34,29 @@ final class RouteDirections {
         private final String text;
         private final int startIndex;
         private final int endIndex;
-        private final int ticks;
-        // True for "Use <method>" steps: rides the overlay can interpolate progress through
-        // (carpet/canoe/glider flights) rather than freezing the ETA until landing.
-        private final boolean transport;
-        // True for "Open <door>" steps: their edge gates progress until actually crossed —
-        // straight-line proximity sees through the closed door.
-        private final boolean door;
-        // True for object-transport obstacles the player must click to cross (agility shortcuts,
-        // stairs/ladders, ...). Like a closed door, the player can't click-walk PAST it, so the
-        // path beyond it is drawn blocked until they use it. Doors carry {@link #door} instead.
-        private final boolean obstacle;
-        // True for the boarding half of a sailing leg: standing on the boarding tile does NOT
-        // finish it — only actually being aboard (the BOARDED varbit) does, else the step
-        // greyed out while the player was still on the dock.
-        private final boolean embark;
-        // Sub-lines rendered indented under the step's own line: the withdraw step's per-item
-        // list, a method step's "Equip"/"Use" callouts. Empty for ordinary steps.
-        private List<String> details = List.of();
+        @With(AccessLevel.PACKAGE) private final int ticks;
+        private final StepKind kind;
+        // The withdraw step's item list or a transport's Equip/Use callouts.
+        private final List<String> details;
+
+        private Step(String text, int startIndex, int endIndex, int ticks, StepKind kind) {
+            this(text, startIndex, endIndex, ticks, kind, List.of());
+        }
 
         private Step(String text, int startIndex, int endIndex, int ticks) {
-            this(text, startIndex, endIndex, ticks, false, false, false, false);
+            this(text, startIndex, endIndex, ticks, StepKind.PLAIN);
         }
 
-        private Step(String text, int startIndex, int endIndex, int ticks, List<String> details) {
-            this(text, startIndex, endIndex, ticks, false, false, false, false);
-            this.details = details;
-        }
+        int startIn(int length) { return Math.max(0, Math.min(startIndex, length - 1)); }
+        int endIn(int length, int start) { return Math.max(start, Math.min(endIndex, length - 1)); }
 
-        /** The same step with another duration (see {@link RouteDirections#alignedToPathCosts}). */
-        Step withTicks(int newTicks) {
-            var copy = new Step(text, startIndex, endIndex, newTicks, transport, door, obstacle, embark);
-            copy.details = details;
-            return copy;
-        }
-
-        private Step(String text, int startIndex, int endIndex, int ticks, boolean transport) {
-            this(text, startIndex, endIndex, ticks, transport, false, false, false);
-        }
-
-        private Step(String text, int startIndex, int endIndex, int ticks, boolean transport, boolean door, boolean obstacle) {
-            this(text, startIndex, endIndex, ticks, transport, door, obstacle, false);
-        }
-
-        private Step(String text, int startIndex, int endIndex, int ticks, boolean transport, boolean door) {
-            this(text, startIndex, endIndex, ticks, transport, door, false);
-        }
-
-        /** Whether the player must interact with something to cross this edge (door or shortcut). */
-        boolean gatesWalk() { return door || obstacle; }
+        // Boarding is a transport step, completed only once the player is aboard.
+        boolean isTransport() { return kind == StepKind.TRANSPORT || isEmbark(); }
+        boolean isWait() { return kind == StepKind.WAIT; }
+        boolean isEmbark() { return kind == StepKind.EMBARK; }
+        boolean isDoor() { return kind == StepKind.DOOR; }
+        boolean isObstacle() { return kind == StepKind.OBSTACLE; }
+        boolean gatesWalk() { return isDoor() || isObstacle(); }
     }
 
     /**
@@ -116,10 +90,11 @@ final class RouteDirections {
             if (!banked && to.isBankVisited()) {
                 banked = true;
                 if (route.isViaBank()) {
-                    steps.add(new Step(walkText("the bank"), legStart, i, walkTicks(walk)));
+                    if (walk > 0) steps.add(new Step("Walk to the bank", legStart, i - 1, walkTicks(walk)));
                     walk = 0;
                     legStart = i;
                     steps.add(withdrawStep(plugin, route, path, i));
+                    if (to.isWalking() && from.getPackedPosition() == to.getPackedPosition()) continue;
                 }
             }
 
@@ -128,17 +103,23 @@ final class RouteDirections {
                 walk = 0;
                 TeleportMethod method = route.getMethods().get(nextMethod);
                 int duration = route.getMethodDurations().get(nextMethod);
+                if (to.getWaitTicks() > 0)
+                    steps.add(new Step("Wait for teleport cooldown", i - 1, i - 1, to.getWaitTicks(), StepKind.WAIT));
                 if (SAILING.equals(method.getType())) addSailingSteps(steps, method, duration, i);
                 else {
                     List<String> callouts = itemCallouts(plugin, route, from, to);
+                    // Several methods can share an edge. Only the selected row's advice applies.
+                    String note = to.getTransport() == null ? null : to.getTransport().getNote();
+                    if (note != null && !callouts.contains(note)) {
+                        callouts = new ArrayList<>(callouts);
+                        callouts.add(note);
+                    }
                     String text = methodText(method);
                     // The verb belongs to the item line when there is one: "Amulet of glory:
                     // Draynor Village" over "Use Amulet of glory(4)", not "Use" twice.
                     if (text.startsWith("Use ") && callouts.stream().anyMatch(line -> line.startsWith("Use ")))
                         text = text.substring(4);
-                    var step = new Step(text + fareText(plugin, from, to), i - 1, i, duration, true);
-                    step.details = callouts;
-                    steps.add(step);
+                    steps.add(new Step(text + fareText(plugin.getPathfinderConfig(), from, to), i - 1, i, duration, StepKind.TRANSPORT, callouts));
                 }
                 nextMethod++;
                 legStart = i;
@@ -147,78 +128,54 @@ final class RouteDirections {
 
             Transport object = findObjectTransport(plugin, from, to);
             ClosedDoors.Door door = object == null ? ClosedDoors.doorBetween(from.getPackedPosition(), to.getPackedPosition()) : null;
-            if (object != null) {
-                // Any transport with menu-style object info becomes its own step: climbs
-                // ("Climb-up Staircase"), agility shortcuts ("Walk-across Log balance"),
-                // mapped doors ("Open Door" — flagged so the door progress gate applies), ...
-                flushWalk(steps, walk, legStart, i - 1);
-                walk = 0;
-                String text = objectText(object) + fareOf(plugin, object);
-                boolean isDoor = isDoorway(object);
-                // Advisory note from the transport data ("fire arrow needed", "can fail") — the
-                // route is offered regardless; the player just gets told what to expect.
-                if (object.getNote() != null) text += " — " + object.getNote();
-                // Doors carry the door flag (closed-state gated); every other object transport
-                // (climbs, agility shortcuts, tunnels) is an obstacle the player must click to
-                // cross, so the path beyond it is blocked until used.
-                steps.add(new Step(text, i - 1, i, Math.max(1, object.getDuration()), false, isDoor, !isDoor));
-                legStart = i;
+            if (object == null && door == null) {
+                // Cap unknown connectors so their coordinate distance cannot inflate a walking leg.
+                walk += Math.min(distanceBetween(from.getPackedPosition(), to.getPackedPosition()), 10);
+                continue;
             }
-            else if (door != null) {
-                // A doorway splits the walking leg: walk up to the door, open it, walk on. Whether
-                // it will actually be closed is live scene state the world overlay handles; as a
-                // step it is a stable landmark either way. Billed at the same cost the search
-                // charged for the crossing, so the step total and the card ETA agree.
-                flushWalk(steps, walk, legStart, i - 1);
-                walk = 0;
-                steps.add(new Step("Open " + door.name, i - 1, i, ClosedDoors.COST_TICKS, false, true));
-                legStart = i;
+            flushWalk(steps, walk, legStart, i - 1);
+            walk = 0;
+            legStart = i;
+            if (object == null) {
+                steps.add(new Step("Open " + door.name, i - 1, i, ClosedDoors.COST_TICKS, StepKind.DOOR));
             }
             else {
-                // Plain walking, or a small connector (shortcut, dungeon entrance). Cap the
-                // contribution so an unrecognised transport edge can never inflate the leg with its
-                // coordinate distance.
-                int distance = WorldPointUtil.distanceBetween(from.getPackedPosition(), to.getPackedPosition());
-                walk += Math.max(1, Math.min(distance, 10));
+                String text = objectText(object) + fareLabel(plugin.getPathfinderConfig().effectiveCoinFare(object));
+                if (object.getNote() != null) text += " — " + object.getNote();
+                StepKind kind = isDoorway(object) ? StepKind.DOOR : StepKind.OBSTACLE;
+                steps.add(new Step(text, i - 1, i, Math.max(1, object.getDuration()), kind));
             }
         }
         if (walk > 0) {
-            steps.add(new Step(reaches ? walkText("the destination") : "Walk as close as possible (can't reach the target)",
+            steps.add(new Step(reaches ? "Walk to the destination" : "Walk to the closest point found",
                 legStart, path.size() - 1, walkTicks(walk)));
         }
-        return alignedToPathCosts(steps, path);
+        return alignedToElapsedTime(steps, path);
     }
 
-    /**
-     * Re-derives each step's duration from the path's cumulative search costs when the path
-     * carries them (plan step N9): a step spanning [start, end] takes {@code (cost[end] -
-     * cost[start]) / 2} ticks, so the per-step times, the overlay's ETA and the route card all
-     * read the one number the search computed. Paths without costs (hand-built, older captures)
-     * keep the estimates above.
-     */
-    private static List<Step> alignedToPathCosts(List<Step> steps, List<PathStep> path) {
-        if (path.isEmpty()) return steps;
-        for (var step : path) {
-            if (step.getCost() == PathStep.UNKNOWN_COST) return steps;
-        }
+    /** Reconstructed elapsed half-ticks, including the interaction and wait on each edge. */
+    static int[] elapsedAt(List<PathStep> path) {
+        if (path.isEmpty() || path.get(0).getElapsedUnits() < 0) return null;
+        var elapsed = new int[path.size()];
+        for (int i = 1; i < elapsed.length; i++) elapsed[i] = elapsed[i - 1] + path.get(i).getElapsedUnits();
+        return elapsed;
+    }
+
+    private static List<Step> alignedToElapsedTime(List<Step> steps, List<PathStep> path) {
+        var elapsed = elapsedAt(path);
+        if (elapsed == null) return steps;
         List<Step> aligned = new ArrayList<>(steps.size());
         for (var step : steps) {
-            int start = Math.max(0, Math.min(step.getStartIndex(), path.size() - 1));
-            int end = Math.max(start, Math.min(step.getEndIndex(), path.size() - 1));
-            int units = Math.max(0, path.get(end).getCost() - path.get(start).getCost());
-            aligned.add(step.withTicks((int) Math.round(units / (double) CostUnits.UNITS_PER_TICK)));
+            int start = step.startIn(path.size()), end = step.endIn(path.size(), start);
+            int ticks = (elapsed[end] - elapsed[start] + 1) / CostUnits.UNITS_PER_TICK;
+            if (step.isTransport() && end > start) {
+                ticks -= path.get(end).getWaitTicks();
+                if (!aligned.isEmpty() && aligned.get(aligned.size() - 1).isEmbark())
+                    ticks -= aligned.get(aligned.size() - 1).getTicks();
+            }
+            aligned.add(start == end ? step : step.withTicks(Math.max(0, ticks)));
         }
         return aligned;
-    }
-
-    /**
-     * The bank-withdrawal step's duration in game ticks: the configured bank-pickup cost (in cost
-     * units) converted to ticks — the SAME value the search charges and the route card's ETA adds,
-     * so the overlay total and the card ETA agree on the bank detour. A negative modifier is a
-     * "favour banking" preference, not negative time, so it's clamped out.
-     */
-    static int bankWithdrawTicks(int costBankPickup) {
-        return (int) Math.round(Math.max(0, costBankPickup) / (double) CostUnits.UNITS_PER_TICK);
     }
 
     /**
@@ -226,47 +183,24 @@ final class RouteDirections {
      */
     private static int walkTicks(int tiles) { return (tiles + 1) / 2; }
 
-    private static final int COINS_ITEM_ID = 995;
-
     /**
      * " — N gp fare" when the edge's transport charges coins (Barnaby's ship, charters,
      * travel carts), else "". A paid crossing looked free in the step list — the fare is a
      * real cost the player must carry, and the card's item chips don't say WHICH step
      * spends it.
      */
-    private static String fareText(ShortestPathPlugin plugin, PathStep from, PathStep to) {
+    private static String fareText(PathfinderConfig config, PathStep from, PathStep to) {
+        if (to.getTransport() != null) return fareLabel(config.effectiveCoinFare(to.getTransport()));
         int fare = Integer.MAX_VALUE;
-        // UNFILTERED edge rows: the route already committed to this edge, and the
-        // availability-filtered sets drop a row whose fare is banked (capture 205518).
-        for (var transport : plugin.getPathfinderConfig().transportsOnEdge(from.getPackedPosition(), to.getPackedPosition())) {
-            int coins = coinsOf(plugin, transport);
+        // Older paths lack the chosen row. Include banked fares in the coordinate fallback.
+        for (var transport : config.transportsOnEdge(from.getPackedPosition(), to.getPackedPosition())) {
+            int coins = config.effectiveCoinFare(transport);
             if (coins > 0) fare = Math.min(fare, coins);
         }
-        return fare == Integer.MAX_VALUE ? "" : " — " + fare + " gp fare";
+        return fare == Integer.MAX_VALUE ? "" : fareLabel(fare);
     }
 
-    private static String fareOf(ShortestPathPlugin plugin, Transport transport) {
-        int coins = coinsOf(plugin, transport);
-        return coins > 0 ? " — " + coins + " gp fare" : "";
-    }
-
-    /** The fare the player actually pays: the listed coins scaled by the charter discount. */
-    private static int coinsOf(ShortestPathPlugin plugin, Transport transport) {
-        int base = coinsOf(transport);
-        if (base <= 0 || plugin == null || plugin.getPathfinderConfig() == null) return base;
-        // A mocked config answers 0: treat anything outside 1..99 as no discount.
-        return PathfinderConfig.scaleCoins(base, plugin.getPathfinderConfig().farePercent(transport));
-    }
-
-    private static int coinsOf(Transport transport) {
-        if (transport.getItemRequirements() == null) return 0;
-        for (var requirement : transport.getItemRequirements().getRequirements()) {
-            for (int itemId : requirement.getItemIds()) {
-                if (itemId == COINS_ITEM_ID) return requirement.getQuantity();
-            }
-        }
-        return 0;
-    }
+    private static String fareLabel(int coins) { return coins > 0 ? " — " + coins + " gp fare" : ""; }
 
     private static Transport findObjectTransport(ShortestPathPlugin plugin, PathStep from, PathStep to) {
         Set<Transport> candidates = plugin.transportsForEdge(from, to);
@@ -280,7 +214,7 @@ final class RouteDirections {
         if (walk <= 0) return;
         // No coordinates or tile counts: they mean nothing to the player. The leg's endpoint is
         // marked in the world instead (section marker / destination pulse), the next step names
-        // what's there, and the time column already sizes the leg.
+        // what's there.
         steps.add(new Step("Walk", legStart, endIndex, walkTicks(walk)));
     }
 
@@ -291,7 +225,7 @@ final class RouteDirections {
      * the arrow is absent (older data), the leg stays one step.
      */
     private static void addSailingSteps(List<Step> steps, TeleportMethod method, int duration, int i) {
-        String label = method.getDisplayInfo() == null ? "" : method.getDisplayInfo();
+        String label = Objects.toString(method.getDisplayInfo(), "");
         String trimmed = label.startsWith("Sailing: ") ? label.substring(9) : label;
         String origin;
         String destination;
@@ -308,15 +242,13 @@ final class RouteDirections {
             destination = "the destination";
         }
         else {
-            steps.add(new Step("\u26F5 " + (trimmed.isEmpty() ? "Sail" : trimmed), i - 1, i, duration, true));
+            steps.add(new Step("\u26F5 " + (trimmed.isEmpty() ? "Sail" : trimmed), i - 1, i, duration, StepKind.TRANSPORT));
             return;
         }
         int sailTicks = Math.max(1, duration - SailingSea.OVERHEAD_TICKS);
-        steps.add(new Step("\u26F5 Embark at " + origin, i - 1, i - 1, Math.max(0, duration - sailTicks), true, false, false, true));
-        steps.add(new Step("Sail to " + destination, i - 1, i, sailTicks, true));
+        steps.add(new Step("\u26F5 Embark at " + origin, i - 1, i - 1, Math.max(0, duration - sailTicks), StepKind.EMBARK));
+        steps.add(new Step("Sail to " + destination, i - 1, i, sailTicks, StepKind.TRANSPORT));
     }
-
-    private static String walkText(String target) { return "Walk to " + target; }
 
     /**
      * The instruction for a method step. Fairy rings get their own glyph and phrasing: the raw
@@ -325,15 +257,17 @@ final class RouteDirections {
      * (ZANARIS) are shouted in the data and get title-cased. Everything else keeps "Use X".
      */
     static String methodText(TeleportMethod method) {
-        if (FAIRY_RING.equals(method.getType()) && method.getDisplayInfo() != null)
+        String info = method.getDisplayInfo();
+        if (HostedHouse.ENTER.equals(info) || method.getType() == TELEPORTATION_PORTAL && info != null && info.startsWith(HostedHouse.LEAVE)) return info;
+        if (FAIRY_RING.equals(method.getType()) && info != null)
             // The mushroom renders via the JVM's system-font fallback (verified in-game on
             // Windows, monochrome); if other platforms report missing-glyph boxes, drop it.
-            return "🍄 Fairy ring to " + fairyRingLabel(method.getDisplayInfo());
+            return "🍄 Fairy ring to " + fairyRingLabel(info);
         // Network methods (balloons, minecarts, mountain guides, ...) phrase themselves as
         // "<Vehicle> to X" — their bare data label is a destination, so "Use Varrock" read as
         // nonsense. Everything else keeps "Use X".
         String routeLabel = method.routeLabel();
-        return routeLabel.equals(method.label()) ? "Use " + method.label() : routeLabel;
+        return routeLabel.equals(method.label()) ? "Use " + routeLabel : routeLabel;
     }
 
     private static String fairyRingLabel(String displayInfo) {
@@ -356,10 +290,16 @@ final class RouteDirections {
      */
     private static Step withdrawStep(ShortestPathPlugin plugin, RouteOption route, List<PathStep> path, int pathIndex) {
         List<String> details = pickupLines(plugin, route);
-        int ticks = bankWithdrawTicks(plugin.getPathfinderConfig().getBankPickupCost());
-        if (details.isEmpty())
-            return new Step(withdrawText(plugin, route, path, pathIndex), pathIndex, pathIndex, ticks);
-        return new Step("Withdraw item(s):", pathIndex, pathIndex, ticks, details);
+        int ticks = (CostUnits.BANK_WITHDRAW + 1) / CostUnits.UNITS_PER_TICK;
+        if (!details.isEmpty()) return new Step("Withdraw item(s):", pathIndex - 1, pathIndex, ticks, StepKind.PLAIN, details);
+
+        // The bank-tile hint resolves these same phrases. An unknown bank yields no items.
+        var config = plugin.getPathfinderConfig();
+        var items = BankPickupRequirements.compute(plugin.getClient(), config.getBankSnapshot(), config,
+            (from, to) -> EdgeTransports.forRouteEdge(config, route, from, to),
+            Set.of(path.get(pathIndex).getPackedPosition()), path, pathIndex).phrases;
+        String pickup = items.isEmpty() ? "item" : String.join(", ", items);
+        return new Step("Withdraw " + pickup + " for: " + TeleportMethod.joinLabels(route.getBankMethods()), pathIndex - 1, pathIndex, ticks);
     }
 
     /**
@@ -370,17 +310,15 @@ final class RouteDirections {
         Client client = plugin.getClient();
         if (client == null) return List.of();
         Map<Integer, Integer> carried = BankPickupRequirements.collectPlayerItems(client);
+        carried.keySet().removeIf(plugin.getPathfinderConfig()::chargeUnconfirmed);
         Set<Transport> rows = EdgeTransports.forRouteEdge(plugin.getPathfinderConfig(), route, from, to);
         // A canoe paddled with the axe stored at the stations: say what the route is counting on.
         for (var row : rows)
             if (CANOE.equals(row.getType()) && plugin.getPathfinderConfig().isCanoeAxeStored())
                 return List.of("Axe stored at the canoe station");
-        RouteItemCue cue = RouteItemCue.ofStep(rows, BankPickupRequirements.fairyRingStaves(client), carried);
+        Set<Integer> worn = BankPickupRequirements.collectItems(client, false, true, null, false).keySet();
+        RouteItemCue cue = RouteItemCue.ofStep(rows, BankPickupRequirements.fairyRingStaves(client), carried, worn);
         if (cue == null) return List.of();
-        Set<Integer> worn = new HashSet<>();
-        ItemContainer equipment = client.getItemContainer(InventoryID.WORN);
-        if (equipment != null)
-            for (var item : equipment.getItems()) worn.add(item.getId());
         return cue.callouts(carried, worn, plugin::wornOnly, id -> client.getItemDefinition(id).getName());
     }
 
@@ -390,8 +328,13 @@ final class RouteDirections {
      */
     static List<String> pickupLines(ShortestPathPlugin plugin, RouteOption route) {
         List<String> details = new ArrayList<>();
+        route.getRoundTripPickups().forEach((id, count) -> {
+            String name = plugin.getClient().getItemDefinition(id).getName();
+            details.add(count > 1 ? count + " × " + name : name);
+        });
         // Connectors first: they are the ones nobody would otherwise know about.
         for (var connector : route.getBankTransports()) {
+            if (route.receiptCovers(connector)) continue;
             String label = objectText(connector);
             String line = pickupLine(plugin, List.of(connector), label == null ? "the way" : label);
             if (line != null && !details.contains(line)) details.add(line);
@@ -405,21 +348,13 @@ final class RouteDirections {
         // carried on no ring row — so the loops above name nothing for a bank-gated ring and
         // the withdraw step listed everything BUT the staff (field capture 20260824-183101:
         // "Withdraw: Salve graveyard tablet" while the ring needed the banked Dramen staff).
-        TeleportMethod bankedRing = null;
-        for (var method : route.getBankMethods()) {
-            if (FAIRY_RING.equals(method.getType())) {
-                bankedRing = method;
-                break;
-            }
-        }
-        for (int i = 0; bankedRing == null && i < route.getBankTransports().size(); i++) {
-            if (FAIRY_RING.equals(route.getBankTransports().get(i).getType()))
-                bankedRing = route.getBankTransports().get(i).method();
-        }
-        int[] staves = BankPickupRequirements.fairyRingStaves(plugin.getClient());
-        if (bankedRing != null && staves.length > 0) {
-            String line = bankedStaffName(plugin, staves) + " — " + joinLabels(Set.of(bankedRing));
-            if (!details.contains(line)) details.add(line);
+        var bankMethods = new LinkedHashSet<>(route.getBankMethods());
+        for (var row : route.getBankTransports()) bankMethods.add(row.method());
+        for (var method : bankMethods) {
+            if (!FAIRY_RING.equals(method.getType())) continue;
+            int[] staves = BankPickupRequirements.fairyRingStaves(plugin.getClient());
+            if (staves.length > 0) details.add(bankedStaffName(plugin, staves) + " — " + method.label());
+            break;
         }
         return details;
     }
@@ -431,8 +366,8 @@ final class RouteDirections {
             for (int staffId : staves) {
                 for (var item : bank) {
                     if (item.getId() == staffId && item.getQuantity() > 0) {
-                        String name = plugin.getClient().getItemDefinition(staffId).getName();
-                        if (name != null && !name.isEmpty() && !"null".equals(name)) return name;
+                        String name = itemName(plugin, staffId);
+                        if (name != null) return name;
                     }
                 }
             }
@@ -443,17 +378,21 @@ final class RouteDirections {
     /** The pickup line for ONE of a route's bank methods, or null when it can't resolve. */
     static String pickupLineFor(ShortestPathPlugin plugin, RouteOption route, TeleportMethod method) {
         List<TeleportMethod> methods = route.getMethods();
-        List<Integer> edges = route.getMethodEdgeIndexes();
         List<PathStep> path = route.getPath();
-        for (int m = 0; m < methods.size() && m < edges.size(); m++) {
+        for (int m = 0; m < methods.size(); m++) {
             if (!methods.get(m).equals(method)) continue;
-            int edge = edges.get(m);
-            if (path == null || edge <= 0 || edge >= path.size()) continue;
+            int edge = route.methodEdgeAt(m);
+            if (edge < 0) continue;
+            Transport chosen = path.get(edge).getTransport();
+            if (chosen != null) {
+                if (route.receiptCovers(chosen)) continue;
+                return pickupLine(plugin, List.of(chosen), method.label());
+            }
             List<Transport> rows = plugin.getPathfinderConfig().transportsOnEdge(
                 path.get(edge - 1).getPackedPosition(), path.get(edge).getPackedPosition());
             if (rows.isEmpty())
                 rows = plugin.getPathfinderConfig().teleportsOnEdge(path.get(edge).getPackedPosition(), method.getDisplayInfo());
-            String line = pickupLine(plugin, rows, joinLabels(Set.of(method)));
+            String line = pickupLine(plugin, rows, method.label());
             if (line != null) return line;
         }
         return null;
@@ -461,49 +400,35 @@ final class RouteDirections {
 
     /** One pickup line for a bank method: its fare attributed, else its items by name. */
     private static String pickupLine(ShortestPathPlugin plugin, List<Transport> rows, String label) {
+        if (rows.isEmpty()) return null;
+        PathfinderConfig config = plugin.getPathfinderConfig();
+        var supplies = new BankPickupRequirements(plugin.getClient(), config.getBankSnapshot(), config);
         for (var row : rows) {
-            int coins = coinsOf(plugin, row);
-            if (coins > 0) return coins + " gp — " + label + " fare";
-            if (row.getItemRequirements() == null) continue;
+            Map<Integer, Integer> pickups = supplies.pickupsFor(row, config.farePercent(row));
+            if (pickups == null || pickups.isEmpty()) continue;
+            if (pickups.size() == 1 && pickups.containsKey(COINS))
+                return pickups.get(COINS) + " gp — " + label + " fare";
             List<String> names = new ArrayList<>();
-            for (var requirement : row.getItemRequirements().getRequirements()) {
-                int[] ids = requirement.getItemIds();
-                if (ids.length == 0) continue;
-                // The first alternative is the data's canonical choice for this slot.
-                String name = plugin.getClient().getItemDefinition(ids[0]).getName();
-                if (name == null || name.isEmpty() || "null".equals(name)) continue;
-                names.add(requirement.getQuantity() > 1 ? name + " (" + requirement.getQuantity() + ")" : name);
-            }
+            pickups.forEach((id, quantity) -> {
+                String name = itemName(plugin, id);
+                if (name != null) names.add(quantity > 1 ? name + " (" + quantity + ")" : name);
+            });
             if (!names.isEmpty()) return String.join(", ", names) + " — " + label;
         }
         return null;
     }
 
-    /**
-     * The single-line fallback: the same pickup phrases as the bank-tile overlay hint,
-     * then the bare method list when even those are unknown. The singleton location set
-     * stands in for the bank-destination guard: this call site already KNOWS index
-     * {@code pathIndex} is the tile where the path flips banked.
-     */
-    private static String withdrawText(ShortestPathPlugin plugin, RouteOption route, List<PathStep> path, int pathIndex) {
-        Item[] bank = plugin.getPathfinderConfig().getBankSnapshot();
-        if (bank != null) {
-            List<String> items = BankPickupRequirements.compute(plugin.getClient(), bank, plugin.getPathfinderConfig(),
-                (a, b) -> EdgeTransports.forRouteEdge(plugin.getPathfinderConfig(), route, a, b),
-                Set.of(path.get(pathIndex).getPackedPosition()), path, pathIndex).phrases;
-            if (!items.isEmpty())
-                return "Withdraw " + String.join(", ", items) + " for: " + joinLabels(route.getBankMethods());
-        }
-        return "Withdraw item for: " + joinLabels(route.getBankMethods());
+    private static String itemName(ShortestPathPlugin plugin, int id) {
+        String name = plugin.getClient().getItemDefinition(id).getName();
+        return name == null || name.isEmpty() || "null".equals(name) ? null : name;
     }
 
-    private static String joinLabels(Set<TeleportMethod> methods) {
-        var sb = new StringBuilder();
-        for (var method : methods) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(method.label());
-        }
-        return sb.toString();
+    static String formatTicks(double ticks) { return formatDuration((int) Math.ceil(ticks * SECONDS_PER_TICK)); }
+
+    /** Seconds as "59s" or "1m 5s". */
+    static String formatDuration(int seconds) {
+        if (seconds < 60) return seconds + "s";
+        return (seconds / 60) + "m " + (seconds % 60) + "s";
     }
 
     /**
@@ -518,11 +443,7 @@ final class RouteDirections {
      */
     static boolean isDoorway(Transport transport) {
         String text = objectText(transport);
-        int origin = transport.getOrigin();
-        int destination = transport.getDestination();
-        return text != null && text.startsWith("Open ")
-            && WorldPointUtil.unpackWorldPlane(origin) == WorldPointUtil.unpackWorldPlane(destination)
-            && WorldPointUtil.distanceBetween2D(origin, destination) <= 2;
+        return text != null && text.startsWith("Open ") && distanceBetween(transport.getOrigin(), transport.getDestination()) <= 2;
     }
 
     static String objectText(Transport transport) {

@@ -1,9 +1,15 @@
 package gps;
 
 import com.google.gson.Gson;
+import gps.pathfinder.TestPathfinderConfig;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Before;
@@ -14,12 +20,15 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -66,6 +75,7 @@ public class RouteControllerTest
 			return null;
 		}).when(clientThread).invokeLater(any(Runnable.class));
 		when(plugin.getClientThread()).thenReturn(clientThread);
+		lenient().when(plugin.roundTripReturnTile()).thenReturn(WorldPointUtil.UNDEFINED);
 		when(plugin.getGpsConfig()).thenReturn(config);
 		when(config.defaultRouteCount()).thenReturn(10);
 
@@ -77,23 +87,228 @@ public class RouteControllerTest
 	}
 
 	@Test
+	public void choosingAPackingTipUsesItsCompleteBankJourneyOnThePage()
+	{
+		controller.start(service);
+		var method = new TeleportMethod(gps.transport.TransportType.TELEPORTATION_ITEM, "Varrock tablet", TARGET);
+		var tip = new RouteOption(List.of(new gps.pathfinder.PathStep(START, false), new gps.pathfinder.PathStep(TARGET, false)),
+			List.of(method), List.of(1), List.of(4), 8, 8, true, Set.of(method), List.of(), 0);
+		tip.markOncePacked();
+		var trip = new RouteOption(List.of(new gps.pathfinder.PathStep(START, false), new gps.pathfinder.PathStep(START, true),
+			new gps.pathfinder.PathStep(TARGET, true)), List.of(method), List.of(2), List.of(4), 23, 16, true, Set.of(method), List.of(), 0);
+		trip.markUsableNow();
+		session.begin(START, Set.of(TARGET), AlternativeRoutesMode.OWNED_PREPARED, WorldPointUtil.UNDEFINED);
+		session.settle(List.of(trip, tip), false, 25, () -> 0);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.select(tip, Set.of(TARGET));
+		assertSame(trip, session.selected());
+		assertEquals(16, session.displayed(Set.of(TARGET)).getRawCost());
+		controller.select(tip, Set.of(TARGET));
+		assertSame(trip, session.selected());
+		verify(plugin, never()).bankForRoute(any());
+	}
+
+	@Test
+	public void packedClickFallsBackOnlyWhileThePlayerStillWantsThatTip()
+	{
+		controller.start(service);
+		var tip = new RouteOption(List.of(), List.of(), List.of(), List.of(), 8, 8, true, Set.of(), List.of(), 0);
+		tip.markOncePacked();
+		session.begin(START, Set.of(TARGET), AlternativeRoutesMode.OWNED_PREPARED, WorldPointUtil.UNDEFINED);
+		session.settle(List.of(tip), false, 25, () -> 0);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		java.util.List<java.util.function.Consumer<RouteOption>> replies = new java.util.ArrayList<>();
+		org.mockito.Mockito.doAnswer(i -> replies.add(i.getArgument(3))).when(service)
+			.searchPackedTrip(eq(START), eq(tip), any(), any());
+		controller.select(tip, Set.of(TARGET));
+		controller.select(tip, Set.of(TARGET));
+		replies.get(0).accept(null);
+		verify(plugin, never()).bankForRoute(any());
+		replies.get(1).accept(null);
+		verify(plugin).bankForRoute(tip);
+	}
+
+	@Test
+	public void newProfilesStartWithBankAndPreviousPlanningChoicesStillOpen()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn(null, "AVAILABLE", "OWNED_WITH_BANK", "ALL_EVERYTHING", "OWNED_PREPARED");
+		for (AlternativeRoutesMode expected : List.of(AlternativeRoutesMode.OWNED_PREPARED, AlternativeRoutesMode.OWNED_INVENTORY,
+			AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.ALL_EVERYTHING, AlternativeRoutesMode.OWNED_PREPARED))
+		{
+			controller.start(service);
+			assertEquals(expected, controller.mode());
+			controller.shutdown();
+		}
+		verify(configManager, never()).setConfiguration(eq("gps"), eq(ChoiceStore.CONFIG_KEY_MODE), any(String.class));
+	}
+
+	@Test
+	public void inventoryRemembersThePreviousPlanningChoiceForThisProfile()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("ALL_EVERYTHING", "OWNED_INVENTORY");
+		controller.start(service);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
+		verify(configManager).setConfiguration("gps", ChoiceStore.CONFIG_KEY_BANK_MODE, "ALL_EVERYTHING");
+
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_BANK_MODE)).thenReturn("ALL_EVERYTHING");
+		controller.restoreMode();
+		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, controller.bankMode());
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_BANK_MODE)).thenReturn(null);
+		assertEquals(AlternativeRoutesMode.OWNED_PREPARED, controller.bankMode());
+	}
+
+	@Test
+	public void aLegacyEverythingProfileKeepsItsCheckboxAfterClosingAndSwitchingToInventory()
+	{
+		Map<String, String> settings = new java.util.HashMap<>();
+		settings.put(ChoiceStore.CONFIG_KEY_MODE, "AVAILABLE");
+		settings.put(ChoiceStore.CONFIG_KEY_BANK_MODE, "ALL_TELEPORTS");
+		when(configManager.getConfiguration(eq("gps"), any(String.class))).thenAnswer(call -> settings.get(call.getArgument(1)));
+		org.mockito.Mockito.doAnswer(call -> {
+			settings.put(call.getArgument(1), call.getArgument(2));
+			return null;
+		}).when(configManager).setConfiguration(eq("gps"), any(String.class), any(String.class));
+		controller.start(service);
+		assertEquals(AlternativeRoutesMode.OWNED_INVENTORY, controller.mode());
+		assertTrue(controller.isMissingGearIncluded());
+		controller.setMode(controller.bankMode());
+		assertTrue(controller.mode().showsPlanningRoutes());
+		controller.setGearPlanningOpen(false);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
+		controller.shutdown();
+		controller.start(service);
+		controller.setMode(controller.bankMode());
+		assertFalse(controller.mode().showsPlanningRoutes());
+		controller.setGearPlanningOpen(true);
+		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, controller.mode());
+		controller.setMissingGearIncluded(false);
+		controller.shutdown();
+		controller.start(service);
+		assertEquals(AlternativeRoutesMode.OWNED_PREPARED, controller.mode());
+		assertFalse(controller.isMissingGearIncluded());
+	}
+
+	@Test
 	@SuppressWarnings("unchecked")
 	public void aModeChangeSavesAndRegeneratesOnceWithTheLastInputs()
 	{
 		controller.start(service);
 		controller.trigger(START, Set.of(TARGET));
-		controller.setMode(AlternativeRoutesMode.ALL_EVERYTHING);
-		controller.setMode(AlternativeRoutesMode.ALL_EVERYTHING);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
+		controller.setMode(AlternativeRoutesMode.OWNED_INVENTORY);
 		controller.setMode(null);
 
-		verify(configManager).setConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE, "ALL_EVERYTHING");
+		verify(configManager).setConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE, "OWNED_INVENTORY");
 		ArgumentCaptor<Set<Integer>> targets = ArgumentCaptor.forClass(Set.class);
 		ArgumentCaptor<AlternativeRoutesMode> modes = ArgumentCaptor.forClass(AlternativeRoutesMode.class);
 		verify(service, times(2)).generate(eq(START), targets.capture(), any(), modes.capture(), anyInt(), anyInt(),
-			anyBoolean(), any());
-		assertEquals(List.of(AlternativeRoutesMode.OWNED_INVENTORY, AlternativeRoutesMode.ALL_EVERYTHING), modes.getAllValues());
+			anyInt(), anyInt(), any());
+		assertEquals(List.of(AlternativeRoutesMode.OWNED_WITH_BANK, AlternativeRoutesMode.OWNED_INVENTORY), modes.getAllValues());
 		assertEquals("the same destination, regenerated under the new mode", Set.of(TARGET), targets.getAllValues().get(1));
-		assertEquals(AlternativeRoutesMode.ALL_EVERYTHING, controller.mode());
+		assertEquals(AlternativeRoutesMode.OWNED_INVENTORY, controller.mode());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void gearControlsOnlyChangeSuggestionsAndKeepTheActiveRoute()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_WITH_BANK");
+		var gear = mock(AlternativeRoutesService.class);
+		when(plugin.createRouteGenerator()).thenReturn(gear);
+		controller.start(service);
+		controller.setPanelVisible(true);
+		controller.trigger(START, Set.of(TARGET));
+		var active = new RouteOption(List.of(), List.of(), List.of(), List.of(), 30, 30, true, Set.of(), List.of(), 0);
+		var packed = new RouteOption(List.of(), List.of(), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
+		packed.markOncePacked();
+		session.settle(List.of(active), false, 25, () -> 0);
+		session.select(active, Set.of(TARGET));
+		assertFalse(controller.mode().showsPlanningRoutes());
+		controller.setGearPlanningOpen(true);
+		controller.setMissingGearIncluded(true);
+		assertTrue(controller.isMissingGearIncluded());
+		ArgumentCaptor<AlternativeRoutesService.ResultListener> listeners = ArgumentCaptor.forClass(AlternativeRoutesService.ResultListener.class);
+		verify(gear, times(2)).generateGear(eq(START), eq(Set.of(TARGET)), any(), anyBoolean(), anyInt(), anyInt(), anyInt(), anyInt(), listeners.capture());
+		listeners.getAllValues().get(0).onUpdate(List.of(packed), List.of(), Map.of(), true);
+		assertEquals(List.of(active), controller.panelRoutes());
+		listeners.getValue().onUpdate(List.of(packed), List.of(), Map.of(), true);
+		assertEquals(List.of(active, packed), controller.panelRoutes());
+		assertEquals(List.of(active), session.routes());
+		controller.setGearPlanningOpen(false);
+		listeners.getValue().onUpdate(List.of(packed), List.of(), Map.of(), true);
+		assertTrue(controller.isMissingGearIncluded());
+		assertEquals(List.of(active), controller.panelRoutes());
+		assertSame(active, session.displayed(Set.of(TARGET)));
+		assertSame(active, session.selected());
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_WITH_BANK), anyInt(), anyInt(), anyInt(), anyInt(), any());
+		verify(plugin, never()).armJourney();
+		controller.setPanelVisible(false);
+		controller.setGearPlanningOpen(true);
+		assertFalse(controller.isGearPlanningBusy());
+		verify(gear, times(2)).generateGear(anyInt(), any(), any(), anyBoolean(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+		controller.setPanelVisible(true);
+		assertTrue(controller.isGearPlanningBusy());
+		verify(gear, times(3)).generateGear(anyInt(), any(), any(), anyBoolean(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void closingSuggestionsDoesNotCancelABankTripThePlayerAlreadyRequested()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_WITH_BANK");
+		var gear = mock(AlternativeRoutesService.class);
+		when(plugin.createRouteGenerator()).thenReturn(gear);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.start(service);
+		controller.setPanelVisible(true);
+		var walk = new RouteOption(List.of(), List.of(), List.of(), List.of(), 100, 100, true, Set.of(), List.of(), 0);
+		session.settle(List.of(walk), false, 25, () -> 0);
+		controller.setGearPlanningOpen(true);
+		// The exact object tile is blocked; an adjacent endpoint is an actionable gear suggestion.
+		when(plugin.routeEndpointTolerance()).thenReturn(1);
+		int adjacent = WorldPointUtil.packWorldPoint(3211, 3205, 0);
+		var packed = new RouteOption(List.of(new gps.pathfinder.PathStep(adjacent, false)), List.of(), List.of(),
+			List.of(), 10, 10, false, Set.of(), List.of(), 0);
+		packed.markOncePacked();
+		ArgumentCaptor<AlternativeRoutesService.ResultListener> callback = ArgumentCaptor.forClass(AlternativeRoutesService.ResultListener.class);
+		verify(gear).generateGear(eq(START), eq(Set.of(TARGET)), any(), eq(false), anyInt(), anyInt(), anyInt(), anyInt(), callback.capture());
+		callback.getValue().onUpdate(List.of(packed), List.of(), Map.of(), true);
+		controller.select(packed, Set.of(TARGET));
+		controller.setMissingGearIncluded(true);
+		controller.setGearPlanningOpen(false);
+		ArgumentCaptor<java.util.function.Consumer<RouteOption>> bank = ArgumentCaptor.forClass(java.util.function.Consumer.class);
+		verify(service).searchPackedTrip(eq(START), eq(packed), any(), bank.capture());
+		var trip = new RouteOption(List.of(), List.of(), List.of(), List.of(), 30, 30, true, Set.of(), List.of(), 0);
+		trip.markUsableNow();
+		when(plugin.sortByEffectiveOrder(List.of(walk, trip))).thenReturn(List.of(trip, walk));
+		bank.getValue().accept(trip);
+		assertEquals(List.of(trip, walk), session.routes());
+		assertSame(trip, session.selected());
+		verify(plugin).armJourney();
+	}
+
+	@Test
+	public void aPreviousDestinationCannotPublishAfterTheNextSearchOrShutdown()
+	{
+		controller.start(service);
+		var pending = new java.util.ArrayDeque<Runnable>();
+		org.mockito.Mockito.doAnswer(i -> pending.add(i.getArgument(0))).when(clientThread).invoke(any(Runnable.class));
+		controller.trigger(START, Set.of(TARGET));
+		controller.trigger(START, Set.of(START));
+		ArgumentCaptor<AlternativeRoutesService.ResultListener> callbacks = ArgumentCaptor.forClass(AlternativeRoutesService.ResultListener.class);
+		verify(service, times(2)).generate(eq(START), any(), any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), callbacks.capture());
+		var route = new RouteOption(List.of(), List.of(), List.of(), List.of(), 8, 8, true, Set.of(), List.of(), 0);
+		callbacks.getAllValues().get(0).onUpdate(List.of(route), List.of(), Map.of(), true);
+		callbacks.getValue().onUpdate(List.of(route), List.of(), Map.of(), true);
+		pending.remove().run();
+		assertTrue(session.inFlight());
+		assertTrue(session.routes().isEmpty());
+		controller.shutdown();
+		pending.remove().run();
+		verify(plugin, never()).sortByEffectiveOrder(any());
 	}
 
 	@Test
@@ -104,16 +319,107 @@ public class RouteControllerTest
 		controller.start(service);
 		when(plugin.getPathTargets()).thenReturn(Set.of());
 		controller.recompute();
-		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), any());
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
 		assertTrue(controller.isCatalogDirty());
 	}
 
 	@Test
-	public void aSpellbookSwitchDirtiesTheCatalog()
+	public void aTravelSupplyChangePreservesTheRoundTripReturnPoint()
 	{
-		// Which spell rows apply (and whether a Spellbook Swap is asked for) follows the book showing.
-		controller.spellbookChanged();
-		assertTrue(controller.isCatalogDirty());
+		Client client = org.mockito.Mockito.mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.roundTripReturnTile()).thenReturn(START);
+		when(plugin.altStart()).thenReturn(START + 1);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		controller.start(service);
+		controller.availabilityChanged();
+		controller.refreshCatalogIfDue();
+		assertFalse(controller.isCatalogDirty());
+		verify(service).generate(eq(START + 1), eq(Set.of(TARGET)), any(), any(), anyInt(), anyInt(), eq(START), anyInt(), any());
+	}
+
+	@Test
+	public void anItemChangeRefreshesTheBankRouteEvenWithTheSidebarClosed()
+	{
+		Client client = org.mockito.Mockito.mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_WITH_BANK");
+		controller.start(service);
+		controller.itemsChanged(null, null, null);
+		controller.refreshCatalogIfDue();
+		controller.refreshCatalogIfDue();
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_WITH_BANK),
+			eq(10), anyInt(), eq(WorldPointUtil.UNDEFINED), anyInt(), any());
+	}
+
+	@Test
+	public void losingTheLastCarriedRingRefreshesTheInventoryRouteWithTheSidebarClosed()
+	{
+		Client client = mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_INVENTORY");
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.start(service);
+
+		TestPathfinderConfig planning = new TestPathfinderConfig(client, config);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.RING_OF_DUELING_1, 1)}, new Item[0]);
+		assertTrue(controller.itemsChanged(planning, inventory, null));
+		assertTrue("the last ring disappeared", controller.itemsChanged(planning, inventory, null));
+		assertFalse("an unchanged empty inventory can be ignored", controller.itemsChanged(planning, inventory, null));
+		controller.refreshCatalogIfDue();
+		controller.refreshCatalogIfDue();
+
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_INVENTORY),
+			eq(10), anyInt(), eq(WorldPointUtil.UNDEFINED), anyInt(), any());
+	}
+
+	@Test
+	public void anInventoryChangeRechecksAManualPickWithoutDroppingItDuringTheSearch()
+	{
+		Client client = mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_MODE)).thenReturn("OWNED_INVENTORY");
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		when(plugin.altStart()).thenReturn(START);
+		controller.start(service);
+		session.begin(START, Set.of(TARGET), AlternativeRoutesMode.OWNED_INVENTORY, WorldPointUtil.UNDEFINED);
+		RouteOption chosen = new RouteOption(List.of(), List.of(), List.of(), List.of(), 10, 10, true, Set.of(), List.of(), 0);
+		session.settle(List.of(chosen), false, 25, () -> 0);
+		assertTrue(session.select(0));
+
+		controller.itemsChanged(null, null, null);
+		controller.refreshCatalogIfDue();
+		assertSame(chosen, session.selected());
+		verify(service).generate(eq(START), eq(Set.of(TARGET)), any(), eq(AlternativeRoutesMode.OWNED_INVENTORY),
+			eq(10), anyInt(), eq(WorldPointUtil.UNDEFINED), anyInt(), any());
+	}
+
+	@Test
+	public void anOutboundItemChangeKeepsTheOriginalReturnTile()
+	{
+		Client client = org.mockito.Mockito.mock(Client.class);
+		when(plugin.getClient()).thenReturn(client);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(plugin.hasPathTargets()).thenReturn(true);
+		when(plugin.roundTripReturnTile()).thenReturn(START);
+		when(plugin.altStart()).thenReturn(START + 1);
+		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
+		controller.start(service);
+		controller.itemsChanged(null, null, null);
+		controller.refreshCatalogIfDue();
+		verify(service).generate(eq(START + 1), eq(Set.of(TARGET)), any(), any(), anyInt(), anyInt(), eq(START), anyInt(), any());
 	}
 
 	@Test
@@ -121,7 +427,7 @@ public class RouteControllerTest
 	{
 		when(plugin.getPathTargets()).thenReturn(Set.of(TARGET));
 		controller.maybeAutoCompute();
-		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyBoolean(), any());
+		verify(service, never()).generate(anyInt(), any(), any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
 
 		when(plugin.altStart()).thenReturn(START);
 		controller.start(service);
@@ -129,7 +435,7 @@ public class RouteControllerTest
 		controller.setPanelVisible(true);
 		controller.maybeAutoCompute();
 		verify(service, times(1)).generate(eq(START), eq(Set.of(TARGET)), any(), any(), eq(10), anyInt(),
-			anyBoolean(), any());
+			anyInt(), anyInt(), any());
 	}
 
 	@Test
@@ -148,7 +454,7 @@ public class RouteControllerTest
 		ArgumentCaptor<Integer> limits = ArgumentCaptor.forClass(Integer.class);
 		ArgumentCaptor<Integer> multiples = ArgumentCaptor.forClass(Integer.class);
 		verify(service, times(2)).generate(eq(START), eq(Set.of(TARGET)), any(), any(), limits.capture(),
-			multiples.capture(), anyBoolean(), any());
+			multiples.capture(), anyInt(), anyInt(), any());
 		assertTrue("the route budget grew", limits.getAllValues().get(1) > limits.getAllValues().get(0));
 		assertTrue("the cost band grew", multiples.getAllValues().get(1) > multiples.getAllValues().get(0));
 	}

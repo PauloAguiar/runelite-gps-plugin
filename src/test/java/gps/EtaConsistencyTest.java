@@ -1,6 +1,5 @@
 package gps;
 
-import gps.pathfinder.CostUnits;
 import gps.pathfinder.PathStep;
 import gps.pathfinder.PathfinderConfig;
 import gps.pathfinder.TestPathfinderConfig;
@@ -24,14 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
-/**
- * Plan step N9 (issue #4: "ETA in overlay and route list don't match"). The route card showed
- * the search's total cost in seconds while the directions overlay summed its own per-step tick
- * estimates (walking legs rounded per leg, per-edge distance capped, no cost modifiers), so the
- * two numbers for the same route disagreed. Path steps now carry the search's cumulative cost,
- * the overlay's remaining-time table is derived from it exactly per index, and the card keeps
- * the total: one number, by construction.
- */
+/** HUD and sidebar use one physical clock even when the search ranks by preference. */
 @RunWith(MockitoJUnitRunner.class)
 public class EtaConsistencyTest
 {
@@ -47,7 +39,7 @@ public class EtaConsistencyTest
 
 	private static int cardSeconds(RouteOption route)
 	{
-		return (int) Math.ceil(RouteListView.routeEtaUnits(route) * CostUnits.SECONDS_PER_UNIT);
+		return route.etaSeconds();
 	}
 
 	private static int overlaySeconds(double ticks)
@@ -56,14 +48,14 @@ public class EtaConsistencyTest
 	}
 
 	@Test
-	public void overlayTableComesFromThePathCosts()
+	public void overlayTableUsesElapsedTimeEvenWhenSearchWeightsDiffer()
 	{
 		List<PathStep> path = List.of(
-			new PathStep(WorldPointUtil.packWorldPoint(3200, 3200, 0), false, 0),
-			new PathStep(WorldPointUtil.packWorldPoint(3201, 3200, 0), false, 3),
-			new PathStep(WorldPointUtil.packWorldPoint(3202, 3200, 0), false, 10),
-			new PathStep(WorldPointUtil.packWorldPoint(3300, 3300, 0), false, 24));
-		RouteOption route = new RouteOption(path, List.of(), List.of(), List.of(), 24, 24, true, Set.of(), List.of(), 0);
+			new PathStep(WorldPointUtil.packWorldPoint(3200, 3200, 0), false, 0, true, null, 0, 0),
+			new PathStep(WorldPointUtil.packWorldPoint(3201, 3200, 0), false, 12, true, null, 0, 3),
+			new PathStep(WorldPointUtil.packWorldPoint(3202, 3200, 0), false, 40, true, null, 0, 7),
+			new PathStep(WorldPointUtil.packWorldPoint(3300, 3300, 0), false, 96, true, null, 0, 14));
+		RouteOption route = new RouteOption(path, List.of(), List.of(), List.of(), 96, 24, true, Set.of(), List.of(), 0);
 
 		double[] remaining = RouteDirectionsOverlay.buildRemainingTicks(route, List.of());
 		assertEquals(4, remaining.length);
@@ -71,6 +63,29 @@ public class EtaConsistencyTest
 		assertEquals("(24 - 10) / 2", 7.0, remaining[2], 1e-9);
 		assertEquals(0.0, remaining[3], 1e-9);
 		assertEquals("card and overlay agree on the whole journey", cardSeconds(route), overlaySeconds(remaining[0]));
+	}
+
+	@Test
+	public void walkSpeedFollowsTheRunToggleAndEnergyOnTheSearchCopy()
+	{
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(client.getClientThread()).thenReturn(Thread.currentThread());
+		when(client.getLocalPlayer()).thenReturn(org.mockito.Mockito.mock(net.runelite.api.Player.class));
+		when(client.getEnergy()).thenReturn(10000);
+		PathfinderConfig planning = new TestPathfinderConfig(client, new ShortestPathConfig() { }).copyForPlanning();
+		int from = WorldPointUtil.packWorldPoint(3165, 3487, 0), to = WorldPointUtil.dxdy(from, 1, 0);
+		for (int speed : new int[]{2, 1, 2})
+		{
+			planning.refresh();
+			var copy = planning.copyForParallelSearch();
+			assertEquals(speed, copy.getUnitsPerTile());
+			var search = new gps.pathfinder.Pathfinder(copy, from, Set.of(to));
+			search.run();
+			assertEquals(speed, search.getResult().getTotalCost());
+			assertEquals(speed, search.getPath().get(1).getElapsedUnits());
+			when(client.getVarpValue(net.runelite.api.gameval.VarPlayerID.OPTION_RUN)).thenReturn(1);
+			if (speed == 1) when(client.getEnergy()).thenReturn(0);
+		}
 	}
 
 	@Test

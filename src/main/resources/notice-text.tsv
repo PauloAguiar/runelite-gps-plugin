@@ -1,0 +1,17 @@
+Notice	Title	Instruction	Action
+quest	Quest Helper GPS routing is off	In RuneLite settings, open Quest Helper and enable <b>Use Shortest Path plugin</b>.
+conflict	Two plugins are drawing paths	In RuneLite settings, switch off <b>Shortest Path</b> to keep the GPS route.
+refresh	Travel choices changed	Refresh to apply your new selection.	Refresh routes
+house	House scan needed	Enter your own house with building mode off. GPS scans the furniture automatically near the exit portal.	Route to my house portal
+houseHere	House scan needed	Stand near the exit portal with building mode off. If the first scan was interrupted, you can start it again.	Scan my house
+trees	Planted spirit trees not synced	After Tree Gnome Village, choose <b>Travel</b> on a spirit tree to save your planted trees.	Route to the GE spirit tree
+balloon	Balloon log storage not synced	At a balloon station, right-click <b>Log storage</b> and choose <b>Check</b>.	Route to a balloon station
+logs	Balloon log storage	Deposit logs at any balloon station to restock for your next flight.	Route to a balloon station
+bank	Bank items not fully synced	Open your bank and enter your PIN if asked so GPS can check all your bank items.	Route to a bank
+locked	Not reachable with what you have.	Under <b>+ Bank</b>, open <b>If already packed</b> to explore missing items and unlocks. GPS marks the closest point it found.
+lockedAll	Not reachable with what you have.	Check the missing requirements on the route card or choose a nearby entrance.
+unreachable	No known route to this destination.	Choose a walkable tile beside the entrance or across the obstruction. GPS marks the closest point it found.
+searchLimit	Search stopped before reaching the destination.	Recalculate to try again or choose a nearby entrance.
+noRoutes	No routes found to the target.	Try a nearby entrance, or open <b>If already packed</b> under <b>+ Bank</b> to explore other options.
+noRoutesAll	No routes found to the target.	Choose a nearby entrance or a walkable tile on the world map.
+noTarget	No destination set.	Search for a place, use Find nearest, or right-click a tile on the world map.

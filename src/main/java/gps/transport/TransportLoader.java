@@ -1,39 +1,21 @@
 package gps.transport;
 
-import java.io.*;
-import java.nio.charset.*;
-import java.util.*;
 import java.util.*;
 
-import lombok.extern.slf4j.Slf4j;
+import static gps.transport.Transport.*;
 import gps.*;
 import gps.transport.parser.*;
 
-@Slf4j public class TransportLoader {
+public class TransportLoader {
     private static final TsvParser tsvParser = new TsvParser();
-
-    private static void addTransports(Map<Integer, Set<Transport>> transports, String path, TransportType transportType,
-        int radiusThreshold) {
-        try {
-            var s = new String(Util.readAllBytes(Objects.requireNonNull(ShortestPathPlugin.class.getResourceAsStream(path))),
-                StandardCharsets.UTF_8);
-            addTransportsFromContents(transports, s, transportType, radiusThreshold);
-        }
-        catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-    }
 
     public static void addTransportsFromContents(Map<Integer, Set<Transport>> transports, String contents, TransportType transportType,
         int radiusThreshold) {
-        List<TransportRecord> records = tsvParser.parse(contents);
+        addRows(transports, tsvParser.parse(contents), transportType, radiusThreshold);
+    }
 
-        Set<Transport> newTransports = new HashSet<>();
-        for (var record : records) {
-            var transport = new Transport(record, transportType);
-            newTransports.add(transport);
-        }
-
+    private static void addRows(Map<Integer, Set<Transport>> transports, List<TransportRecord> records, TransportType transportType,
+        int radiusThreshold) {
         /*
          * A transport with origin A and destination B is one-way and must
          * be duplicated as origin B and destination A to become two-way.
@@ -54,26 +36,15 @@ import gps.transport.parser.*;
          */
         Set<Transport> transportOrigins = new HashSet<>();
         Set<Transport> transportDestinations = new HashSet<>();
-        for (var transport : newTransports) {
-            int origin = transport.getOrigin();
-            int destination = transport.getDestination();
-            // Logic to determine ordinary transport vs teleport vs permutation (e.g. fairy
-            // ring)
-            if ((origin == Transport.UNDEFINED_ORIGIN && destination == Transport.UNDEFINED_DESTINATION)
-                || (origin == Transport.LOCATION_PERMUTATION && destination == Transport.LOCATION_PERMUTATION)) {
-                continue;
+        for (var record : records) {
+            var transport = new Transport(record, transportType);
+            int origin = transport.getOrigin(), destination = transport.getDestination();
+            if (origin == destination || destination == UNDEFINED_DESTINATION) continue;
+            if (origin == LOCATION_PERMUTATION) transportDestinations.add(transport);
+            else if (destination == LOCATION_PERMUTATION) {
+                if (origin != UNDEFINED_ORIGIN) transportOrigins.add(transport);
             }
-            else if (origin != Transport.LOCATION_PERMUTATION && origin != Transport.UNDEFINED_ORIGIN
-                && destination == Transport.LOCATION_PERMUTATION) {
-                transportOrigins.add(transport);
-            }
-            else if (origin == Transport.LOCATION_PERMUTATION && destination != Transport.UNDEFINED_DESTINATION)
-                transportDestinations.add(transport);
-            if (origin != Transport.LOCATION_PERMUTATION
-                && destination != Transport.UNDEFINED_DESTINATION && destination != Transport.LOCATION_PERMUTATION
-                && (origin == Transport.UNDEFINED_ORIGIN || origin != destination)) {
-                transports.computeIfAbsent(origin, k -> new HashSet<>()).add(transport);
-            }
+            else transports.computeIfAbsent(origin, k -> new HashSet<>()).add(transport);
         }
         for (var origin : transportOrigins) {
             for (var destination : transportDestinations) {
@@ -90,11 +61,10 @@ import gps.transport.parser.*;
     public static HashMap<Integer, Set<Transport>> loadAllFromResources() {
         var transports = new HashMap<Integer, Set<Transport>>();
 
-        for (var type : TransportType.values()) {
-            if (type.hasResourcePath())
-                addTransports(transports, type.getResourcePath(), type, type.hasRadiusThreshold() ? type.getRadiusThreshold() : 0);
-        }
+        for (var type : TransportType.values()) if (type.hasResourcePath())
+            addRows(transports, TsvParser.resourceRecords(type.getResourcePath()), type, Objects.requireNonNullElse(type.getRadiusThreshold(), 0));
 
+        HostedHouse.addRoutes(transports);
         internRequirements(transports);
 
         return transports;

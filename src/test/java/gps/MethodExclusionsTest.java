@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Plan step L26: the excluded methods, out of the plugin class. Every real change persists once
@@ -42,6 +43,20 @@ public class MethodExclusionsTest
 	private void verifySaves(int count)
 	{
 		verify(configManager, times(count)).setConfiguration(eq("gps"), eq(ChoiceStore.CONFIG_KEY_EXCLUSIONS), anyString());
+	}
+
+	@Test
+	public void changingProfileReplacesTheExcludedMethods()
+	{
+		when(configManager.getConfiguration("gps", ChoiceStore.CONFIG_KEY_EXCLUSIONS))
+			.thenReturn(new Gson().toJson(List.of(tab)), new Gson().toJson(List.of(fairy)), null);
+		MethodExclusions exclusions = exclusions();
+		for (Set<TeleportMethod> expected : List.of(Set.of(tab), Set.of(fairy), Set.<TeleportMethod>of()))
+		{
+			exclusions.load();
+			assertEquals(expected, exclusions.copy());
+		}
+		verifySaves(0);
 	}
 
 	@Test

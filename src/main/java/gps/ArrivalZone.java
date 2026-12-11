@@ -2,7 +2,6 @@ package gps;
 
 import gps.pathfinder.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 
@@ -22,7 +21,6 @@ final class ArrivalZone {
         final int end;
         final int radius;
         final Set<Integer> zone;
-
     }
 
     private final Supplier<CollisionMap> map;
@@ -50,30 +48,15 @@ final class ArrivalZone {
      * within {@code seaReachedDistance} of it (the zone floods over walkable tiles and the ocean
      * is sealed, so a water pin's zone is empty and on-foot arrival can never fire at sea; a hull
      * is several tiles of entity and moors off the mark, hence the wider, configurable distance).
-     * Guards: a round trip only completes once its turnaround has been reached (the zone centres
-     * on home, so it would otherwise fire at departure); while a round trip is wanted but no
-     * round-trip route is displayed (regenerating) arrival is suspended rather than measured
-     * against the outbound fallback path; an unreachable one-way target never completes.
+     * The destination controller handles the outbound leg of a round trip separately.
      */
     static boolean arrived(int location, Set<Integer> zone, Set<Integer> targets, IntPredicate sailable,
-        int seaReachedDistance, RouteOption displayed, boolean roundTripWanted, int progress, boolean unreachable) {
-        boolean inZone = !zone.isEmpty() && zone.contains(location);
-        if (!inZone) {
-            for (int target : targets) {
-                if (sailable.test(target) && WorldPointUtil.distanceBetween(location, target) <= seaReachedDistance) {
-                    inZone = true;
-                    break;
-                }
-            }
-        }
-        if (!inZone) return false;
-        boolean roundTrip = displayed != null && displayed.isRoundTrip();
-        if (roundTripWanted && !roundTrip) return false;
-        if (roundTrip) {
-            int turnaround = displayed.getTurnaroundIndex();
-            return turnaround < 0 || progress >= turnaround - 2;
-        }
-        return !unreachable;
+        int seaReachedDistance, boolean unreachable) {
+        if (unreachable) return false;
+        if (zone.contains(location)) return true;
+        for (int target : targets)
+            if (sailable.test(target) && WorldPointUtil.distanceBetween(location, target) <= seaReachedDistance) return true;
+        return false;
     }
 
     /**
@@ -83,38 +66,7 @@ final class ArrivalZone {
      * Without a map, or with no steps, the zone is the end tile alone.
      */
     static Set<Integer> flood(CollisionMap map, int end, int maxSteps) {
-        Set<Integer> zone = new HashSet<>();
-        zone.add(end);
-        if (map == null || maxSteps <= 0) return zone;
-        int plane = WorldPointUtil.unpackWorldPlane(end);
-        List<Integer> frontier = new ArrayList<>();
-        frontier.add(end);
-        for (int depth = 0; depth < maxSteps && !frontier.isEmpty(); depth++) {
-            List<Integer> next = new ArrayList<>();
-            for (int tile : frontier) {
-                int x = WorldPointUtil.unpackWorldX(tile);
-                int y = WorldPointUtil.unpackWorldY(tile);
-                boolean n = map.n(x, y, plane);
-                boolean s = map.s(x, y, plane);
-                boolean e = map.e(x, y, plane);
-                boolean w = map.w(x, y, plane);
-                grow(zone, next, x, y + 1, plane, n);
-                grow(zone, next, x, y - 1, plane, s);
-                grow(zone, next, x + 1, y, plane, e);
-                grow(zone, next, x - 1, y, plane, w);
-                grow(zone, next, x + 1, y + 1, plane, n && e && map.e(x, y + 1, plane) && map.n(x + 1, y, plane));
-                grow(zone, next, x - 1, y + 1, plane, n && w && map.w(x, y + 1, plane) && map.n(x - 1, y, plane));
-                grow(zone, next, x + 1, y - 1, plane, s && e && map.e(x, y - 1, plane) && map.s(x + 1, y, plane));
-                grow(zone, next, x - 1, y - 1, plane, s && w && map.w(x, y - 1, plane) && map.s(x - 1, y, plane));
-            }
-            frontier = next;
-        }
-        return zone;
-    }
-
-    private static void grow(Set<Integer> zone, List<Integer> next, int x, int y, int plane, boolean open) {
-        if (!open) return;
-        int packed = WorldPointUtil.packWorldPoint(x, y, plane);
-        if (zone.add(packed)) next.add(packed);
+        if (map == null || maxSteps <= 0) return Set.of(end);
+        return RouteProgress.walkDistances(map, end, maxSteps).keySet();
     }
 }

@@ -1,5 +1,7 @@
 package gps.leagues;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.Test;
 import gps.WorldPointUtil;
 
@@ -36,19 +38,13 @@ public class LeagueRegionCheckerTest
 	}
 
 	@Test
-	public void reloadOverridesMapping()
+	public void readsMappedRegionAndSkipsMalformedRows()
 	{
-		// Capture original
-		int someTile = WorldPointUtil.packWorldPoint(640, 640, 0);
-		LeagueRegionChecker.reload("2570\tWILDERNESS\n");
-		try
-		{
-			assertEquals(LeagueRegion.WILDERNESS, LeagueRegionChecker.getRegion(someTile));
-		}
-		finally
-		{
-			// Reset to whatever the resource file ships
-			LeagueRegionChecker.reload(null);
-		}
+		Map<Integer, LeagueRegion> regions = new HashMap<>();
+		LeagueRegionChecker.addRegion(regions, new String[]{"2570", "WILDERNESS"});
+		LeagueRegionChecker.addRegion(regions, new String[]{"bad", "VARLAMORE"});
+		LeagueRegionChecker.addRegion(regions, new String[]{"2570", "unknown"});
+		LeagueRegionChecker.addRegion(regions, new String[]{"2570"});
+		assertEquals(Map.of(2570, LeagueRegion.WILDERNESS), regions);
 	}
 }

@@ -12,19 +12,14 @@ import gps.transport.requirement.*;
  * call and discarded afterwards, so the pools themselves are never retained.
  */
 final class LoadInterner {
-    private final Map<TransportItems, TransportItems> items = new HashMap<>();
-    private final Map<VarRequirement, VarRequirement> vars = new HashMap<>();
-    private final Map<Set<VarRequirement>, Set<VarRequirement>> varSets = new HashMap<>();
-    private final Map<Set<Quest>, Set<Quest>> questSets = new HashMap<>();
-    private final Map<String, String> strings = new HashMap<>();
+    final Pool<TransportItems> items = new Pool<>();
+    final Pool<VarRequirement> variables = new Pool<>();
+    final Pool<Set<VarRequirement>> variableSets = new Pool<>();
+    final Pool<Set<Quest>> questSets = new Pool<>();
+    final Pool<String> strings = new Pool<>();
 
-    TransportItems intern(TransportItems value) { return value == null ? null : items.computeIfAbsent(value, v -> v); }
-
-    VarRequirement intern(VarRequirement value) { return vars.computeIfAbsent(value, v -> v); }
-
-    Set<VarRequirement> internVarSet(Set<VarRequirement> value) { return varSets.computeIfAbsent(value, v -> v); }
-
-    Set<Quest> internQuestSet(Set<Quest> value) { return questSets.computeIfAbsent(value, v -> v); }
-
-    String internString(String value) { return value == null ? null : strings.computeIfAbsent(value, v -> v); }
+    static final class Pool<T> {
+        private final Map<T, T> values = new HashMap<>();
+        T intern(T value) { return value == null ? null : values.computeIfAbsent(value, v -> v); }
+    }
 }

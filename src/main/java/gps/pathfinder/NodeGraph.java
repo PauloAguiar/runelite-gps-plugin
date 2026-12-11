@@ -1,6 +1,8 @@
 package gps.pathfinder;
 
-import java.util.*;
+import gps.transport.Transport;
+import gps.transport.parser.VarRequirement;
+
 import java.util.*;
 
 import gps.*;
@@ -50,97 +52,107 @@ public class NodeGraph {
     static final int PAGE_SIZE = 1 << PAGE_SHIFT;
     private static final int PAGE_MASK = PAGE_SIZE - 1;
 
-    // The page tables are NOT volatile: making them volatile forces every accessor (packedPosition,
-    // cost, isTile, orderCost, the append() writes, ...) to re-read the reference on each call and
-    // blocks the JIT from caching the base in a register. The hot loop touches these hundreds of
-    // times per node, so volatile reads roughly halved field throughput (~1.6x slower searches).
-    // Safe publication to the render thread is provided instead by the single volatile
-    // Pathfinder.bestLastNode handoff: the worker writes the node data, then volatile-writes
-    // bestLastNode; the render thread volatile-reads bestLastNode before walking, which establishes
-    // happens-before for all the plain writes above it. The walk methods snapshot the page tables
-    // into locals and tolerate a null (post-release) or stale-but-valid (mid-grow: a grown table is
-    // a copy that keeps every existing page) table, so a concurrent grow/release never throws.
-    private int[][] packedPosition;
-    private int[][] previous;
-    private int[][] cost;
-    // The priority-queue ordering key, precomputed at append time: the accumulated cost plus -
-    // when a heuristic is attached (A* mode) - the node's heuristic value. With no heuristic it
-    // equals the cost exactly, so Dijkstra-mode ordering is pure g.
-    private int[][] orderCost;
-    private byte[][] flags;
-    private byte[][] abstractKind;
+    // One table snapshot serves every field of a path. The worker publishes completed
+    // nodes through Pathfinder.bestLastNode. Growing the table retains existing Page
+    // objects; release only drops the graph's reference, never clears a reader's page.
+    private Page[] pages;
+
+    private static final class Page {
+        final int[] position = new int[PAGE_SIZE];
+        final int[] previous = new int[PAGE_SIZE];
+        final int[] cost = new int[PAGE_SIZE];
+        final int[] orderCost = new int[PAGE_SIZE];
+        final byte[] flags = new byte[PAGE_SIZE];
+        final byte[] abstractKind = new byte[PAGE_SIZE];
+        // Walk-only and untimed pages never allocate these arrays.
+        Transport[] transports;
+        int[] cooldowns, supplies, elapsedOverrides;
+
+        int cooldowns(int slot) { return cooldowns == null ? 0 : cooldowns[slot]; }
+    }
+
+    private final int initialCooldowns;
+    final boolean timed;
+    int unitsPerTile = 1;
+    JourneySupplies journey;
     private int size;
-    private int capacity;
     // Optional A* heuristic; null = uninformed (Dijkstra) ordering.
     private final SearchHeuristic heuristic;
 
     public NodeGraph(int initialCapacity) { this(initialCapacity, null); }
 
-    public NodeGraph(int initialCapacity, SearchHeuristic heuristic) {
-        int pages = Math.max(1, (Math.max(1, initialCapacity) + PAGE_MASK) >>> PAGE_SHIFT);
-        packedPosition = new int[pages][];
-        previous = new int[pages][];
-        cost = new int[pages][];
-        orderCost = new int[pages][];
-        flags = new byte[pages][];
-        abstractKind = new byte[pages][];
-        for (int page = 0; page < pages; page++) allocatePage(page);
-        capacity = pages * PAGE_SIZE;
-        this.heuristic = heuristic;
-    }
+    public NodeGraph(int initialCapacity, SearchHeuristic heuristic) { this(initialCapacity, heuristic, null); }
 
-    private void allocatePage(int page) {
-        packedPosition[page] = new int[PAGE_SIZE];
-        previous[page] = new int[PAGE_SIZE];
-        cost[page] = new int[PAGE_SIZE];
-        orderCost[page] = new int[PAGE_SIZE];
-        flags[page] = new byte[PAGE_SIZE];
-        abstractKind[page] = new byte[PAGE_SIZE];
+    NodeGraph(int initialCapacity, SearchHeuristic heuristic, TravelCooldowns initial) {
+        initialCooldowns = TravelCooldowns.state(initial);
+        timed = initial != null;
+        int count = Math.max(1, (Math.max(1, initialCapacity) + PAGE_MASK) >>> PAGE_SHIFT);
+        pages = new Page[count];
+        Arrays.setAll(pages, i -> new Page());
+        this.heuristic = heuristic;
     }
 
     public int size() { return size; }
 
-    private void ensureCapacity() {
-        if (size < capacity) return;
-        // One more page per array. The page tables are small (one reference per 16K nodes), so
-        // growing them by copy is cheap and keeps every existing page for a concurrent reader.
-        int pages = packedPosition.length;
-        int newPages = pages + Math.max(1, pages >> 1);
-        packedPosition = Arrays.copyOf(packedPosition, newPages);
-        previous = Arrays.copyOf(previous, newPages);
-        cost = Arrays.copyOf(cost, newPages);
-        orderCost = Arrays.copyOf(orderCost, newPages);
-        flags = Arrays.copyOf(flags, newPages);
-        abstractKind = Arrays.copyOf(abstractKind, newPages);
-        allocatePage(pages);
-        capacity = (pages + 1) * PAGE_SIZE;
-    }
-
     private int append(int packed, int prev, int nodeCost, byte flagBits, byte kind) {
-        ensureCapacity();
         int id = size;
-        int page = id >>> PAGE_SHIFT;
+        int index = id >>> PAGE_SHIFT;
+        if (index == pages.length) pages = Arrays.copyOf(pages, index + Math.max(1, index >> 1));
+        Page page = pages[index];
+        if (page == null) pages[index] = page = new Page();
         int slot = id & PAGE_MASK;
-        if (packedPosition[page] == null) {
-            allocatePage(page);
-            capacity = Math.max(capacity, (page + 1) * PAGE_SIZE);
-        }
-        packedPosition[page][slot] = packed;
-        previous[page][slot] = prev;
-        cost[page][slot] = nodeCost;
-        orderCost[page][slot] = nodeCost + (heuristic == null ? 0 : heuristic.of(packed));
-        abstractKind[page][slot] = kind;
-        flags[page][slot] = flagBits;
+        if (journey != null && prev != NO_NODE) setSupplies(id, supplies(prev));
+        page.position[slot] = packed;
+        page.previous[slot] = prev;
+        page.cost[slot] = nodeCost;
+        page.orderCost[slot] = nodeCost + (heuristic == null ? 0 : heuristic.of(packed));
+        page.abstractKind[slot] = kind;
+        page.flags[slot] = flagBits;
         size = id + 1;
         return id;
     }
 
-    private int costOf(int id) { return id == NO_NODE ? 0 : cost[id >>> PAGE_SHIFT][id & PAGE_MASK]; }
+    int supplies(int id) {
+        Page page = pages[id >>> PAGE_SHIFT];
+        return page.supplies == null ? 0 : page.supplies[id & PAGE_MASK];
+    }
+
+    private void setSupplies(int id, int state) {
+        if (state == 0) return;
+        Page page = pages[id >>> PAGE_SHIFT];
+        if (page.supplies == null) page.supplies = new int[PAGE_SIZE];
+        page.supplies[id & PAGE_MASK] = state;
+    }
+
+    int cooldowns(int id) {
+        if (id == NO_NODE) return initialCooldowns;
+        return pages[id >>> PAGE_SHIFT].cooldowns(id & PAGE_MASK);
+    }
+
+    private int withCooldowns(int id, int timers) {
+        if (timers != 0) {
+            Page page = pages[id >>> PAGE_SHIFT];
+            if (page.cooldowns == null) page.cooldowns = new int[PAGE_SIZE];
+            page.cooldowns[id & PAGE_MASK] = timers;
+        }
+        return id;
+    }
+
+    private int finishEdge(int id, int elapsed, int score, int timers, VarRequirement gate) {
+        if (elapsed != score) {
+            Page page = pages[id >>> PAGE_SHIFT];
+            if (page.elapsedOverrides == null) page.elapsedOverrides = new int[PAGE_SIZE];
+            page.elapsedOverrides[id & PAGE_MASK] = elapsed + 1;
+        }
+        return withCooldowns(id, TravelCooldowns.arrive(timers, elapsed, gate));
+    }
+
+    private int costOf(int id) { return id == NO_NODE ? 0 : cost(id); }
 
     /**
      * The search root. Carries no previous node and zero cost.
      */
-    public int createStart(int packedPosition) { return append(packedPosition, NO_NODE, 0, (byte) 0, (byte) 0); }
+    public int createStart(int packedPosition) { return withCooldowns(append(packedPosition, NO_NODE, 0, (byte) 0, (byte) 0), initialCooldowns); }
 
     /**
      * A concrete walkable tile. Travel cost is the walking distance from the previous node, but
@@ -152,9 +164,12 @@ public class NodeGraph {
      */
     public int createTile(int packedPosition, int previous, boolean bankVisited, int extraCost) {
         int travelTime = (previous != NO_NODE && isTile(previous))
-            ? WorldPointUtil.distanceBetween(packedPosition(previous), packedPosition) : 0;
+            ? unitsPerTile * WorldPointUtil.distanceBetween(packedPosition(previous), packedPosition) : 0;
         byte flagBits = bankVisited ? FLAG_BANK_VISITED : 0;
-        return append(packedPosition, previous, costOf(previous) + Math.max(0, travelTime + extraCost), flagBits, (byte) 0);
+        int score = Math.max(0, travelTime + extraCost);
+        int id = append(packedPosition, previous, costOf(previous) + score, flagBits, (byte) 0);
+        boolean pickup = travelTime == 0 && previous != NO_NODE && bankVisited && !bankVisited(previous);
+        return finishEdge(id, pickup ? CostUnits.BANK_WITHDRAW : score, score, cooldowns(previous), null);
     }
 
     /**
@@ -166,7 +181,34 @@ public class NodeGraph {
     public int createTransport(int packedPosition, int previous, int travelTime, int additionalCost, boolean bankVisited) {
         byte flagBits = FLAG_TRANSPORT;
         if (bankVisited) flagBits |= FLAG_BANK_VISITED;
-        return append(packedPosition, previous, costOf(previous) + Math.max(0, travelTime + additionalCost), flagBits, (byte) 0);
+        int score = Math.max(0, travelTime + additionalCost);
+        int id = append(packedPosition, previous, costOf(previous) + score, flagBits, (byte) 0);
+        return finishEdge(id, travelTime, score, cooldowns(previous), null);
+    }
+
+    int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited) {
+        return createTransport(transport, previous, additionalCost, bankVisited, null);
+    }
+
+    int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited, VarRequirement timer) {
+        return createTransport(transport, previous, additionalCost, bankVisited, timer, 0);
+    }
+
+    int createTransport(Transport transport, int previous, int additionalCost, boolean bankVisited, VarRequirement timer, int approach) {
+        int state = this.journey == null ? 0 : this.journey.after(supplies(previous), transport, bankVisited);
+        if (state < 0) return NO_NODE;
+        int timers = cooldowns(previous);
+        int wait = CostUnits.fromTicks(TravelCooldowns.waitTicks(timers, timer));
+        int journey = CostUnits.fromTicks(transport.getDuration());
+        int edgeCost = approach + wait + Math.max(0, journey + additionalCost);
+        byte flags = (byte) (FLAG_TRANSPORT | (bankVisited ? FLAG_BANK_VISITED : 0));
+        int id = append(transport.getDestination(), previous, costOf(previous) + edgeCost, flags, (byte) 0);
+        finishEdge(id, approach + wait + journey, edgeCost, timers, timer);
+        Page page = pages[id >>> PAGE_SHIFT];
+        if (page.transports == null) page.transports = new Transport[PAGE_SIZE];
+        page.transports[id & PAGE_MASK] = transport;
+        setSupplies(id, state);
+        return id;
     }
 
     /**
@@ -178,40 +220,37 @@ public class NodeGraph {
     public int createAbstract(AbstractNodeKind abstractKind, int previous, boolean bankVisited, int extraCost) {
         byte flagBits = FLAG_ABSTRACT;
         if (bankVisited) flagBits |= FLAG_BANK_VISITED;
-        return append(WorldPointUtil.UNDEFINED, previous, costOf(previous) + Math.max(0, extraCost), flagBits,
-            (byte) abstractKind.ordinal());
+        return withCooldowns(append(WorldPointUtil.UNDEFINED, previous, costOf(previous) + Math.max(0, extraCost), flagBits,
+            (byte) abstractKind.ordinal()), cooldowns(previous));
     }
 
-    public int packedPosition(int id) { return packedPosition[id >>> PAGE_SHIFT][id & PAGE_MASK]; }
+    public int packedPosition(int id) { return pages[id >>> PAGE_SHIFT].position[id & PAGE_MASK]; }
 
-    public int previous(int id) { return previous[id >>> PAGE_SHIFT][id & PAGE_MASK]; }
+    public int previous(int id) { return pages[id >>> PAGE_SHIFT].previous[id & PAGE_MASK]; }
 
-    public int cost(int id) { return cost[id >>> PAGE_SHIFT][id & PAGE_MASK]; }
+    public int cost(int id) { return pages[id >>> PAGE_SHIFT].cost[id & PAGE_MASK]; }
 
     /**
      * The precomputed priority-queue key: the accumulated cost plus the A* heuristic value when
      * one is attached (equal to {@link #cost} otherwise).
      */
-    public int orderCost(int id) { return orderCost[id >>> PAGE_SHIFT][id & PAGE_MASK]; }
+    public int orderCost(int id) { return pages[id >>> PAGE_SHIFT].orderCost[id & PAGE_MASK]; }
 
-    public boolean bankVisited(int id) { return (flags[id >>> PAGE_SHIFT][id & PAGE_MASK] & FLAG_BANK_VISITED) != 0; }
+    public boolean bankVisited(int id) { return (pages[id >>> PAGE_SHIFT].flags[id & PAGE_MASK] & FLAG_BANK_VISITED) != 0; }
 
-    public boolean isTile(int id) { return (flags[id >>> PAGE_SHIFT][id & PAGE_MASK] & FLAG_ABSTRACT) == 0; }
+    public boolean isTile(int id) { return (pages[id >>> PAGE_SHIFT].flags[id & PAGE_MASK] & FLAG_ABSTRACT) == 0; }
 
-    public boolean isAbstract(int id) { return (flags[id >>> PAGE_SHIFT][id & PAGE_MASK] & FLAG_ABSTRACT) != 0; }
+    public boolean isAbstract(int id) { return !isTile(id); }
 
-    public boolean isTransport(int id) { return (flags[id >>> PAGE_SHIFT][id & PAGE_MASK] & FLAG_TRANSPORT) != 0; }
+    public boolean isTransport(int id) { return (pages[id >>> PAGE_SHIFT].flags[id & PAGE_MASK] & FLAG_TRANSPORT) != 0; }
 
     public AbstractNodeKind abstractKind(int id) {
-        return ABSTRACT_KINDS[abstractKind[id >>> PAGE_SHIFT][id & PAGE_MASK]];
+        return ABSTRACT_KINDS[pages[id >>> PAGE_SHIFT].abstractKind[id & PAGE_MASK]];
     }
 
-    /** A node id the snapshotted page tables can serve (every page up to the table's length exists). */
-    private static boolean readable(int id, int[][] prev, int[][] packed, byte[][] flg) {
-        if (id == NO_NODE) return false;
+    private static Page readablePage(Page[] snapshot, int id) {
         int page = id >>> PAGE_SHIFT;
-        return page < prev.length && page < packed.length && page < flg.length
-            && prev[page] != null && packed[page] != null && flg[page] != null;
+        return snapshot != null && page < snapshot.length ? snapshot[page] : null;
     }
 
     /**
@@ -223,32 +262,29 @@ public class NodeGraph {
      * empty or one-frame-stale result rather than throwing.
      */
     public List<PathStep> getPathSteps(int id) {
-        int[][] prev = previous;
-        int[][] packed = packedPosition;
-        byte[][] flg = flags;
-        int[][] cst = cost;
-        if (prev == null || packed == null || flg == null || cst == null || id == NO_NODE) return new ArrayList<>();
-
-        int node = id;
-        int n = 0;
-        while (readable(node, prev, packed, flg)) {
-            if ((flg[node >>> PAGE_SHIFT][node & PAGE_MASK] & FLAG_ABSTRACT) == 0) n++;
-            node = prev[node >>> PAGE_SHIFT][node & PAGE_MASK];
+        Page[] snapshot = pages;
+        List<PathStep> pathSteps = new ArrayList<>();
+        Page page;
+        while ((page = readablePage(snapshot, id)) != null) {
+            int slot = id & PAGE_MASK;
+            int parent = page.previous[slot];
+            byte flags = page.flags[slot];
+            if ((flags & FLAG_ABSTRACT) == 0) {
+                Transport row = page.transports == null ? null : page.transports[slot];
+                Page parentPage = readablePage(snapshot, parent);
+                int elapsed = page.elapsedOverrides == null ? 0 : page.elapsedOverrides[slot];
+                elapsed = elapsed == 0 ? page.cost[slot] - (parentPage == null ? 0 : parentPage.cost[parent & PAGE_MASK]) : elapsed - 1;
+                int wait = 0;
+                if (row != null) {
+                    int state = parentPage == null ? 0 : parentPage.cooldowns(parent & PAGE_MASK);
+                    if (state != 0) wait = TravelCooldowns.waitTicks(state, TravelCooldowns.timer(row));
+                }
+                pathSteps.add(new PathStep(page.position[slot], (flags & FLAG_BANK_VISITED) != 0,
+                    page.cost[slot], (flags & FLAG_TRANSPORT) == 0, row, wait, elapsed));
+            }
+            id = parent;
         }
-
-        List<PathStep> pathSteps = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) pathSteps.add(null);
-
-        node = id;
-        int i = n;
-        while (readable(node, prev, packed, flg) && i > 0) {
-            int page = node >>> PAGE_SHIFT;
-            int slot = node & PAGE_MASK;
-            if ((flg[page][slot] & FLAG_ABSTRACT) == 0)
-                pathSteps.set(--i, new PathStep(packed[page][slot], (flg[page][slot] & FLAG_BANK_VISITED) != 0, cst[page][slot]));
-            node = prev[page][slot];
-        }
-
+        Collections.reverse(pathSteps);
         return pathSteps;
     }
 
@@ -258,14 +294,14 @@ public class NodeGraph {
      * {@link #getPathSteps}.
      */
     public int getClosestTilePosition(int id) {
-        int[][] prev = previous;
-        int[][] packed = packedPosition;
-        byte[][] flg = flags;
-        if (prev == null || packed == null || flg == null) return WorldPointUtil.UNDEFINED;
-        int node = id;
-        while (readable(node, prev, packed, flg) && (flg[node >>> PAGE_SHIFT][node & PAGE_MASK] & FLAG_ABSTRACT) != 0)
-            node = prev[node >>> PAGE_SHIFT][node & PAGE_MASK];
-        return readable(node, prev, packed, flg) ? packed[node >>> PAGE_SHIFT][node & PAGE_MASK] : WorldPointUtil.UNDEFINED;
+        Page[] snapshot = pages;
+        Page page;
+        while ((page = readablePage(snapshot, id)) != null) {
+            int slot = id & PAGE_MASK;
+            if ((page.flags[slot] & FLAG_ABSTRACT) == 0) return page.position[slot];
+            id = page.previous[slot];
+        }
+        return WorldPointUtil.UNDEFINED;
     }
 
     /**
@@ -276,13 +312,7 @@ public class NodeGraph {
      * finishes safely.
      */
     public void release() {
-        packedPosition = null;
-        previous = null;
-        cost = null;
-        orderCost = null;
-        flags = null;
-        abstractKind = null;
+        pages = null;
         size = 0;
-        capacity = 0;
     }
 }

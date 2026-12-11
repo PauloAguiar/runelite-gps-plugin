@@ -1,22 +1,89 @@
 package gps;
 
-import java.util.*;
+import static gps.TravelMessage.*;
+
+import com.google.gson.*;
 import java.util.*;
 import java.util.regex.*;
+import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.client.config.*;
+import net.runelite.client.util.Text;
 
-/**
- * Parses the balloon log-storage chat messages into per-type stored counts. The storage crates'
- * contents are not exposed through varbits or varps — the game only reveals them in chat (verified
- * against the dedicated tictac7x-balloon hub plugin, which uses the same approach; the message
- * patterns below follow its battle-tested set). Counts persist in the plugin config, so they
- * survive sessions; they start at 0 (conservative: no flight is assumed payable from storage until
- * the game has confirmed logs are there) and re-sync whenever the player stores logs, checks the
- * crate, or flies.
- */
-public final class BalloonLogStorage {
+import static gps.ShortestPathPlugin.CONFIG_GROUP;
+
+/** The first station visit ends the setup reminder. Only game messages establish stored quantities. */
+@RequiredArgsConstructor final class BalloonLogStorage {
+    private static final String SNAPSHOT = "balloonLogSnapshot";
+    private static final int[] UNKNOWN = {-1, -1, -1, -1, -1};
+    private final ConfigManager profiles;
+    private final Gson gson;
+    private final Set<Integer> stations;
+    private String profile;
+    private volatile int[] stored;
+
+    boolean visited() { return stored != null; }
+
+    int[] counts() {
+        int[] snapshot = stored;
+        return snapshot == null ? UNKNOWN : snapshot;
+    }
+
+    Map<Integer, Integer> items() {
+        int[] counts = counts();
+        Map<Integer, Integer> items = new HashMap<>();
+        for (int i = 0; i < counts.length; i++) if (counts[i] > 0) items.put(ITEM_IDS[i], counts[i]);
+        return Map.copyOf(items);
+    }
+
+    /** Read the new character's snapshot before accepting a visit or a chat update. */
+    void restore() {
+        String current = profiles.getRSProfileKey();
+        if (Objects.equals(profile, current)) return;
+        profile = current;
+        stored = null;
+        if (current == null) return;
+        String json = profiles.getRSProfileConfiguration(CONFIG_GROUP, SNAPSHOT);
+        if (json != null) {
+            try {
+                int[] values = gson.fromJson(json, int[].class);
+                if (values != null && values.length == TYPE_NAMES.length && Arrays.stream(values).allMatch(n -> n >= -1))
+                    stored = values;
+            }
+            catch (JsonParseException ignored) {
+                // The next station visit replaces a malformed snapshot.
+            }
+        }
+        else if (Boolean.TRUE.equals(profiles.getConfiguration(CONFIG_GROUP, "balloonStorageSynced", Boolean.class))) {
+            // Old counts were shared by all characters, and default zeroes were indistinguishable
+            // from a complete crate report. Only positive counts from an unambiguous profile survive.
+            var known = profiles.getRSProfiles();
+            if (known.size() != 1 || !current.equals(known.get(0).getKey())) return;
+            int[] values = UNKNOWN.clone();
+            for (int i = 0; i < values.length; i++) {
+                Integer count = profiles.getConfiguration(CONFIG_GROUP, CONFIG_KEYS[i], Integer.class);
+                if (count != null && count > 0) values[i] = count;
+            }
+            save(values);
+        }
+    }
+
+    void visit(int tile) {
+        if (profile == null || visited()) return;
+        for (int station : stations) {
+            if (WorldPointUtil.distanceBetween(tile, station) <= 5) {
+                save(UNKNOWN.clone());
+                return;
+            }
+        }
+    }
+
+    private void save(int[] values) {
+        stored = values;
+        profiles.setRSProfileConfiguration(CONFIG_GROUP, SNAPSHOT, gson.toJson(values));
+    }
+
     /** Config keys per log type, in {logs, oak, willow, yew, magic} order. */
     public static final String[] CONFIG_KEYS = {
         "balloonStoredLogs", "balloonStoredOakLogs", "balloonStoredWillowLogs",
@@ -29,14 +96,7 @@ public final class BalloonLogStorage {
     public static final int[] ITEM_IDS = {
         ItemID.LOGS, ItemID.OAK_LOGS, ItemID.WILLOW_LOGS, ItemID.YEW_LOGS, ItemID.MAGIC_LOGS};
 
-    private static final Pattern LEFT_PLURAL = Pattern.compile("You have (?<count>\\d+) sets of (?<type>.*) left in storage\\.");
-    private static final Pattern LEFT_SINGULAR = Pattern.compile("You have one set of (?<type>.*) left in storage\\.");
-    private static final Pattern USED_LAST = Pattern.compile("You used the last of your (?<type>.*)\\.");
-    private static final Pattern STORED = Pattern.compile("You put the (?<type>.*) in the crate\\. You now have (?<count>\\d+) stored\\.");
-    private static final Pattern NEEDED = Pattern.compile("You need 1 (?<type>.*) logs to make this trip\\.");
-    private static final Pattern CHECK = Pattern.compile(
-        "This crate currently contains (?<regular>\\d+) logs, (?<oak>\\d+) oak logs, (?<willow>\\d+) willow logs, "
-            + "(?<yew>\\d+) yew logs and (?<magic>\\d+) magic logs\\.");
+    private static final TravelMessage[] CHANGES = {BALLOON_STORED, BALLOON_LEFT, BALLOON_LAST, BALLOON_NEEDED};
 
     /**
      * The stored-count updates a chat message implies: config key -> new count. Empty when the
@@ -44,100 +104,45 @@ public final class BalloonLogStorage {
      */
     public static Map<String, Integer> parse(String message) {
         Map<String, Integer> updates = new LinkedHashMap<>();
-        Matcher check = CHECK.matcher(message);
+        Matcher check = BALLOON_CHECK.matcher(message);
         if (check.find()) {
-            updates.put(CONFIG_KEYS[0], Integer.parseInt(check.group("regular")));
-            updates.put(CONFIG_KEYS[1], Integer.parseInt(check.group("oak")));
-            updates.put(CONFIG_KEYS[2], Integer.parseInt(check.group("willow")));
-            updates.put(CONFIG_KEYS[3], Integer.parseInt(check.group("yew")));
-            updates.put(CONFIG_KEYS[4], Integer.parseInt(check.group("magic")));
+            for (int i = 0; i < CONFIG_KEYS.length; i++)
+                updates.put(CONFIG_KEYS[i], Integer.parseInt(check.group(i + 1)));
             return updates;
         }
-        Matcher stored = STORED.matcher(message);
-        if (stored.find()) {
-            put(updates, stored.group("type"), Integer.parseInt(stored.group("count")));
-            return updates;
-        }
-        Matcher plural = LEFT_PLURAL.matcher(message);
-        if (plural.find()) {
-            put(updates, plural.group("type"), Integer.parseInt(plural.group("count")));
-            return updates;
-        }
-        Matcher singular = LEFT_SINGULAR.matcher(message);
-        if (singular.find()) {
-            put(updates, singular.group("type"), 1);
-            return updates;
-        }
-        Matcher last = USED_LAST.matcher(message);
-        if (last.find()) {
-            put(updates, last.group("type"), 0);
-            return updates;
-        }
-        Matcher needed = NEEDED.matcher(message);
-        if (needed.find()) {
-            // "You need 1 X logs to make this trip" fires when neither inventory nor storage can
-            // pay: the storage is empty for that type.
-            put(updates, needed.group("type"), 0);
-            return updates;
+        for (TravelMessage change : CHANGES) {
+            Matcher match = change.matcher(message);
+            if (!match.find()) continue;
+            String key = keyOf(match.group("type"));
+            if (key != null) {
+                String count = change == BALLOON_STORED || change == BALLOON_LEFT ? match.group("count") : "0";
+                updates.put(key, count == null ? 1 : Integer.parseInt(count));
+            }
+            break;
         }
         return updates;
     }
 
-    /**
-     * The log types worth warning about: below the threshold in storage AND belonging to a balloon
-     * route the player has unlocked (a locked route's empty storage is noise, not a warning).
-     * Arrays follow the {@link #TYPE_NAMES} order; returns display names.
-     */
-    /**
-     * Tracks the storage from a chat line (plan step L34, out of the plugin class): the crates'
-     * contents have no varbit, chat is the game's only client-side signal (the approach the
-     * dedicated tictac7x-balloon plugin uses). Counts persist in config and let balloon flights be
-     * paid from storage; the first count also marks the storage synced. Only with smart mode on,
-     * and only the game (spam) and dialog (mesbox) channels carry these lines.
-     */
-    public static void track(ChatMessageType type, String message, ShortestPathConfig config,
-        ConfigManager configManager, String configGroup) {
-        if (!config.balloonSmartMode() || (type != ChatMessageType.SPAM && type != ChatMessageType.MESBOX)) return;
-        Map<String, Integer> updates = parse(message);
-        for (var update : updates.entrySet())
-            configManager.setConfiguration(configGroup, update.getKey(), update.getValue());
-        if (!updates.isEmpty() && !config.balloonStorageSynced())
-            configManager.setConfiguration(configGroup, "balloonStorageSynced", true);
+    void track(ChatMessageType type, String message) {
+        if (!storageChannel(type)) return;
+        Map<String, Integer> updates = parse(Text.removeTags(message));
+        if (updates.isEmpty()) return;
+        restore();
+        if (profile == null) return;
+        int[] values = counts().clone();
+        for (int i = 0; i < values.length; i++) values[i] = updates.getOrDefault(CONFIG_KEYS[i], values[i]);
+        if (!Arrays.equals(stored, values)) save(values);
     }
 
-    public static List<String> lowTypes(int[] stored, boolean[] unlocked, int threshold) {
-        List<String> low = new ArrayList<>();
-        for (int i = 0; i < TYPE_NAMES.length; i++) {
-            if (unlocked[i] && stored[i] < threshold) low.add(TYPE_NAMES[i]);
-        }
-        return low;
-    }
-
-    private static void put(Map<String, Integer> updates, String type, int count) {
-        String key = keyOf(type);
-        if (key != null) updates.put(key, count);
-    }
+    static boolean empty(int[] counts) { return Arrays.stream(counts).allMatch(count -> count == 0); }
 
     private static String keyOf(String type) {
-        switch (type) {
-            case "Logs":
-            case "normal":
-            case "regular":
-                return CONFIG_KEYS[0];
-            case "Oak logs":
-            case "oak":
-                return CONFIG_KEYS[1];
-            case "Willow logs":
-            case "willow":
-                return CONFIG_KEYS[2];
-            case "Yew logs":
-            case "yew":
-                return CONFIG_KEYS[3];
-            case "Magic logs":
-            case "magic":
-                return CONFIG_KEYS[4];
-            default:
-                return null;
+        if (type.equals("Logs") || type.equals("regular")) return CONFIG_KEYS[0];
+        for (int i = 0; i < TYPE_NAMES.length; i++) {
+            String name = TYPE_NAMES[i];
+            if (name.equals(type) || (i > 0 && type.equals(Character.toUpperCase(name.charAt(0)) + name.substring(1) + " logs")))
+                return CONFIG_KEYS[i];
         }
+        return null;
     }
 }

@@ -1,11 +1,8 @@
 package gps;
 
-import gps.pathfinder.*;
 import java.awt.*;
-import java.util.*;
-import java.util.List;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
-import net.runelite.api.*;
 import net.runelite.api.*;
 import net.runelite.api.Point;
 import net.runelite.api.events.*;
@@ -43,49 +40,43 @@ import net.runelite.client.util.*;
     void onMenuEntryAdded(MenuEntryAdded event) {
         addDirectionsEntry(event);
         if (client.isKeyPressed(KeyCode.KC_SHIFT) && event.getType() == MenuAction.WALK.getId()) {
-            addMenuEntry(event, SET, TARGET, 1);
+            addTarget(event, 1);
             if (plugin.hasPathTargets()) {
                 int selectedTile = selectedWorldPoint();
                 for (var pathStep : plugin.getDisplayPath()) {
                     if (pathStep.getPackedPosition() == selectedTile) {
-                        addMenuEntry(event, CLEAR, PATH, 1);
+                        addClear(event, 1);
                         break;
                     }
                 }
             }
         }
 
+        Point mouse = client.getMouseCanvasPosition();
         Widget map = client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER);
         if (map != null) {
-            if (map.getBounds().contains(client.getMouseCanvasPosition().getX(), client.getMouseCanvasPosition().getY())) {
-                addMenuEntry(event, SET, TARGET, 0);
-                for (int target : plugin.getPathTargets()) {
-                    if (target != WorldPointUtil.UNDEFINED) addMenuEntry(event, CLEAR, PATH, 0);
-                }
+            if (map.getBounds().contains(mouse.getX(), mouse.getY())) {
+                addTarget(event, 0);
+                if (plugin.hasPathTargets()) addClear(event, 0);
             }
             if (event.getOption().equals(FLASH_ICONS) && plugin.getPathfinderConfig().hasDestination(simplify(event.getTarget())))
-                addMenuEntry(event, FIND_CLOSEST, event.getTarget(), 1);
+                addMenuEntry(event, FIND_CLOSEST, event.getTarget(), 1, entry -> plugin.findClosest(simplify(entry.getTarget())));
         }
 
         Shape minimap = minimapClip.area();
-        if (minimap != null && plugin.hasPathTargets()
-            && minimap.contains(client.getMouseCanvasPosition().getX(), client.getMouseCanvasPosition().getY())) {
-            addMenuEntry(event, CLEAR, PATH, 0);
-        }
-        if (minimap != null && plugin.hasPathTargets() && ("Floating World Map".equals(Text.removeTags(event.getOption()))
-            || "Close Floating panel".equals(Text.removeTags(event.getOption())))) {
-            addMenuEntry(event, CLEAR, PATH, 1);
+        if (minimap != null && plugin.hasPathTargets()) {
+            if (minimap.contains(mouse.getX(), mouse.getY())) addClear(event, 0);
+            String option = Text.removeTags(event.getOption());
+            if ("Floating World Map".equals(option) || "Close Floating panel".equals(option)) addClear(event, 1);
         }
     }
 
-    private void onMenuOptionClicked(MenuEntry entry) {
-        if (entry.getOption().equals(SET) && entry.getTarget().equals(TARGET)) plugin.pinTarget(selectedWorldPoint());
-        else if (entry.getOption().equals(CLEAR) && entry.getTarget().equals(PATH)) plugin.clearPinnedTarget();
-        else if (entry.getOption().equals(DISMISS) && entry.getTarget().equals(ARRIVAL)) {
-            plugin.routeDirectionsOverlay().dismissArrival();
-            plugin.clearPinnedTarget();
-        }
-        else if (entry.getOption().equals(FIND_CLOSEST)) plugin.findClosest(simplify(entry.getTarget()));
+    private void addTarget(MenuEntryAdded event, int position) {
+        addMenuEntry(event, SET, TARGET, position, entry -> plugin.pinTarget(selectedWorldPoint()));
+    }
+
+    private void addClear(MenuEntryAdded event, int position) {
+        addMenuEntry(event, CLEAR, PATH, position, entry -> plugin.clearPinnedTarget());
     }
 
     /**
@@ -98,27 +89,29 @@ import net.runelite.client.util.*;
         RouteDirectionsOverlay directions = plugin.routeDirectionsOverlay();
         Point mouse = client.getMouseCanvasPosition();
         if (directions == null || !directions.getBounds().contains(mouse.getX(), mouse.getY())) return;
-        if (directions.isArrivalShowing()) addMenuEntry(event, DISMISS, ARRIVAL, 0);
-        else if (plugin.hasPathTargets()) addMenuEntry(event, CLEAR, PATH, 0);
+        if (directions.isArrivalShowing()) addMenuEntry(event, DISMISS, ARRIVAL, 0, entry -> {
+            directions.dismissArrival();
+            plugin.clearPinnedTarget();
+        });
+        else if (plugin.hasPathTargets()) addClear(event, 0);
     }
 
     /** The tile under the menu: the selected scene tile, or the world-map tile where the menu opened. */
     private int selectedWorldPoint() {
         if (client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER) == null) {
-            if (client.getTopLevelWorldView().getSelectedSceneTile() != null)
-                return WorldPointUtil.fromLocalInstance(client, client.getTopLevelWorldView().getSelectedSceneTile().getLocalLocation());
-            return WorldPointUtil.UNDEFINED;
+            var tile = client.getTopLevelWorldView().getSelectedSceneTile();
+            return tile == null ? WorldPointUtil.UNDEFINED : WorldPointUtil.fromLocalInstance(client, tile.getLocalLocation());
         }
-        return client.isMenuOpen() ? worldMap.worldPointAt(lastMenuOpenedPoint.getX(), lastMenuOpenedPoint.getY())
-            : worldMap.worldPointAt(client.getMouseCanvasPosition().getX(), client.getMouseCanvasPosition().getY());
+        Point mouse = client.isMenuOpen() ? lastMenuOpenedPoint : client.getMouseCanvasPosition();
+        return mouse == null ? WorldPointUtil.UNDEFINED : worldMap.worldPointAt(mouse.getX(), mouse.getY());
     }
 
-    private void addMenuEntry(MenuEntryAdded event, String option, String target, int position) {
-        List<MenuEntry> entries = new LinkedList<>(Arrays.asList(client.getMenu().getMenuEntries()));
-        if (entries.stream().anyMatch(e -> e.getOption().equals(option) && e.getTarget().equals(target))) return;
+    private void addMenuEntry(MenuEntryAdded event, String option, String target, int position, Consumer<MenuEntry> action) {
+        for (MenuEntry entry : client.getMenu().getMenuEntries())
+            if (option.equals(entry.getOption()) && target.equals(entry.getTarget())) return;
         client.getMenu().createMenuEntry(position).setOption(option).setTarget(target).setParam0(event.getActionParam0())
             .setParam1(event.getActionParam1()).setIdentifier(event.getIdentifier()).setType(MenuAction.RUNELITE)
-            .onClick(this::onMenuOptionClicked);
+            .onClick(action);
     }
 
     /** A world-map icon's menu target as a destination key: tags off, lower case, words joined by underscores. */

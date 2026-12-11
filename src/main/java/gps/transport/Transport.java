@@ -3,6 +3,9 @@ package gps.transport;
 import java.util.*;
 
 import lombok.Getter;
+import lombok.Setter;
+import lombok.experimental.Accessors;
+import lombok.experimental.Tolerate;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import gps.*;
@@ -31,7 +34,7 @@ import gps.transport.requirement.*;
      * The skill levels, total level, combat level and quest points required to use
      * this transport. Defaults to {@link #NO_SKILLS} until real requirements are set.
      */
-    @Getter private int[] skillLevels = NO_SKILLS;
+    @Getter private int[] skillLevels;
     /**
      * Variable requirements (varbits and varplayers) for the transport to be valid.
      * All must pass.
@@ -39,15 +42,15 @@ import gps.transport.requirement.*;
     // Defaults to a shared immutable empty set; only transports that actually declare var
     // requirements pay for a real Set. Most transports declare none, so this avoids ~one
     // HashSet (+ its HashMap) per transport (issue #491).
-    @Getter private Set<VarRequirement> varRequirements = Collections.emptySet();
+    @Getter private Set<VarRequirement> varRequirements;
     /**
      * The starting point of this transport
      */
-    @Getter private int origin = UNDEFINED_ORIGIN;
+    @Getter private int origin;
     /**
      * The ending point of this transport
      */
-    @Getter private int destination = UNDEFINED_DESTINATION;
+    @Getter private int destination;
 
     /**
      * Catalog identity of this row, computed once (plan step N3). Per-search availability rebuilds
@@ -75,7 +78,7 @@ import gps.transport.requirement.*;
      * The quests required to use this transport
      */
     // Shared immutable empty set by default; see varRequirements above.
-    @Getter private Set<Quest> quests = Collections.emptySet();
+    @Getter private Set<Quest> quests;
     /**
      * The item requirements to use this transport
      */
@@ -92,25 +95,37 @@ import gps.transport.requirement.*;
      * Info to display for this transport. For spirit trees, fairy rings,
      * and others, this is the destination option to pick.
      */
-    @Getter private String displayInfo = null;
+    @Getter private String displayInfo;
     /**
      * If this is an item transport, this tracks if it is consumable (as opposed to
      * having infinite uses)
      */
-    @Getter private boolean isConsumable = false;
+    @Getter private boolean isConsumable;
     /**
      * The maximum wilderness level that the transport can be used in
      */
-    @Getter private int maxWildernessLevel = -1;
+    @Getter private int maxWildernessLevel;
     /**
      * Object information for this transport
      */
-    @Getter private String objectInfo = null;
+    @Getter private String objectInfo;
+
+    /** Numeric target in the interaction column (scenery and NPCs have separate ID spaces). */
+    public Integer objectId() {
+        if (objectInfo == null) return null;
+        try {
+            return Integer.valueOf(objectInfo.substring(objectInfo.lastIndexOf(' ') + 1));
+        }
+        catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /**
      * Advisory note shown to the player on the route step ("fire arrow needed", "can fail").
      * Purely informational — never gates the transport out of routing.
      */
-    @Getter private String note = null;
+    @Getter private String note;
     /**
      * Per-transport seasonal-league region override. When set, the league-mode
      * region gate ({@code PathfinderConfig#isTransportRegionAllowed}) uses
@@ -120,114 +135,65 @@ import gps.transport.requirement.*;
      * a different region (e.g. Trollheim Wilderness climb — destination chunk
      * is Wilderness, but the wiki lists the shortcut under Asgarnia).
      */
-    @Getter private LeagueRegion regionOverride = null;
+    @Getter private LeagueRegion regionOverride;
 
     /**
      * Creates a new transport from an origin-only transport
      * and a destination-only transport, and merges requirements
      */
     Transport(Transport origin, Transport destination) {
-        var builder = new TransportBuilder().origin(origin.origin).destination(destination.destination).type(origin.type)
-            .startSkillLevels(origin.skillLevels).startSkillLevels(destination.skillLevels).quests(origin.quests)
-            .quests(destination.quests).itemRequirements(TransportItems.merge(origin.itemRequirements, destination.itemRequirements))
-            .duration(Math.max(origin.duration, destination.duration)).displayInfo(destination.displayInfo)
-            .isConsumable(origin.isConsumable || destination.isConsumable)
-            .maxWildernessLevel(Math.max(origin.maxWildernessLevel, destination.maxWildernessLevel)).objectInfo(origin.objectInfo)
-            .note(destination.note != null ? destination.note : origin.note).varRequirements(origin.varRequirements)
-            .varRequirements(destination.varRequirements)
-            .regionOverride(destination.regionOverride != null ? destination.regionOverride : origin.regionOverride);
-
-        Transport builtTransport = builder.build();
-
-        this.origin = builtTransport.origin;
-        this.destination = builtTransport.destination;
-        this.skillLevels = builtTransport.skillLevels;
-        this.quests = builtTransport.quests;
-        this.itemRequirements = builtTransport.itemRequirements;
-        this.type = builtTransport.type;
-        this.duration = builtTransport.duration;
-        this.displayInfo = builtTransport.displayInfo;
-        this.isConsumable = builtTransport.isConsumable;
-        this.maxWildernessLevel = builtTransport.maxWildernessLevel;
-        this.objectInfo = builtTransport.objectInfo;
-        this.note = builtTransport.note;
-        this.varRequirements = builtTransport.varRequirements;
+        this(new TransportBuilder().origin(origin.origin).destination(destination.destination).type(origin.type)
+            .mergeRequirements(origin).mergeRequirements(destination)
+            .displayInfo(destination.displayInfo).objectInfo(origin.objectInfo)
+            .note(destination.note != null ? destination.note : origin.note));
     }
 
-    Transport(TransportRecord record, TransportType transportType) {
-        var builder = new TransportBuilder();
-        builder.type(transportType);
+    Transport(TransportRecord record, TransportType transportType) { this(parse(record, transportType)); }
+
+    private static TransportBuilder parse(TransportRecord record, TransportType transportType) {
+        var builder = new TransportBuilder().type(transportType);
 
         // Origin/Destination use hasKey because empty string means LOCATION_PERMUTATION
-        if (record.hasKey(TransportRecord.Fields.ORIGIN)) builder.origin(record.getOrigin());
-        if (record.hasKey(TransportRecord.Fields.DESTINATION)) builder.destination(record.getDestination());
-        if (record.has(TransportRecord.Fields.SKILLS)) builder.skillLevels(record.getSkills());
-        if (record.has(TransportRecord.Fields.ITEMS)) builder.itemRequirements(record.getItems());
-        if (record.has(TransportRecord.Fields.QUESTS)) builder.quests(record.getQuests());
-        if (record.has(TransportRecord.Fields.DURATION)) builder.duration(record.getDuration());
-        else if (transportType == TransportType.TRANSPORT)
+        if (record.hasKey("Origin")) builder.origin(record.get("Origin"));
+        if (record.hasKey("Destination")) builder.destination(record.get("Destination"));
+        record.ifPresent("Skills", builder::skillLevels);
+        record.ifPresent("Items", builder::itemRequirements);
+        record.ifPresent("Quests", builder::quests);
+        if (!record.ifPresent("Duration", builder::duration) && transportType == TransportType.TRANSPORT)
             // Object transports (stairs, ladders, doors, gates, dungeon portals, passages) without an
             // explicit duration are NOT free: interacting with the object and crossing takes at least a
             // tick. Pricing them at zero let the search treat them as free shortcuts — e.g. hopping out
             // of a dungeon and back through an exit that shares its surface tile (Stronghold of
             // Security). Specific transports still override this with a larger duration in the data.
             builder.duration(OBJECT_TRANSPORT_MIN_DURATION);
-        if (record.has(TransportRecord.Fields.DISPLAY_INFO)) builder.displayInfo(record.getDisplayInfo());
-        if (record.has(TransportRecord.Fields.CONSUMABLE)) builder.isConsumable(record.getConsumable());
-        if (record.has(TransportRecord.Fields.WILDERNESS_LEVEL))
-            builder.maxWildernessLevel(record.getWildernessLevel());
-        if (record.has(TransportRecord.Fields.OBJECT_INFO)) builder.objectInfo(record.getObjectInfo());
-        if (record.has(TransportRecord.Fields.NOTE)) builder.note(record.getNote());
-        if (record.has(TransportRecord.Fields.VARBITS)) builder.varbits(record.getVarbits());
-        if (record.has(TransportRecord.Fields.VAR_PLAYERS)) builder.varPlayers(record.getVarPlayers());
-        if (record.has(TransportRecord.Fields.REGION_OVERRIDE)) builder.regionOverride(record.getRegionOverride());
+        record.ifPresent("Display info", builder::displayInfo);
+        record.ifPresent("Consumable", builder::isConsumable);
+        record.ifPresent("Wilderness level", builder::maxWildernessLevel);
+        record.ifPresent("menuOption menuTarget objectID", builder::objectInfo);
+        record.ifPresent("Note", builder::note);
+        record.ifPresent("Varbits", builder::varbits);
+        record.ifPresent("VarPlayers", builder::varPlayers);
+        record.ifPresent("Region override", builder::regionOverride);
 
-        Transport builtTransport = builder.build();
-        this.origin = builtTransport.origin;
-        this.destination = builtTransport.destination;
-        this.skillLevels = builtTransport.skillLevels;
-        this.quests = builtTransport.quests;
-        this.itemRequirements = builtTransport.itemRequirements;
-        this.type = builtTransport.type;
-        this.duration = builtTransport.duration;
-        this.displayInfo = builtTransport.displayInfo;
-        this.isConsumable = builtTransport.isConsumable;
-        this.maxWildernessLevel = builtTransport.maxWildernessLevel;
-        this.objectInfo = builtTransport.objectInfo;
-        this.note = builtTransport.note;
-        this.varRequirements = builtTransport.varRequirements;
-        this.regionOverride = builtTransport.regionOverride;
+        return builder;
     }
 
-    private Transport() {
-    }
-
-    /**
-     * Hands back a shared immutable empty set when the builder accumulated nothing, so empty
-     * requirement sets do not allocate a {@code HashSet}/{@code HashMap} per transport. A non-empty
-     * builder set is handed over directly (the single-use builder is discarded afterwards).
-     */
-    private static <T> Set<T> compact(Set<T> set) { return set.isEmpty() ? Collections.emptySet() : set; }
-
-    /**
-     * Quest requirements are keyed on the {@link Quest} enum, so a non-empty set is stored as a
-     * compact {@link EnumSet} (a single bitmask object) rather than a HashSet plus its HashMap and
-     * per-element nodes (issue #491). The empty case keeps the shared immutable empty set.
-     */
-    private static Set<Quest> compactQuests(Set<Quest> quests) {
-        return quests.isEmpty() ? Collections.emptySet() : EnumSet.copyOf(quests);
-    }
-
-    /**
-     * Hands back the shared {@link #NO_SKILLS} singleton when no skill requirement is set, so
-     * all-zero skill arrays do not allocate a per-transport {@code int[]}. A non-empty builder array
-     * is handed over directly (the single-use builder is discarded afterwards).
-     */
-    private static int[] compactSkills(int[] skills) {
-        for (int level : skills) {
-            if (level != 0) return skills;
-        }
-        return NO_SKILLS;
+    protected Transport(TransportBuilder builder) {
+        origin = builder.origin;
+        destination = builder.destination;
+        type = builder.type;
+        skillLevels = Arrays.equals(builder.skillLevels, NO_SKILLS) ? NO_SKILLS : builder.skillLevels.clone();
+        quests = builder.quests.isEmpty() ? Collections.emptySet() : EnumSet.copyOf(builder.quests);
+        varRequirements = builder.varRequirements.isEmpty() ? Collections.emptySet() : new HashSet<>(builder.varRequirements);
+        itemRequirements = builder.itemRequirements;
+        duration = type != null && type.isTeleport() ? Math.max(builder.duration, 1) : builder.duration;
+        if (type != null) type = type.refine(skillLevels);
+        displayInfo = builder.displayInfo;
+        isConsumable = builder.isConsumable;
+        maxWildernessLevel = builder.maxWildernessLevel;
+        objectInfo = builder.objectInfo;
+        note = builder.note;
+        regionOverride = builder.regionOverride;
     }
 
     /**
@@ -238,25 +204,26 @@ import gps.transport.requirement.*;
      * common across the permuted transport rows. The pools are local to loading and discarded after.
      */
     void internRequirements(LoadInterner interner) {
-        itemRequirements = interner.intern(itemRequirements);
-        displayInfo = interner.internString(displayInfo);
-        objectInfo = interner.internString(objectInfo);
+        itemRequirements = interner.items.intern(itemRequirements);
+        displayInfo = interner.strings.intern(displayInfo);
+        objectInfo = interner.strings.intern(objectInfo);
         if (!varRequirements.isEmpty()) {
             Set<VarRequirement> interned = new HashSet<>(varRequirements.size() * 2);
-            for (var requirement : varRequirements) interned.add(interner.intern(requirement));
+            for (var requirement : varRequirements) interned.add(interner.variables.intern(requirement));
             // Transports with identical var requirements (very common across permutations) share one
             // read-only Set instead of each keeping a copy.
-            varRequirements = interner.internVarSet(interned);
+            varRequirements = interner.variableSets.intern(interned);
         }
-        if (!quests.isEmpty()) quests = interner.internQuestSet(quests);
+        if (!quests.isEmpty()) quests = interner.questSets.intern(quests);
     }
 
     @Override public String toString() {
-        return ("(" + WorldPointUtil.unpackWorldX(origin) + ", " + WorldPointUtil.unpackWorldY(origin) + ", " +
-            WorldPointUtil.unpackWorldPlane(origin) + ") to (" +
-            WorldPointUtil.unpackWorldX(destination) + ", " +
-            WorldPointUtil.unpackWorldY(destination) + ", " +
-            WorldPointUtil.unpackWorldPlane(destination) + ")");
+        return coordinate(origin) + " to " + coordinate(destination);
+    }
+
+    private static String coordinate(int tile) {
+        return "(" + WorldPointUtil.unpackWorldX(tile) + ", " + WorldPointUtil.unpackWorldY(tile) + ", "
+            + WorldPointUtil.unpackWorldPlane(tile) + ")";
     }
 
     /**
@@ -286,13 +253,7 @@ import gps.transport.requirement.*;
      * Gets varbit requirements (filtered from varRequirements).
      * For backward compatibility with code that needs separate varbit access.
      */
-    public Set<VarRequirement> getVarbits() {
-        Set<VarRequirement> varbits = new HashSet<>();
-        for (var req : varRequirements) {
-            if (req.isVarbit()) varbits.add(req);
-        }
-        return varbits;
-    }
+    public Set<VarRequirement> getVarbits() { return varsOfType(true); }
 
     /**
      * Whether this transport has a varbit requirement with the given ID.
@@ -308,58 +269,47 @@ import gps.transport.requirement.*;
      * Gets varplayer requirements (filtered from varRequirements).
      * For backward compatibility with code that needs separate varplayer access.
      */
-    public Set<VarRequirement> getVarPlayers() {
-        Set<VarRequirement> varPlayers = new HashSet<>();
-        for (var req : varRequirements) {
-            if (req.isVarPlayer()) varPlayers.add(req);
-        }
-        return varPlayers;
+    public Set<VarRequirement> getVarPlayers() { return varsOfType(false); }
+
+    private Set<VarRequirement> varsOfType(boolean varbit) {
+        Set<VarRequirement> result = new HashSet<>();
+        for (var req : varRequirements) if (varbit ? req.isVarbit() : req.isVarPlayer()) result.add(req);
+        return result;
     }
 
-    public static class TransportBuilder {
-        private final int[] skillLevels = new int[Skill.values().length + 3];
+    @Accessors(fluent = true) public static class TransportBuilder {
+        private final int[] skillLevels = new int[NO_SKILLS.length];
         private final Set<VarRequirement> varRequirements = new HashSet<>();
-        private final FieldParser<int[]> skillParser = new SkillRequirementParser();
-        private final FieldParser<TransportItems> itemParser = new ItemRequirementParser();
-        private final FieldParser<Set<Quest>> questParser = new QuestParser();
-        private final VarRequirementParser varbitParser = VarRequirementParser.forVarbits();
-        private final VarRequirementParser varPlayerParser = VarRequirementParser.forVarPlayers();
-        private final FieldParser<Integer> worldPointParser = new WorldPointParser();
         private final Set<Quest> quests = new HashSet<>();
-        private int origin = UNDEFINED_ORIGIN;
-        private int destination = UNDEFINED_DESTINATION;
-        private TransportItems itemRequirements;
-        private TransportType type;
+        @Setter private int origin = UNDEFINED_ORIGIN;
+        @Setter private int destination = UNDEFINED_DESTINATION;
+        @Setter private TransportItems itemRequirements;
+        @Setter private TransportType type;
         private int duration;
-        private String displayInfo = null;
-        private boolean isConsumable = false;
+        @Setter private String displayInfo;
+        private boolean isConsumable;
         private int maxWildernessLevel = -1;
-        private String objectInfo = null;
-        private String note = null;
-        private LeagueRegion regionOverride = null;
+        @Setter private String objectInfo;
+        private String note;
+        private LeagueRegion regionOverride;
 
-        public TransportBuilder origin(int origin) {
-            this.origin = origin;
-            return this;
+        private TransportBuilder mergeRequirements(Transport endpoint) {
+            itemRequirements = TransportItems.merge(itemRequirements, endpoint.itemRequirements);
+            return startSkillLevels(endpoint.skillLevels).quests(endpoint.quests).varRequirements(endpoint.varRequirements)
+                .duration(endpoint.duration).isConsumable(endpoint.isConsumable)
+                .maxWildernessLevel(endpoint.maxWildernessLevel).regionOverride(endpoint.regionOverride);
         }
 
-        public TransportBuilder origin(String value) {
-            this.origin = worldPointParser.parse(value);
-            return this;
+        @Tolerate public TransportBuilder origin(String value) {
+            return origin(FieldParser.POINT.parse(value));
         }
 
-        public TransportBuilder destination(int destination) {
-            this.destination = destination;
-            return this;
-        }
-
-        public TransportBuilder destination(String value) {
-            this.destination = worldPointParser.parse(value);
-            return this;
+        @Tolerate public TransportBuilder destination(String value) {
+            return destination(FieldParser.POINT.parse(value));
         }
 
         public TransportBuilder skillLevels(String value) {
-            int[] parsedSkills = skillParser.parse(value);
+            int[] parsedSkills = FieldParser.SKILLS.parse(value);
             for (int i = 0; i < skillLevels.length; i++) {
                 if (parsedSkills[i] > 0) skillLevels[i] = parsedSkills[i];
             }
@@ -377,24 +327,10 @@ import gps.transport.requirement.*;
             return this;
         }
 
-        public TransportBuilder quests(String value) {
-            this.quests.addAll(questParser.parse(value));
-            return this;
-        }
+        public TransportBuilder quests(String value) { return quests(FieldParser.QUESTS.parse(value)); }
 
-        public TransportBuilder itemRequirements(TransportItems itemRequirements) {
-            this.itemRequirements = itemRequirements;
-            return this;
-        }
-
-        public TransportBuilder itemRequirements(String value) {
-            this.itemRequirements = itemParser.parse(value);
-            return this;
-        }
-
-        public TransportBuilder type(TransportType type) {
-            this.type = type;
-            return this;
+        @Tolerate public TransportBuilder itemRequirements(String value) {
+            return itemRequirements(FieldParser.ITEMS.parse(value));
         }
 
         public TransportBuilder duration(int duration) {
@@ -403,19 +339,7 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder duration(String value) {
-            if (value != null && !value.isEmpty()) {
-                try {
-                    this.duration = Integer.parseInt(value);
-                }
-                catch (NumberFormatException e) {
-                    log.error("Invalid tick duration: {}", value);
-                }
-            }
-            return this;
-        }
-
-        public TransportBuilder displayInfo(String displayInfo) {
-            this.displayInfo = displayInfo;
+            duration = parseInteger(value, duration, "tick duration");
             return this;
         }
 
@@ -440,20 +364,20 @@ import gps.transport.requirement.*;
         }
 
         public TransportBuilder maxWildernessLevel(String value) {
-            if (value != null && !value.isEmpty()) {
-                try {
-                    this.maxWildernessLevel = Integer.parseInt(value);
-                }
-                catch (NumberFormatException e) {
-                    log.error("Invalid wilderness level: {}", value);
-                }
-            }
+            maxWildernessLevel = parseInteger(value, maxWildernessLevel, "wilderness level");
             return this;
         }
 
-        public TransportBuilder objectInfo(String objectInfo) {
-            this.objectInfo = objectInfo;
-            return this;
+        private static int parseInteger(String text, int fallback, String field) {
+            if (text != null && !text.isEmpty()) {
+                try {
+                    return Integer.parseInt(text);
+                }
+                catch (NumberFormatException e) {
+                    log.error("Invalid {}: {}", field, text);
+                }
+            }
+            return fallback;
         }
 
         public TransportBuilder regionOverride(LeagueRegion regionOverride) {
@@ -478,40 +402,12 @@ import gps.transport.requirement.*;
             return this;
         }
 
-        public TransportBuilder varbits(String value) {
-            this.varRequirements.addAll(varbitParser.parse(value));
-            return this;
-        }
+        public TransportBuilder varbits(String value) { return varRequirements(FieldParser.VARBITS.parse(value)); }
 
         public TransportBuilder varPlayers(String value) {
-            this.varRequirements.addAll(varPlayerParser.parse(value));
-            return this;
+            return varRequirements(FieldParser.VARPLAYERS.parse(value));
         }
 
-        public Transport build() {
-            var transport = new Transport();
-            transport.origin = this.origin;
-            transport.destination = this.destination;
-            transport.skillLevels = compactSkills(this.skillLevels);
-            transport.quests = compactQuests(this.quests);
-            transport.itemRequirements = this.itemRequirements;
-            transport.type = this.type;
-            transport.duration = this.duration;
-            transport.displayInfo = this.displayInfo;
-            transport.isConsumable = this.isConsumable;
-            transport.maxWildernessLevel = this.maxWildernessLevel;
-            transport.objectInfo = this.objectInfo;
-            transport.note = this.note;
-            transport.varRequirements = compact(this.varRequirements);
-            transport.regionOverride = this.regionOverride;
-
-            // Post-build validation/refinement
-            if (transport.type != null && transport.type.isTeleport())
-                transport.duration = Math.max(transport.duration, 1);
-
-            if (transport.type != null) transport.type = transport.type.refine(transport.skillLevels);
-
-            return transport;
-        }
+        public Transport build() { return new Transport(this); }
     }
 }

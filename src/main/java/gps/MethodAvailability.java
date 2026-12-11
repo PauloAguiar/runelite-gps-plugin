@@ -9,7 +9,7 @@ package gps;
 public enum MethodAvailability {
     /** Usable right now from the inventory/equipment (all unlocks met). */
     AVAILABLE,
-    /** Owned, but the required item is in the bank — withdraw it or use an "Inventory + bank" mode. */
+    /** Owned and usable after a bank pickup. */
     IN_BANK,
     /** Unlocked, but the required item isn't in the inventory, equipment or bank. */
     MISSING_ITEM,

@@ -11,8 +11,8 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Panel series P3: the method catalog's rules, out of the panel class. Teleport items group by
- * charge model and every other method by its category; a banked item is usable only in the
- * Inventory + bank mode; the funnel filter keeps excluded methods or one unavailability kind,
+ * charge model and every other method by its category; a banked item is usable in modes that
+ * consider bank pickups; the funnel filter keeps excluded methods or one unavailability kind,
  * and the text filter matches the category or the label, case-insensitively.
  */
 public class MethodCatalogViewTest
@@ -31,12 +31,15 @@ public class MethodCatalogViewTest
 	}
 
 	@Test
-	public void aBankedItemIsUsableOnlyInTheBankMode()
+	public void aBankedItemIsUsableInModesThatCanVisitTheBank()
 	{
 		assertTrue(MethodCatalogView.usable(null, AlternativeRoutesMode.OWNED_INVENTORY));
 		assertTrue(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.OWNED_WITH_BANK));
+		assertTrue(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.ALL_EVERYTHING));
+		assertTrue(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.OWNED_PREPARED));
 		assertFalse(MethodCatalogView.usable(MethodAvailability.IN_BANK, AlternativeRoutesMode.OWNED_INVENTORY));
 		assertFalse(MethodCatalogView.usable(MethodAvailability.MISSING_LEVEL, AlternativeRoutesMode.OWNED_WITH_BANK));
+		assertFalse(MethodCatalogView.usable(MethodAvailability.MISSING_ITEM, AlternativeRoutesMode.ALL_EVERYTHING));
 	}
 
 	@Test

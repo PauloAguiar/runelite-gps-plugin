@@ -53,6 +53,16 @@ public class DestinationSearchRankingTest
 	}
 
 	@Test
+	public void allEntrancesCountWhenComparingNamedSites()
+	{
+		int here = WorldPointUtil.packWorldPoint(3200, 3200, 0);
+		int far = WorldPointUtil.packWorldPoint(3210, 3200, 0);
+		Destinations.Entry booths = new Destinations.Entry("bank", "Bank booth", far, java.util.Set.of(far, here), null);
+		assertEquals(List.of("Bank booth", "Bank chest"), names(DestinationSearchView.rank(
+			List.of(at("Bank chest", 3204, 3200), booths), "bank", here)));
+	}
+
+	@Test
 	public void atMostTwelveResultsAndNoneForNoMatch()
 	{
 		List<Destinations.Entry> pool = new ArrayList<>();

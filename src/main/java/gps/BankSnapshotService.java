@@ -1,9 +1,12 @@
 package gps;
 
 import gps.pathfinder.*;
+import java.util.Arrays;
+import java.util.StringJoiner;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.client.config.*;
 
 /**
@@ -22,47 +25,47 @@ import net.runelite.client.config.*;
     private final BooleanSupplier rememberBank;
     private final PathfinderConfig pathfinderConfig;
 
-    // Whether the bank's contents are known this session (live or restored). The panel uses it to
-    // explain why Bank mode finds nothing.
-    private volatile boolean known;
-    // True when the knowledge came from a previous session's snapshot rather than the bank being
-    // opened this session; cleared the moment the live bank is seen. The panel shows the source.
-    private volatile boolean restored;
-    // The bank changed since it was last persisted; saved once when the bank closes, not per deposit.
-    private boolean saveDirty;
+    private enum Source { WAITING_FOR_PROFILE, UNKNOWN, SAVED, LIVE }
+    private volatile Source source = Source.WAITING_FOR_PROFILE;
     // The RS profile key captured while the bank was seen, so the save still lands in the right
     // profile if it happens after logout (when the current profile is no longer available).
     private String saveProfileKey;
+    private boolean seenThisVisit;
 
-    boolean isKnown() { return known; }
+    boolean needsOpenRead() { return !seenThisVisit; }
 
-    boolean isRestored() { return restored; }
+    boolean isKnown() { return source == Source.LIVE || isRestored(); }
 
-    /** Plugin start with the bank already populated this session: adopt it, nothing to stage. */
-    void adoptLive(ItemContainer liveBank) {
-        if (liveBank != null && liveBank.getItems().length > 0) {
-            pathfinderConfig.bank = liveBank;
-            pathfinderConfig.setBankSnapshot(liveBank.getItems());
-            known = true;
-        }
+    boolean needsSync() { return source == Source.UNKNOWN; }
+
+    boolean isRestored() { return source == Source.SAVED; }
+
+    static boolean isOpen(Client client) {
+        var bank = client.getWidget(InterfaceID.Bankmain.UNIVERSE);
+        var pin = client.getWidget(InterfaceID.BankpinKeypad.UNIVERSE);
+        return bank != null && !bank.isHidden() && (pin == null || pin.isHidden());
     }
 
-    /**
-     * The bank container changed while open. Snapshots the items now (the client may empty the
-     * live container once the interface closes) and stages the cross-session save with the
-     * profile key of the moment. True on the first sight of the bank this session.
-     */
-    boolean bankOpened(ItemContainer bank) {
-        pathfinderConfig.bank = bank;
-        pathfinderConfig.setBankSnapshot(bank.getItems());
-        boolean firstSight = !known;
-        known = true;
-        restored = false;
-        if (rememberBank.getAsBoolean()) {
-            saveDirty = true;
-            saveProfileKey = configManager.getRSProfileKey();
+    /** A full bank confirms its contents. Outside the bank the client may retain only some slots. */
+    boolean bankOpened(ItemContainer bank, boolean interfaceOpen) {
+        if (bank == null) return false;
+        Item[] items = bank.getItems();
+        if (items == null) return false;
+        if (!interfaceOpen) {
+            // Allow cached items as a fallback until a full bank or a saved snapshot is available.
+            // An empty or partial update after close must never replace a complete copy.
+            if (!isKnown() && items.length > 0 && pathfinderConfig.getBankSnapshot() == null)
+                pathfinderConfig.setBankSnapshot(items);
+            return false;
         }
-        return firstSight;
+        // Keep a copy, since the client can mutate the same container after the bank closes.
+        boolean refresh = source != Source.LIVE ||
+            (!seenThisVisit && !Arrays.equals(pathfinderConfig.getBankSnapshot(), items));
+        pathfinderConfig.setBankSnapshot(items);
+        seenThisVisit = true;
+        source = Source.LIVE;
+        if (rememberBank.getAsBoolean()) saveProfileKey = configManager.getRSProfileKey();
+        return refresh;
     }
 
     /**
@@ -70,13 +73,10 @@ import net.runelite.client.config.*;
      * it. One write per bank session: bank close, logout, plugin shutdown.
      */
     void persist() {
-        if (!saveDirty || saveProfileKey == null) return;
+        if (saveProfileKey == null) return;
         String encoded = encode(pathfinderConfig.getBankSnapshot());
-        if (encoded == null)
-            // Bank seen but nothing in it: drop any stale saved snapshot rather than keeping it.
-            configManager.unsetConfiguration(configGroup, saveProfileKey, CONFIG_KEY_BANK_SNAPSHOT);
-        else configManager.setConfiguration(configGroup, saveProfileKey, CONFIG_KEY_BANK_SNAPSHOT, encoded);
-        saveDirty = false;
+        if (encoded != null) configManager.setConfiguration(configGroup, saveProfileKey, CONFIG_KEY_BANK_SNAPSHOT, encoded);
+        saveProfileKey = null;
     }
 
     /**
@@ -84,26 +84,28 @@ import net.runelite.client.config.*;
      * bank has not been seen live. Login and plugin start.
      */
     void restore() {
-        if (!rememberBank.getAsBoolean() || known) return;
-        Item[] items = decode(configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_BANK_SNAPSHOT));
-        if (items == null) return;
-        pathfinderConfig.setBankSnapshot(items);
-        known = true;
-        restored = true;
+        if (isKnown() || configManager.getRSProfileKey() == null) return;
+        Item[] items = rememberBank.getAsBoolean()
+            ? decode(configManager.getRSProfileConfiguration(configGroup, CONFIG_KEY_BANK_SNAPSHOT)) : null;
+        if (items != null) pathfinderConfig.setBankSnapshot(items);
+        source = items == null ? Source.UNKNOWN : Source.SAVED;
+    }
+
+    void bankClosed() {
+        seenThisVisit = false;
+        persist();
     }
 
     /** Logout: save the staged snapshot, then forget so the next character does not inherit it. */
     void forget() {
-        persist();
-        known = false;
-        restored = false;
+        bankClosed();
+        source = Source.WAITING_FOR_PROFILE;
         pathfinderConfig.clearBank();
     }
 
     /** The setting turned on with the bank already seen live: save right away. */
     void rememberNow(boolean loggedIn) {
-        if (known && !restored && loggedIn) {
-            saveDirty = true;
+        if (source == Source.LIVE && loggedIn) {
             saveProfileKey = configManager.getRSProfileKey();
             persist();
         }
@@ -115,40 +117,38 @@ import net.runelite.client.config.*;
      */
     boolean forgetStored() {
         configManager.unsetRSProfileConfiguration(configGroup, CONFIG_KEY_BANK_SNAPSHOT);
-        saveDirty = false;
-        if (!restored) return false;
-        restored = false;
-        known = false;
+        saveProfileKey = null;
+        if (!isRestored()) return false;
+        source = Source.UNKNOWN;
         pathfinderConfig.clearBank();
         return true;
     }
 
     /**
      * Serializes bank items as {@code id:quantity} pairs joined by commas. Empty slots and
-     * placeholders (quantity 0) carry no information and are dropped. Null when there is nothing
-     * worth saving.
+     * placeholders (quantity 0) are dropped. A confirmed empty bank gets its own marker.
      */
     static String encode(Item[] items) {
         if (items == null) return null;
-        var sb = new StringBuilder(items.length * 10);
-        for (var item : items) {
-            if (item == null || item.getId() < 0 || item.getQuantity() <= 0) continue;
-            if (sb.length() > 0) sb.append(',');
-            sb.append(item.getId()).append(':').append(item.getQuantity());
-        }
-        return sb.length() > 0 ? sb.toString() : null;
+        var pairs = new StringJoiner(",").setEmptyValue("empty");
+        for (var item : items)
+            if (item != null && item.getId() >= 0 && item.getQuantity() > 0) pairs.add(item.getId() + ":" + item.getQuantity());
+        return pairs.toString();
     }
 
     /** Parses {@link #encode}'s format back into items. Null on missing or malformed data. */
     static Item[] decode(String encoded) {
         if (encoded == null || encoded.isEmpty()) return null;
-        String[] pairs = encoded.split(",");
+        if ("empty".equals(encoded)) return new Item[0];
+        String[] pairs = encoded.split(",", -1);
         var items = new Item[pairs.length];
         try {
             for (int i = 0; i < pairs.length; i++) {
                 int sep = pairs[i].indexOf(':');
                 if (sep <= 0) return null;
-                items[i] = new Item(Integer.parseInt(pairs[i].substring(0, sep)), Integer.parseInt(pairs[i].substring(sep + 1)));
+                int id = Integer.parseInt(pairs[i].substring(0, sep)), quantity = Integer.parseInt(pairs[i].substring(sep + 1));
+                if (id < 0 || quantity <= 0) return null;
+                items[i] = new Item(id, quantity);
             }
         }
         catch (NumberFormatException e) {

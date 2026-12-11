@@ -9,8 +9,6 @@ import static gps.WorldPointUtil.unpackWorldX;
 import static gps.WorldPointUtil.unpackWorldY;
 
 @RequiredArgsConstructor public class CollisionMap {
-    // Enum.values() makes copies every time which hurts performance in the hotpath
-    private static final OrdinalDirection[] ORDINAL_VALUES = OrdinalDirection.values();
 
     // Walking through a door costs real time: the collision data bakes doors open, so the walk
     // edge is passable, but the player still stops, clicks, and waits ~a tick for the swing —
@@ -24,13 +22,6 @@ import static gps.WorldPointUtil.unpackWorldY;
     private final PrimitiveIntList neighbors = new PrimitiveIntList(16);
     private final boolean[] traversable = new boolean[8];
     private final PrimitiveIntHashMap<Integer> doorMasks = ClosedDoors.edgeMaskIndex();
-
-    private static int packedPointFromOrdinal(int startPacked, OrdinalDirection direction) {
-        int x = unpackWorldX(startPacked);
-        int y = unpackWorldY(startPacked);
-        int plane = unpackWorldPlane(startPacked);
-        return WorldPointUtil.packWorldPoint(x + direction.x, y + direction.y, plane);
-    }
 
     /**
      * Walkable plane count for allocating region-indexed side arrays — never below one:
@@ -65,24 +56,38 @@ import static gps.WorldPointUtil.unpackWorldY;
         if (z != unpackWorldPlane(toPacked)) return false;
         int dx = unpackWorldX(toPacked) - x;
         int dy = unpackWorldY(toPacked) - y;
-        if (dx == 0 && dy == 1) return n(x, y, z);
-        if (dx == 0 && dy == -1) return s(x, y, z);
-        if (dx == 1 && dy == 0) return e(x, y, z);
-        if (dx == -1 && dy == 0) return w(x, y, z);
-        if (dx == 1 && dy == 1) return ne(x, y, z);
-        if (dx == -1 && dy == 1) return nw(x, y, z);
-        if (dx == 1 && dy == -1) return se(x, y, z);
-        if (dx == -1 && dy == -1) return sw(x, y, z);
-        return false;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) != 1) return false;
+        return (dx == 0 || horizontal(x, y, z, dx)) && (dy == 0 || vertical(x, y, z, dy))
+            && (dx == 0 || dy == 0 || openCorner(x, y, z, dx, dy));
     }
 
-    private boolean ne(int x, int y, int z) { return n(x, y, z) && e(x, y + 1, z) && e(x, y, z) && n(x + 1, y, z); }
+    private boolean horizontal(int x, int y, int z, int dx) { return dx < 0 ? w(x, y, z) : e(x, y, z); }
+    private boolean vertical(int x, int y, int z, int dy) { return dy < 0 ? s(x, y, z) : n(x, y, z); }
 
-    private boolean nw(int x, int y, int z) { return n(x, y, z) && w(x, y + 1, z) && w(x, y, z) && n(x - 1, y, z); }
+    private boolean openCorner(int x, int y, int z, int dx, int dy) {
+        return horizontal(x, y + dy, z, dx) && vertical(x + dx, y, z, dy);
+    }
 
-    private boolean se(int x, int y, int z) { return s(x, y, z) && e(x, y - 1, z) && e(x, y, z) && s(x + 1, y, z); }
-
-    private boolean sw(int x, int y, int z) { return s(x, y, z) && w(x, y - 1, z) && w(x, y, z) && s(x - 1, y, z); }
+    /** Forward walking edges, including stepping off a blocked transport landing. Writes in OrdinalDirection order. */
+    boolean walkingDirections(int x, int y, int z, boolean[] open) {
+        open[0] = w(x, y, z);
+        open[1] = e(x, y, z);
+        open[2] = s(x, y, z);
+        open[3] = n(x, y, z);
+        boolean blocked = !open[0] && !open[1] && !open[2] && !open[3];
+        if (blocked) {
+            for (int i = 0; i < 4; i++) {
+                OrdinalDirection d = OrdinalDirection.ALL[i];
+                open[i] = !isBlocked(x + d.x, y + d.y, z);
+            }
+        }
+        for (int i = 4; i < OrdinalDirection.ALL.length; i++) {
+            OrdinalDirection d = OrdinalDirection.ALL[i];
+            open[i] = open[d.x < 0 ? 0 : 1] && open[d.y < 0 ? 2 : 3]
+                && (blocked ? !isBlocked(x + d.x, y + d.y, z) : openCorner(x, y, z, d.x, d.y));
+        }
+        return blocked;
+    }
 
     public boolean isBlocked(int x, int y, int z) { return !n(x, y, z) && !s(x, y, z) && !e(x, y, z) && !w(x, y, z); }
 
@@ -96,6 +101,8 @@ import static gps.WorldPointUtil.unpackWorldY;
      * (tile, bank) state is skipped before its node is even created.
      */
     public PrimitiveIntList getNeighbors(int node, VisitedTiles visited, PathfinderConfig config, int wildernessLevel, boolean targetInWilderness, NodeGraph graph, TentativeCosts tentative) {
+        // A cheaper arrival with a spent timer can lose to an arrival with that timer ready.
+        if (graph.cooldowns(node) != 0 || graph.journey != null) tentative = null;
         if (graph.isTile(node)) return getTileNeighbors(node, visited, config, wildernessLevel, graph, tentative);
         else return getAbstractNodeNeighbors(node, visited, config, targetInWilderness, graph);
     }
@@ -130,66 +137,45 @@ import static gps.WorldPointUtil.unpackWorldY;
         for (var transport : transports) {
             // A transport to an already-SETTLED destination is pointless (settled = final under
             // cost-ordered settling); same-destination competitors race in the queue otherwise.
-            if (visited.get(transport.getDestination(), bankVisited)) continue;
+            if (visited.get(transport.getDestination(), bankVisited) || config.localReturnBlocked(transport, bankVisited)) continue;
             // NB: Do not need to check for wilderness level for transports, since transports have specific origin tile.
             // The whistle differential is REAL cost inside getAdditionalTransportCost, so a chain
             // (whistle -> landing site A -> fly to B) prices itself above the direct whistle-to-B
             // teleport with no special inheritance.
             int transportTravelTime = CostUnits.fromTicks(transport.getDuration());
+            int approach = graph.previous(node) == NodeGraph.NO_NODE && (packedPosition == PlayerOwnedHouse.LANDING || packedPosition == HostedHouse.LANDING)
+                ? config.houseApproachCost(transport) : 0;
             int transportAdditionalCost = config.getAdditionalTransportCost(transport);
             if (tentative != null && tentative.shouldPrune(transport.getDestination(), bankVisited,
-                graph.cost(node) + Math.max(0, transportTravelTime + transportAdditionalCost))) {
+                graph.cost(node) + approach + Math.max(0, transportTravelTime + transportAdditionalCost))) {
                 continue;
             }
-            neighbors.add(graph.createTransport(transport.getDestination(), node, transportTravelTime, transportAdditionalCost,
-                bankVisited));
+            neighbors.add(graph.createTransport(transport, node, transportAdditionalCost, bankVisited, null, approach));
         }
 
         // Global teleports are only considered from an abstract node, so each
         // wilderness/bank state expands them once. Water nodes may be barred from expanding
         // it entirely (abandonment forbidden: no casting from the helm; land nodes fine).
-        AbstractNodeKind abstractKind = AbstractNodeKind.fromWildernessLevel(wildernessLevel);
-        if (!visited.getAbstract(abstractKind, bankVisited) && !config.teleportsBlockedAt(WorldPointUtil.packWorldPoint(x, y, z)))
-            neighbors.add(graph.createAbstract(abstractKind, node, bankVisited, 0));
+        boolean noMinigame = AbstractNodeKind.blocksMinigame(packedPosition);
+        AbstractNodeKind abstractKind = noMinigame ? AbstractNodeKind.NO_MINIGAME_TELEPORTS : AbstractNodeKind.fromWildernessLevel(wildernessLevel);
+        if (!visited.abstractSettled(abstractKind, node, graph) && !config.teleportsBlockedAt(packedPosition)) {
+            // Different timer histories can now reopen a previously explored wilderness bucket.
+            // Restrict that departure to the current tile's real wilderness level.
+            AbstractNodeKind actual = noMinigame ? abstractKind : AbstractNodeKind.fromWildernessLevel(WildernessChecker.level(packedPosition));
+            if (actual == abstractKind || !visited.abstractSettled(actual, node, graph))
+                neighbors.add(graph.createAbstract(actual, node, bankVisited, 0));
+        }
 
         // Then add tiles which we can walk to, which go into the FIFO boundary queue.
-        if (isBlocked(x, y, z)) {
-            boolean westBlocked = isBlocked(x - 1, y, z);
-            boolean eastBlocked = isBlocked(x + 1, y, z);
-            boolean southBlocked = isBlocked(x, y - 1, z);
-            boolean northBlocked = isBlocked(x, y + 1, z);
-            boolean southWestBlocked = isBlocked(x - 1, y - 1, z);
-            boolean southEastBlocked = isBlocked(x + 1, y - 1, z);
-            boolean northWestBlocked = isBlocked(x - 1, y + 1, z);
-            boolean northEastBlocked = isBlocked(x + 1, y + 1, z);
-            traversable[0] = !westBlocked;
-            traversable[1] = !eastBlocked;
-            traversable[2] = !southBlocked;
-            traversable[3] = !northBlocked;
-            traversable[4] = !southWestBlocked && !westBlocked && !southBlocked;
-            traversable[5] = !southEastBlocked && !eastBlocked && !southBlocked;
-            traversable[6] = !northWestBlocked && !westBlocked && !northBlocked;
-            traversable[7] = !northEastBlocked && !eastBlocked && !northBlocked;
-        }
-        else {
-            traversable[0] = w(x, y, z);
-            traversable[1] = e(x, y, z);
-            traversable[2] = s(x, y, z);
-            traversable[3] = n(x, y, z);
-            traversable[4] = sw(x, y, z);
-            traversable[5] = se(x, y, z);
-            traversable[6] = nw(x, y, z);
-            traversable[7] = ne(x, y, z);
-        }
+        walkingDirections(x, y, z, traversable);
 
         // One walking step costs 1 (Chebyshev-adjacent); stepping through a doorway adds the
         // door's opening + reaction time on top.
-        int walkStepCost = graph.cost(node) + 1;
-        Integer doorMaskBoxed = doorMasks.get(packedPosition);
-        int doorMask = doorMaskBoxed == null ? 0 : doorMaskBoxed;
+        int walkStepCost = graph.cost(node) + graph.unitsPerTile;
+        int doorMask = doorMasks.getOrDefault(packedPosition, 0);
         for (int i = 0; i < traversable.length; i++) {
-            OrdinalDirection d = ORDINAL_VALUES[i];
-            int neighborPacked = packedPointFromOrdinal(packedPosition, d);
+            OrdinalDirection d = OrdinalDirection.ALL[i];
+            int neighborPacked = d.stepFrom(packedPosition);
             if (visited.get(neighborPacked, bankVisited)) continue;
 
             if (traversable[i]) {
@@ -210,13 +196,11 @@ import static gps.WorldPointUtil.unpackWorldY;
                     // house template. Only true blocked-tile transports (origin == the map key,
                     // e.g. fairy rings) may be entered this way.
                     if (transport.getOrigin() != neighborPacked || !(transport.isUsableAtWildernessLevel(wildernessLevel))
-                        || visited.get(transport.getOrigin(), bankVisited)) {
+                        || visited.get(transport.getOrigin(), bankVisited) || config.localReturnBlocked(transport, bankVisited)) {
                         continue;
                     }
-                    if (tentative != null && tentative.shouldPrune(transport.getOrigin(), bankVisited,
-                        graph.cost(node) + WorldPointUtil.distanceBetween(packedPosition, transport.getOrigin()))) {
+                    if (tentative != null && tentative.shouldPrune(transport.getOrigin(), bankVisited, walkStepCost))
                         continue;
-                    }
                     neighbors.add(graph.createTile(transport.getOrigin(), node, bankVisited, 0));
                 }
             }
@@ -231,14 +215,14 @@ import static gps.WorldPointUtil.unpackWorldY;
         neighbors.clear();
         int sourceTile = graph.getClosestTilePosition(node);
         boolean bankVisited = graph.bankVisited(node);
-        int maxWildernessLevel = graph.abstractKind(node).maxWildernessLevel();
+        AbstractNodeKind kind = graph.abstractKind(node);
         for (var transport : config.getUsableTeleports(bankVisited)) {
             if (visited.get(transport.getDestination(), bankVisited)) continue;
-            if (!transport.isUsableAtWildernessLevel(maxWildernessLevel)) continue;
+            if (!transport.isUsableAtWildernessLevel(kind.maxWildernessLevel())) continue;
+            if (kind == AbstractNodeKind.NO_MINIGAME_TELEPORTS && transport.getType() == TransportType.TELEPORTATION_MINIGAME) continue;
             if (config.avoidWilderness(sourceTile, transport.getDestination(), targetInWilderness)) continue;
-            neighbors.add(graph.createTransport(transport.getDestination(), node, CostUnits.fromTicks(transport.getDuration()),
-                config.getAdditionalTransportCost(transport),
-                bankVisited));
+            neighbors.add(graph.createTransport(transport, node, config.getAdditionalTransportCost(transport), bankVisited,
+                graph.timed ? TravelCooldowns.timer(transport) : null));
         }
         return neighbors;
     }

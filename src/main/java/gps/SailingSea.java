@@ -1,16 +1,18 @@
 package gps;
 
+import static gps.WorldPointUtil.*;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.io.*;
 import java.util.*;
-import java.util.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
 
-import static gps.WorldPointUtil.packWorldPoint;
-import static gps.WorldPointUtil.unpackWorldX;
-import static gps.WorldPointUtil.unpackWorldY;
+import static gps.transport.parser.TsvParser.forEachResourceRow;
+import static gps.transport.parser.TsvParser.resourceRows;
 import static gps.transport.TransportType.*;
 
 /**
@@ -20,7 +22,7 @@ import static gps.transport.TransportType.*;
  * mooring's land tile, sail straight out to the target. Durations use the same PROVISIONAL
  * speed model as the generated port-to-port rows until the calibration pass.
  */
-@lombok.extern.slf4j.Slf4j public final class SailingSea {
+@lombok.extern.slf4j.Slf4j @lombok.RequiredArgsConstructor(access = lombok.AccessLevel.PRIVATE) public final class SailingSea {
     /** Deliberate fixed approximation, not a placeholder: hulls cruise 1.5 (wooden) to 3.0
      * (rosewood) tiles/tick per the wiki hull table, so the mid-table 2.0 keeps every ETA
      * within ~33% without per-boat calibration machinery. */
@@ -37,67 +39,71 @@ import static gps.transport.TransportType.*;
     /** Moor + step off, for legs that START aboard (the full cycle is OVERHEAD_TICKS). */
     private static final int DISEMBARK_TICKS = 8;
 
-    private static volatile SailingSea instance;
+    private static final class Ocean {
+        static final SailingSea INSTANCE = load();
+    }
 
     private final int minX;
     private final int minY;
     private final int width;
     private final int height;
     private final byte[] bits;
-    /** Rows of {landX, landY, waterX, waterY, walkReachable(0/1)}. */
-    private final List<int[]> moorings;
-    /** Port display names, parallel to {@link #moorings} (shipped, nearest-pin derived). */
-    private final List<String> mooringNames;
-    /** Water-endpoint grid index -> mooring index, precomputed at load: the wet flood
-     * consults it once per popped node (millions on mid-ocean floods), so no boxed keys. */
-    private final PrimitiveIntHashMap<Integer> endpointIndex;
-    /** Packed land tiles of every mooring — the origins of boarding legs, for the
-     * boat-location gate to tell "boards a boat here" from "already under way". */
-    private final Set<Integer> mooringLandTiles;
+    private final List<Mooring> moorings = new ArrayList<>();
+    private final Map<Integer, Integer> byLand = new HashMap<>();
+    private final PrimitiveIntHashMap<Integer> endpointIndex = new PrimitiveIntHashMap<>(128);
+
+    private static final class Mooring {
+        final int land, water;
+        final boolean walkReachable;
+        final String name;
+
+        Mooring(String[] fields) {
+            land = tile(fields, 1);
+            water = tile(fields, 3);
+            walkReachable = fields.length > 5 && "true".equals(fields[5].trim());
+            String label = fields.length > 6 ? fields[6].trim() : "";
+            name = label.isEmpty() ? unpackWorldX(land) + "," + unpackWorldY(land) : label;
+        }
+    }
+
+    private static int tile(String[] fields, int column) {
+        return packWorldPoint(Integer.parseInt(fields[column]), Integer.parseInt(fields[column + 1]), 0);
+    }
+
     /** Port-to-port sea distances in centitiles (shipped matrix, MAX_VALUE = unconnected),
      * indexed like {@link #moorings} — lets partial wet floods reach EVERY port by
      * composing through a settled near one. Null when the resource is absent. */
     private int[][] portMatrix;
 
-    private SailingSea(int minX, int minY, int width, int height, byte[] bits, List<int[]> moorings, List<String> mooringNames) {
-        this.minX = minX;
-        this.minY = minY;
-        this.width = width;
-        this.height = height;
-        this.bits = bits;
-        this.moorings = moorings;
-        this.mooringNames = mooringNames;
-        this.endpointIndex = new PrimitiveIntHashMap<>(Math.max(1, moorings.size() * 2));
-        this.mooringLandTiles = new HashSet<>();
-        for (int i = 0; i < moorings.size(); i++) {
-            int[] mooring = moorings.get(i);
-            endpointIndex.put((mooring[3] - minY) * width + (mooring[2] - minX), i);
-            mooringLandTiles.add(packWorldPoint(mooring[0], mooring[1], 0));
-        }
+    private void addMooring(String[] fields) {
+        if (fields.length < 5) return;
+        Mooring port = new Mooring(fields);
+        int index = moorings.size();
+        if (byLand.putIfAbsent(port.land, index) != null) return;
+        moorings.add(port);
+        endpointIndex.put(gridIndex(port.water), index);
     }
+
+    private int gridIndex(int packed) { return (unpackWorldY(packed) - minY) * width + unpackWorldX(packed) - minX; }
 
     /** Whether the tile is a mooring's boarding (land) tile — the origin class of every
      * static sailing row and synthetic embark leg. */
-    public static boolean isMooringLand(int packed) { return get().mooringLandTiles.contains(packed); }
+    public static boolean isMooringLand(int packed) { return get().byLand.containsKey(packed); }
 
     /** The shipped port-to-port matrix, re-keyed from land tiles to mooring indices; null
      * (composition disabled, floods stand alone) when the resource is missing. */
-    private static int[][] loadPortMatrix(List<int[]> moorings) {
-        Map<Long, Integer> byLand = new HashMap<>();
-        for (int i = 0; i < moorings.size(); i++) byLand.put((long) moorings.get(i)[0] << 16 | moorings.get(i)[1], i);
-        try (InputStream tsv = SailingSea.class.getResourceAsStream("/sailing-sea-matrix.tsv");
-            Scanner scanner = new Scanner(tsv, "UTF-8")) {
+    private int[][] loadPortMatrix() {
+        try {
             var matrix = new int[moorings.size()][moorings.size()];
             for (var row : matrix) Arrays.fill(row, Integer.MAX_VALUE);
             for (int i = 0; i < matrix.length; i++) matrix[i][i] = 0;
-            while (scanner.hasNextLine()) {
-                String[] fields = scanner.nextLine().split("\t");
-                if (fields.length < 5 || fields[0].startsWith("#") || "fromLandX".equals(fields[0])) continue;
-                Integer from = byLand.get(Long.parseLong(fields[0]) << 16 | Long.parseLong(fields[1]));
-                Integer to = byLand.get(Long.parseLong(fields[2]) << 16 | Long.parseLong(fields[3]));
+            forEachResourceRow("/sailing-sea-matrix.tsv", fields -> {
+                if (fields.length < 5) return;
+                Integer from = byLand.get(tile(fields, 0));
+                Integer to = byLand.get(tile(fields, 2));
                 // Self-pairs never carry information (a mooring is 0 from itself).
-                if (from != null && to != null && !from.equals(to)) matrix[from][to] = Integer.parseInt(fields[4]);
-            }
+                if (from != null && to != null && !from.equals(to)) matrix[to][from] = Integer.parseInt(fields[4]);
+            });
             return matrix;
         }
         catch (IOException | RuntimeException e) {
@@ -117,83 +123,44 @@ import static gps.transport.TransportType.*;
         int[][] matrix = get().portMatrix;
         if (matrix == null) return flood;
         int[] out = flood.clone();
-        for (int far = 0; far < out.length; far++) {
-            if (flood[far] != Integer.MAX_VALUE) continue;
-            for (int near = 0; near < flood.length; near++) {
-                if (flood[near] != Integer.MAX_VALUE && matrix[near][far] != Integer.MAX_VALUE)
-                    out[far] = Math.min(out[far], flood[near] + matrix[near][far]);
-            }
-        }
+        for (int far = 0; far < out.length; far++)
+            if (flood[far] == Integer.MAX_VALUE) out[far] = viaPort(flood, matrix[far]);
+
         return out;
     }
 
-    private static SailingSea get() {
-        SailingSea loaded = instance;
-        if (loaded == null) {
-            synchronized (SailingSea.class) {
-                loaded = instance;
-                if (loaded == null) {
-                    loaded = load();
-                    instance = loaded;
-                }
-            }
-        }
-        return loaded;
+    /** Joins two sea legs at the cheapest reachable mooring. MAX_VALUE marks a missing leg. */
+    private static int viaPort(int[] arrivals, int[] departures) {
+        long best = Integer.MAX_VALUE;
+        for (int i = 0; i < arrivals.length; i++) best = Math.min(best, (long) arrivals[i] + departures[i]);
+        return (int) best;
     }
+
+    private static SailingSea get() { return Ocean.INSTANCE; }
 
     private static SailingSea load() {
         try (InputStream in = SailingSea.class.getResourceAsStream("/sailing-sea.bin")) {
             var header = new DataInputStream(in);
-            int minX = header.readInt();
-            int minY = header.readInt();
-            int width = header.readInt();
-            int height = header.readInt();
-            byte[] bits = new InflaterInputStream(in).readAllBytes();
-
-            List<int[]> moorings = new ArrayList<>();
-            List<String> mooringNames = new ArrayList<>();
-            try (InputStream tsv = SailingSea.class.getResourceAsStream("/sailing-moorings.tsv");
-                Scanner scanner = new Scanner(tsv, "UTF-8")) {
-                while (scanner.hasNextLine()) {
-                    String[] fields = scanner.nextLine().split("\t");
-                    if (fields.length < 5 || fields[0].startsWith("#") || "type".equals(fields[0])) continue;
-                    int landX = Integer.parseInt(fields[1]);
-                    int landY = Integer.parseInt(fields[2]);
-                    // The port matrix is keyed by land tile, so two moorings sharing one landing
-                    // tile are one mooring to routing: keep the first, or the second silently
-                    // overwrites the first's matrix index and its rows are lost (Wyrmscraig).
-                    boolean duplicateLand = false;
-                    for (var existing : moorings) {
-                        if (existing[0] == landX && existing[1] == landY) {
-                            duplicateLand = true;
-                            break;
-                        }
-                    }
-                    if (duplicateLand) continue;
-                    moorings.add(new int[]{landX, landY, Integer.parseInt(fields[3]), Integer.parseInt(fields[4]),
-                        fields.length > 5 && "true".equals(fields[5].trim()) ? 1 : 0});
-                    mooringNames.add(fields.length > 6 ? fields[6].trim() : "");
-                }
-            }
-            var loaded = new SailingSea(minX, minY, width, height, bits, moorings, mooringNames);
-            loaded.portMatrix = loadPortMatrix(moorings);
+            var loaded = new SailingSea(header.readInt(), header.readInt(), header.readInt(), header.readInt(),
+                new InflaterInputStream(in).readAllBytes());
+            forEachResourceRow("/sailing-moorings.tsv", loaded::addMooring);
+            loaded.portMatrix = loaded.loadPortMatrix();
             return loaded;
         }
         catch (IOException | RuntimeException e) {
             // Missing/corrupt resources must not break routing; sailing sea targets just
             // won't resolve.
-            return new SailingSea(0, 0, 0, 0, new byte[0], List.of(), List.of());
+            return new SailingSea(0, 0, 0, 0, new byte[0]);
         }
     }
 
     /** Whether this tile is on the sailable ocean (plane 0 only). */
     public static boolean isSailable(int packed) {
-        if (WorldPointUtil.unpackWorldPlane(packed) != 0) return false;
+        if (unpackWorldPlane(packed) != 0) return false;
         SailingSea sea = get();
         int x = unpackWorldX(packed) - sea.minX;
         int y = unpackWorldY(packed) - sea.minY;
-        if (x < 0 || y < 0 || x >= sea.width || y >= sea.height) return false;
-        return bit(sea, x, y);
+        return sea.wet(x, y);
     }
 
     // A target set spanning more than this on either axis is a category spread over the map
@@ -213,27 +180,20 @@ import static gps.transport.TransportType.*;
         if (map == null || targets.isEmpty() || (!aboard && !isCompact(targets))) return Set.of();
         Set<Integer> wet = new HashSet<>();
         for (int target : targets) {
-            if (map.isBlocked(unpackWorldX(target), unpackWorldY(target), WorldPointUtil.unpackWorldPlane(target)))
-                wet.add(target);
+            if (map.isBlocked(unpackWorldX(target), unpackWorldY(target), unpackWorldPlane(target))) wet.add(target);
         }
         return wet;
     }
 
     /** Whether the targets fit within {@link #COMPACT_SPAN} tiles on both axes: one place. */
     private static boolean isCompact(Set<Integer> targets) {
-        int minX = Integer.MAX_VALUE;
-        int maxX = Integer.MIN_VALUE;
-        int minY = Integer.MAX_VALUE;
-        int maxY = Integer.MIN_VALUE;
+        var xs = new IntSummaryStatistics();
+        var ys = new IntSummaryStatistics();
         for (int target : targets) {
-            int x = unpackWorldX(target);
-            int y = unpackWorldY(target);
-            minX = Math.min(minX, x);
-            maxX = Math.max(maxX, x);
-            minY = Math.min(minY, y);
-            maxY = Math.max(maxY, y);
+            xs.accept(unpackWorldX(target));
+            ys.accept(unpackWorldY(target));
         }
-        return maxX - minX <= COMPACT_SPAN && maxY - minY <= COMPACT_SPAN;
+        return xs.getMax() - xs.getMin() <= COMPACT_SPAN && ys.getMax() - ys.getMin() <= COMPACT_SPAN;
     }
 
     /**
@@ -256,20 +216,12 @@ import static gps.transport.TransportType.*;
         List<Transport> legs = new ArrayList<>();
         SailingSea sea = get();
         int[] distances = composedPortDistances(startPacked);
-        List<Integer> order = new ArrayList<>();
-        for (int i = 0; i < distances.length; i++) {
-            if (distances[i] != Integer.MAX_VALUE) order.add(i);
-        }
-        // Nearest-first so the service's port seeding keeps its ranking for free.
-        order.sort(Comparator.comparingInt(i -> distances[i]));
-        for (int i : order) {
-            int[] mooring = sea.moorings.get(i);
+        for (int i : portsByDistance(distances)) {
             // Moor + step off only (~8 ticks): the player is already aboard and under way;
             // the full 20-tick cycle (board, cast off, moor, disembark) double-charged every
             // aboard hop — a berth-adjacent disembark priced at 16 seconds in the field.
-            int duration = DISEMBARK_TICKS + (int) Math.ceil(distances[i] / 100.0 / TILES_PER_TICK);
-            legs.add(new Transport.TransportBuilder().origin(startPacked).destination(packWorldPoint(mooring[0], mooring[1], 0))
-                .type(SAILING).duration(duration).displayInfo("Disembark at " + portName(i)).build());
+            var port = sea.moorings.get(i);
+            legs.add(sailingLeg(startPacked, port.land, distances[i], DISEMBARK_TICKS, "Disembark at " + port.name));
         }
         for (int target : targets) {
             int centitiles = seaDistanceBetween(startPacked, target);
@@ -277,19 +229,10 @@ import static gps.transport.TransportType.*;
                 // Beyond the staged boxes: sail via the cheapest port join — the composed
                 // start-side distances plus the target's own composed distances share every
                 // mooring as a meeting point.
-                int[] toTarget = composedPortDistances(target);
-                long best = Long.MAX_VALUE;
-                for (int i = 0; i < distances.length; i++) {
-                    if (distances[i] != Integer.MAX_VALUE && toTarget[i] != Integer.MAX_VALUE)
-                        best = Math.min(best, (long) distances[i] + toTarget[i]);
-                }
-                if (best < Long.MAX_VALUE) centitiles = (int) Math.min(Integer.MAX_VALUE, best);
+                int joined = viaPort(distances, composedPortDistances(target));
+                if (joined != Integer.MAX_VALUE) centitiles = joined;
             }
-            if (centitiles >= 0) {
-                legs.add(new Transport.TransportBuilder().origin(startPacked).destination(target).type(SAILING)
-                    .duration(Math.max(1, (int) Math.ceil(centitiles / 100.0 / TILES_PER_TICK))).displayInfo("Sail to the destination")
-                    .build());
-            }
+            if (centitiles >= 0) legs.add(sailingLeg(startPacked, target, centitiles, 0, "Sail to the destination"));
         }
         return legs;
     }
@@ -302,51 +245,97 @@ import static gps.transport.TransportType.*;
      */
     public static synchronized int seaDistanceBetween(int fromPacked, int toPacked) {
         SailingSea sea = get();
-        if (sea.width == 0 || !isSailable(fromPacked) || !isSailable(toPacked)) return -1;
-        int start = (unpackWorldY(fromPacked) - sea.minY) * sea.width + (unpackWorldX(fromPacked) - sea.minX);
-        int goal = (unpackWorldY(toPacked) - sea.minY) * sea.width + (unpackWorldX(toPacked) - sea.minX);
+        if (!isSailable(fromPacked) || !isSailable(toPacked)) return -1;
+        int start = sea.gridIndex(fromPacked);
+        int goal = sea.gridIndex(toPacked);
         if (start == goal) return 0;
-        int cost = boxDistance(sea, start, goal, 60);
-        return cost >= 0 ? cost : boxDistance(sea, start, goal, 600);
+        int cost = sea.boxDistance(start, goal, 60);
+        return cost >= 0 ? cost : sea.boxDistance(start, goal, 600);
     }
 
-    /** Box-bounded Dijkstra cost from start to goal grid index, or -1 when unconnected. */
-    private static int boxDistance(SailingSea sea, int start, int goal, int margin) {
-        int x0 = Math.max(0, Math.min(start % sea.width, goal % sea.width) - margin);
-        int y0 = Math.max(0, Math.min(start / sea.width, goal / sea.width) - margin);
-        int x1 = Math.min(sea.width - 1, Math.max(start % sea.width, goal % sea.width) + margin);
-        int y1 = Math.min(sea.height - 1, Math.max(start / sea.width, goal / sea.width) + margin);
-        int boxWidth = x1 - x0 + 1;
-        int boxHeight = y1 - y0 + 1;
-        var dist = new int[boxWidth * boxHeight];
+    /** Identical bounds and passable moves for estimating a sea leg and drawing its track. */
+    private static final class SearchBox {
+        private final SailingSea sea;
+        final int west, south, width, height, start, goal;
+
+        SearchBox(SailingSea sea, int from, int to, int margin) {
+            this.sea = sea;
+            int startX = from % sea.width, goalX = to % sea.width;
+            int startY = from / sea.width, goalY = to / sea.width;
+            west = Math.max(0, Math.min(startX, goalX) - margin);
+            south = Math.max(0, Math.min(startY, goalY) - margin);
+            // Clamp the padding before adding it: MAX_VALUE requests the full ocean.
+            width = Math.min(sea.width - 1, Math.max(startX, goalX) + Math.min(margin, sea.width)) - west + 1;
+            height = Math.min(sea.height - 1, Math.max(startY, goalY) + Math.min(margin, sea.height)) - south + 1;
+            start = (startY - south) * width + startX - west;
+            goal = (goalY - south) * width + goalX - west;
+        }
+
+        int neighbour(int x, int y, int[] move) {
+            int nx = x + move[0], ny = y + move[1];
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height
+                || !sea.bit(west + nx, south + ny) || sea.obstacleAtGrid(west + nx, south + ny)
+                || sea.knightBlocked(west + x, south + y, move[0], move[1])) return -1;
+            return ny * width + nx;
+        }
+    }
+
+    /** A distance-only flood stops at its goal or once enough moorings have settled.
+     * A displayed track also records the arrival bearing and prices shore clearance and turns. */
+    private static int flood(SearchBox box, int[] dist, LongHeap queue, byte[] incoming, PortDistances ports) {
         Arrays.fill(dist, Integer.MAX_VALUE);
-        int boxStart = (start / sea.width - y0) * boxWidth + (start % sea.width - x0);
-        int boxGoal = (goal / sea.width - y0) * boxWidth + (goal % sea.width - x0);
-        var queue = new LongHeap();
-        dist[boxStart] = 0;
-        queue.push(boxStart);
+        byte[] shore = null;
+        if (incoming != null) {
+            Arrays.fill(incoming, (byte) -1);
+            shore = box.sea.shoreDistances(box.west, box.south, box.width, box.height);
+        }
+        queue.clear();
+        dist[box.start] = 0;
+        queue.add(box.start);
         while (!queue.isEmpty()) {
-            long head = queue.pop();
-            int index = (int) (head & 0xFFFFFFFFL);
-            if ((int) (head >>> 32) > dist[index]) continue;
-            if (index == boxGoal) return dist[index];
-            int x = index % boxWidth;
-            int y = index / boxWidth;
-            for (var move : MOVES) {
-                int nx = x + move[0];
-                int ny = y + move[1];
-                if (nx < 0 || ny < 0 || nx >= boxWidth || ny >= boxHeight || !bit(sea, x0 + nx, y0 + ny)
-                    || obstacleAtGrid(sea, x0 + nx, y0 + ny) || knightBlocked(sea, x0 + x, y0 + y, move[0], move[1])) {
-                    continue;
+            long head = queue.poll();
+            int index = (int) head;
+            int cost = (int) (head >>> 32);
+            if (cost != dist[index]) continue;
+            if (ports == null ? index == box.goal : ports.settle(box.sea, index, cost)) return cost;
+            int x = index % box.width, y = index / box.width;
+            for (int m = 0; m < MOVES.length; m++) {
+                int[] move = MOVES[m];
+                int next = box.neighbour(x, y, move);
+                if (next < 0) continue;
+                int candidate = cost + move[2];
+                if (incoming != null) {
+                    candidate += SHORE_PENALTIES[shore[next]];
+                    if (incoming[index] >= 0 && incoming[index] != m) candidate += TURN_PENALTY;
                 }
-                int next = ny * boxWidth + nx;
-                if (dist[index] + move[2] < dist[next]) {
-                    dist[next] = dist[index] + move[2];
-                    queue.push((long) dist[next] << 32 | next);
+                if (candidate < dist[next]) {
+                    dist[next] = candidate;
+                    if (incoming != null) incoming[next] = (byte) m;
+                    queue.add((long) candidate << 32 | next);
                 }
             }
         }
         return -1;
+    }
+
+    private int boxDistance(int start, int goal, int margin) {
+        SearchBox box = new SearchBox(this, start, goal, margin);
+        return flood(box, new int[box.width * box.height], new LongHeap(4096), null, null);
+    }
+
+    private static List<Integer> portsByDistance(int[] distances) {
+        List<Integer> ports = new ArrayList<>();
+        for (int i = 0; i < distances.length; i++) {
+            if (distances[i] != Integer.MAX_VALUE) ports.add(i);
+        }
+        ports.sort(Comparator.comparingInt(i -> distances[i]));
+        return ports;
+    }
+
+    private static Transport sailingLeg(int from, int to, int centitiles, int overhead, String name) {
+        int ticks = overhead + (int) Math.ceil(centitiles / 100.0 / TILES_PER_TICK);
+        return new Transport.TransportBuilder().origin(from).destination(to).type(SAILING)
+            .duration(Math.max(1, ticks)).displayInfo(name).build();
     }
 
     public static List<Transport> seaLegTransports(int targetPacked, int count) {
@@ -361,40 +350,20 @@ import static gps.transport.TransportType.*;
      */
     public static List<Transport> seaLegTransports(int targetPacked, int count, Set<Integer> mustIncludeLands) {
         if (!isSailable(targetPacked)) return List.of();
-        int tx = unpackWorldX(targetPacked);
-        int ty = unpackWorldY(targetPacked);
         int[] distances = composedPortDistances(targetPacked);
-        List<int[]> moorings = get().moorings;
-        List<Integer> order = new ArrayList<>();
-        for (int i = 0; i < moorings.size(); i++) {
-            if (distances[i] != Integer.MAX_VALUE) order.add(i);
-        }
-        order.sort(Comparator.comparingInt(i -> distances[i]));
+        List<Mooring> moorings = get().moorings;
         // Nearest-by-sea plus a guarantee of REACHABLE_LEGS walk-reachable ports. Near new
         // islands every nearby mooring is an unreachable unlock — legs only from those give
         // the heuristic field nothing on the mainland, and every search of the generation
         // runs blind (the 30s water-pin captures).
-        List<Integer> chosen = new ArrayList<>();
-        int reachableChosen = 0;
-        for (int i : order) {
-            boolean reachable = reachable(moorings.get(i));
-            if (chosen.size() < count) {
-                chosen.add(i);
-                if (reachable) reachableChosen++;
-            }
-            else if (reachableChosen < REACHABLE_LEGS && reachable) {
-                chosen.add(i);
-                reachableChosen++;
-            }
-            else if (!mustIncludeLands.isEmpty() && mustIncludeLands.contains(packWorldPoint(moorings.get(i)[0], moorings.get(i)[1], 0)))
-                chosen.add(i);
-        }
         List<Transport> legs = new ArrayList<>();
-        for (int i : chosen) {
-            int[] mooring = moorings.get(i);
-            int duration = OVERHEAD_TICKS + (int) Math.ceil(distances[i] / 100.0 / TILES_PER_TICK);
-            legs.add(new Transport.TransportBuilder().origin(packWorldPoint(mooring[0], mooring[1], 0)).destination(targetPacked)
-                .type(SAILING).duration(duration).displayInfo("Embark at " + portName(i)).build());
+        int reachableChosen = 0;
+        for (int i : portsByDistance(distances)) {
+            var port = moorings.get(i);
+            if (legs.size() < count || (port.walkReachable && reachableChosen < REACHABLE_LEGS) || mustIncludeLands.contains(port.land)) {
+                legs.add(sailingLeg(port.land, targetPacked, distances[i], OVERHEAD_TICKS, "Embark at " + port.name));
+                if (port.walkReachable) reachableChosen++;
+            }
         }
         return legs;
     }
@@ -405,63 +374,24 @@ import static gps.transport.TransportType.*;
      * ~8.2% to ~2.8%, matching the offline matrix. Knight steps require both interposed tiles
      * sailable so no move skips across an obstacle corner.
      */
-    private static final int[][] MOVES = {
-        {1, 0, 100}, {-1, 0, 100}, {0, 1, 100}, {0, -1, 100},
-        {1, 1, 141}, {1, -1, 141}, {-1, 1, 141}, {-1, -1, 141},
-        {2, 1, 224}, {2, -1, 224}, {-2, 1, 224}, {-2, -1, 224},
-        {1, 2, 224}, {1, -2, 224}, {-1, 2, 224}, {-1, -2, 224},
-    };
+    private static final int[][] MOVES = new int[16][];
+    private static final int[][] BEARINGS = new int[16][];
+    static {
+        int angle = 0;
+        for (String[] row : resourceRows("/sailing-bearings.tsv")) {
+            int[] values = Arrays.stream(row).mapToInt(Integer::parseInt).toArray();
+            MOVES[values[0]] = Arrays.copyOfRange(values, 1, 4);
+            BEARINGS[angle++] = Arrays.copyOfRange(values, 4, 6);
+        }
+    }
 
     /** The last wet-endpoint flood, keyed by target: generations repeat the same pin. */
-    private static volatile int cachedTarget = WorldPointUtil.UNDEFINED;
+    private static volatile int cachedTarget = UNDEFINED;
     private static volatile int[] cachedDistances;
-
-    /**
-     * Array-backed min-heap of packed longs (dist << 32 | gridIndex): natural long ordering is
-     * distance-major, so Dijkstra needs no comparator and — the actual point — no allocation
-     * per node. The boxed PriorityQueue<long[]> it replaces allocated a long[2] per push;
-     * mid-ocean wet floods push millions.
-     */
-    static final class LongHeap {
-        private long[] heap = new long[1 << 12];
-        private int size;
-
-        boolean isEmpty() { return size == 0; }
-
-        void push(long value) {
-            if (size == heap.length) heap = Arrays.copyOf(heap, size * 2);
-            int i = size++;
-            while (i > 0) {
-                int parent = (i - 1) >> 1;
-                if (heap[parent] <= value) break;
-                heap[i] = heap[parent];
-                i = parent;
-            }
-            heap[i] = value;
-        }
-
-        long pop() {
-            long top = heap[0];
-            long last = heap[--size];
-            int i = 0;
-            while (true) {
-                int child = 2 * i + 1;
-                if (child >= size) break;
-                if (child + 1 < size && heap[child + 1] < heap[child]) child++;
-                if (heap[child] >= last) break;
-                heap[i] = heap[child];
-                i = child;
-            }
-            heap[i] = last;
-            return top;
-        }
-
-        void clear() { size = 0; }
-    }
 
     /** Scratch distance grid reused across wet floods (24MB: never reallocate per pin). */
     private static int[] wetScratch;
-    private static final LongHeap wetHeap = new LongHeap();
+    private static final LongHeap wetHeap = new LongHeap(4096);
 
     /**
      * The wet-endpoint flood: exact sea distance in centitiles from a sailable target to every
@@ -474,51 +404,33 @@ import static gps.transport.TransportType.*;
         SailingSea sea = get();
         var result = new int[sea.moorings.size()];
         Arrays.fill(result, Integer.MAX_VALUE);
-        if (!isSailable(targetPacked) || sea.width == 0) return result;
+        if (!isSailable(targetPacked)) return result;
         if (wetScratch == null || wetScratch.length != sea.width * sea.height)
             wetScratch = new int[sea.width * sea.height];
-        int[] dist = wetScratch;
-        Arrays.fill(dist, Integer.MAX_VALUE);
-        LongHeap queue = wetHeap;
-        queue.clear();
-        int start = (unpackWorldY(targetPacked) - sea.minY) * sea.width + (unpackWorldX(targetPacked) - sea.minX);
-        dist[start] = 0;
-        queue.push(start);
-        int settled = 0;
-        int settledReachable = 0;
-        while (!queue.isEmpty() && (settled < SETTLE_ENDPOINTS || settledReachable < REACHABLE_QUOTA)) {
-            long head = queue.pop();
-            int index = (int) (head & 0xFFFFFFFFL);
-            if ((int) (head >>> 32) > dist[index]) continue;
-            Integer mooring = sea.endpointIndex.get(index);
-            if (mooring != null && result[mooring] == Integer.MAX_VALUE) {
-                result[mooring] = dist[index];
-                settled++;
-                if (reachable(sea.moorings.get(mooring))) settledReachable++;
-            }
-            int x = index % sea.width;
-            int y = index / sea.width;
-            for (var move : MOVES) {
-                int dx = move[0];
-                int dy = move[1];
-                int nx = x + dx;
-                int ny = y + dy;
-                if (nx < 0 || ny < 0 || nx >= sea.width || ny >= sea.height || !bit(sea, nx, ny) || obstacleAtGrid(sea, nx, ny))
-                    continue;
-                if (knightBlocked(sea, x, y, dx, dy)) continue;
-                int next = ny * sea.width + nx;
-                if (dist[index] + move[2] < dist[next]) {
-                    dist[next] = dist[index] + move[2];
-                    queue.push((long) dist[next] << 32 | next);
-                }
-            }
-        }
+        int start = sea.gridIndex(targetPacked);
+        PortDistances ports = new PortDistances(result);
+        flood(new SearchBox(sea, start, start, Integer.MAX_VALUE), wetScratch, wetHeap, null, ports);
         cachedDistances = result;
         cachedTarget = targetPacked;
         return result;
     }
 
-    /** Sea tracks for the displayed route's sailing legs, keyed by (from, to). */
+    private static final class PortDistances {
+        final int[] result;
+        int settled, reachableCount;
+
+        PortDistances(int[] result) { this.result = result; }
+
+        boolean settle(SailingSea sea, int index, int cost) {
+            Integer port = sea.endpointIndex.get(index);
+            if (port == null || result[port] != Integer.MAX_VALUE) return false;
+            result[port] = cost;
+            settled++;
+            if (sea.moorings.get(port).walkReachable) reachableCount++;
+            return settled >= SETTLE_ENDPOINTS && reachableCount >= REACHABLE_QUOTA;
+        }
+    }
+
     /**
      * Session-learned sea blockers: tiles the shipped ocean calls sailable but LIVE scene
      * collision blocks — moored vessels, harbour clutter, true hazards. The offline map stays
@@ -535,10 +447,7 @@ import static gps.transport.TransportType.*;
         return mask != null && mask.get(packWorldPoint(worldX, worldY, 0)) != null;
     }
 
-    private static boolean obstacleAtGrid(SailingSea sea, int gridX, int gridY) {
-        PrimitiveIntHashMap<Boolean> mask = liveObstacles;
-        return mask != null && mask.get(packWorldPoint(sea.minX + gridX, sea.minY + gridY, 0)) != null;
-    }
+    private boolean obstacleAtGrid(int gridX, int gridY) { return obstacleAt(minX + gridX, minY + gridY); }
 
     /**
      * Learns live-blocked sailable tiles (packed world points). New knowledge invalidates
@@ -550,62 +459,39 @@ import static gps.transport.TransportType.*;
         PrimitiveIntHashMap<Boolean> current = liveObstacles;
         PrimitiveIntHashMap<Boolean> grown = null;
         for (int packed : packedTiles) {
-            int px = unpackWorldX(packed);
-            int py = unpackWorldY(packed);
+
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
-                    int tile = packWorldPoint(px + dx, py + dy, 0);
-                    if (!isSailable(tile) || nearMooringWater(sea, px + dx, py + dy) || (current != null && current.get(tile) != null)
-                        || (grown != null && grown.get(tile) != null)) {
-                        continue;
-                    }
-                    if (grown == null) grown = copyMask(current);
+                    int tile = packWorldPoint(unpackWorldX(packed) + dx, unpackWorldY(packed) + dy, 0);
+                    var known = grown == null ? current : grown;
+                    if (!isSailable(tile) || sea.nearMooringWater(tile) || known != null && known.get(tile) != null) continue;
+                    if (grown == null) grown = current == null ? new PrimitiveIntHashMap<>(256) : new PrimitiveIntHashMap<>(current);
                     grown.put(tile, Boolean.TRUE);
                 }
             }
         }
-        if (grown != null) {
-            liveObstacles = grown;
-            synchronized (trackCache) {
-                trackCache.clear();
-            failedTracks.clear();
-            }
-            cachedTarget = WorldPointUtil.UNDEFINED;
-            cachedDistances = null;
-        }
+        if (grown != null) replaceLiveObstacles(grown);
     }
 
-    private static PrimitiveIntHashMap<Boolean> copyMask(PrimitiveIntHashMap<Boolean> current) {
-        var copy = new PrimitiveIntHashMap<Boolean>(256);
-        if (current != null) {
-            for (int key : current.keys()) copy.put(key, Boolean.TRUE);
-        }
-        return copy;
-    }
-
-    private static boolean nearMooringWater(SailingSea sea, int x, int y) {
-        for (var mooring : sea.moorings) {
-            if (Math.max(Math.abs(mooring[2] - x), Math.abs(mooring[3] - y)) <= 4) return true;
-        }
+    private boolean nearMooringWater(int tile) {
+        for (var port : moorings) if (distanceBetween(port.water, tile) <= 4) return true;
         return false;
     }
 
     /** Test seam: forget everything learned this session. */
-    static synchronized void clearLiveObstacles() {
-        liveObstacles = null;
-        synchronized (trackCache) {
-            trackCache.clear();
-            failedTracks.clear();
-        }
-        cachedTarget = WorldPointUtil.UNDEFINED;
+    static synchronized void clearLiveObstacles() { replaceLiveObstacles(null); }
+
+    private static void replaceLiveObstacles(PrimitiveIntHashMap<Boolean> obstacles) {
+        liveObstacles = obstacles;
+        trackCache.invalidateAll();
+        failedTracks.invalidateAll();
+        cachedTarget = UNDEFINED;
         cachedDistances = null;
     }
 
-    private static final LinkedHashMap<Long, int[]> trackCache = new LinkedHashMap<Long, int[]>(16, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<Long, int[]> eldest) {
-                return size() > 8;
-            }
-        };
+    /** Sea tracks for the displayed route's sailing legs, keyed by (from, to). */
+    private static final Cache<Long, int[]> trackCache = CacheBuilder.newBuilder().maximumSize(8).build();
+    private static final Cache<Long, Boolean> failedTracks = CacheBuilder.newBuilder().expireAfterWrite(10, TimeUnit.SECONDS).build();
 
     /**
      * The actual sea track between two sailing-leg endpoints, as decimated packed waypoints —
@@ -615,11 +501,8 @@ import static gps.transport.TransportType.*;
      * (the caller falls back to the dashed jump).
      */
     private static final Set<Long> tracksInFlight = ConcurrentHashMap.newKeySet();
-    private static final ExecutorService trackExecutor = Executors.newSingleThreadExecutor(runnable -> {
-            var thread = new Thread(runnable, "gps-sea-track");
-            thread.setDaemon(true);
-            return thread;
-        });
+    private static final ExecutorService trackExecutor = Executors.newSingleThreadExecutor(
+        new ThreadFactoryBuilder().setNameFormat("gps-sea-track").setDaemon(true).build());
 
     /**
      * The overlay-facing track lookup: NEVER computes on the caller's thread. Absent tracks
@@ -629,9 +512,9 @@ import static gps.transport.TransportType.*;
      */
     public static int[] seaPath(int fromPacked, int toPacked) {
         long key = trackKey(fromPacked, toPacked);
-        int[] cached = cachedTrack(key);
-        if (cached != null || trackCached(key)) return cached;
-        if (failureCoolingDown(key)) return null;
+        int[] cached = trackCache.getIfPresent(key);
+        if (cached != null) return cached;
+        if (failedTracks.getIfPresent(key) != null) return null;
         if (tracksInFlight.add(key)) {
             trackExecutor.submit(() -> {
                 // try/finally: an exception here must not wedge the key in-flight forever
@@ -641,9 +524,7 @@ import static gps.transport.TransportType.*;
                 }
                 catch (RuntimeException e) {
                     log.warn("sea track computation failed for {} -> {}", fromPacked, toPacked, e);
-                    synchronized (trackCache) {
-                        failedTracks.put(key, System.currentTimeMillis());
-                    }
+                    failedTracks.put(key, true);
                 }
                 finally {
                     tracksInFlight.remove(key);
@@ -656,12 +537,14 @@ import static gps.transport.TransportType.*;
     /** Synchronous computation+cache, for tests and background workers. */
     static int[] seaPathBlocking(int fromPacked, int toPacked) {
         long key = trackKey(fromPacked, toPacked);
-        int[] cached = cachedTrack(key);
-        if (cached != null || trackCached(key)) return cached;
+        int[] cached = trackCache.getIfPresent(key);
+        if (cached != null) return cached;
+        var obstacles = liveObstacles;
         int[] track = computeSeaPath(fromPacked, toPacked);
-        synchronized (trackCache) {
+        synchronized (SailingSea.class) {
+            if (obstacles != liveObstacles) return null;
             if (track != null && track.length > 1) trackCache.put(key, track);
-            else failedTracks.put(key, System.currentTimeMillis());
+            else failedTracks.put(key, true);
         }
         return track;
     }
@@ -669,8 +552,8 @@ import static gps.transport.TransportType.*;
     private static int[] computeSeaPath(int fromPacked, int toPacked) {
         SailingSea sea = get();
         if (sea.width == 0) return null;
-        int start = trackEndpoint(sea, fromPacked);
-        int goal = trackEndpoint(sea, toPacked);
+        int start = sea.trackEndpoint(fromPacked);
+        int goal = sea.trackEndpoint(toPacked);
         if (start < 0 || goal < 0 || start == goal) return null;
         // Leg bounding box + margin first (cheap, covers open-water legs); a leg that must
         // round a continent — Sunset coast to Kandarin dips far south of its box — retries on
@@ -678,71 +561,31 @@ import static gps.transport.TransportType.*;
         // Staged margins: 60 covers open-water legs; 600 covers rounding a continent
         // (Sunset coast -> Kandarin dips ~500 south of its leg box). No full-grid stage —
         // a 6M-cell Dijkstra is too heavy for the render thread even once.
-        int[] track = computeSeaPathInBox(sea, start, goal, 60);
-        if (track == null) track = computeSeaPathInBox(sea, start, goal, 600);
-        if (track == null)
-            // Rounding half the world (Weiss, Grimstone): full grid, seconds — but only ever
-            // off-thread and only once per leg, then cached.
-            track = computeSeaPathInBox(sea, start, goal, Integer.MAX_VALUE);
-        return track;
+        for (int margin : TRACK_MARGINS) {
+            int[] track = sea.computeSeaPathInBox(start, goal, margin);
+            if (track != null) return track;
+        }
+        return null;
     }
 
-    private static int[] computeSeaPathInBox(SailingSea sea, int start, int goal, int margin) {
-        int x0 = margin >= sea.width ? 0 : Math.max(0, Math.min(start % sea.width, goal % sea.width) - margin);
-        int y0 = margin >= sea.height ? 0 : Math.max(0, Math.min(start / sea.width, goal / sea.width) - margin);
-        int x1 = margin >= sea.width ? sea.width - 1 : Math.min(sea.width - 1, Math.max(start % sea.width, goal % sea.width) + margin);
-        int y1 = margin >= sea.height ? sea.height - 1 : Math.min(sea.height - 1, Math.max(start / sea.width, goal / sea.width) + margin);
-        int boxWidth = x1 - x0 + 1;
-        int boxHeight = y1 - y0 + 1;
-        var dist = new int[boxWidth * boxHeight];
-        var parent = new int[boxWidth * boxHeight];
-        Arrays.fill(dist, Integer.MAX_VALUE);
-        Arrays.fill(parent, -1);
-        int boxStart = (start / sea.width - y0) * boxWidth + (start % sea.width - x0);
-        int boxGoal = (goal / sea.width - y0) * boxWidth + (goal % sea.width - x0);
-        byte[] shore = shoreDistances(sea, x0, y0, boxWidth, boxHeight);
-        var parentMove = new byte[boxWidth * boxHeight];
-        Arrays.fill(parentMove, (byte) -1);
-        var queue = new LongHeap();
-        dist[boxStart] = 0;
-        queue.push(boxStart);
-        while (!queue.isEmpty()) {
-            long head = queue.pop();
-            int index = (int) (head & 0xFFFFFFFFL);
-            if ((int) (head >>> 32) > dist[index]) continue;
-            if (index == boxGoal) break;
-            int x = index % boxWidth;
-            int y = index / boxWidth;
-            for (int m = 0; m < MOVES.length; m++) {
-                int[] move = MOVES[m];
-                int nx = x + move[0];
-                int ny = y + move[1];
-                if (nx < 0 || ny < 0 || nx >= boxWidth || ny >= boxHeight || !bit(sea, x0 + nx, y0 + ny)
-                    || obstacleAtGrid(sea, x0 + nx, y0 + ny)) {
-                    continue;
-                }
-                if (knightBlocked(sea, x0 + x, y0 + y, move[0], move[1])) continue;
-                // Distance-optimal paths GRAZE obstacles (tangents are shortest) and
-                // stair-step for free, so pure Dijkstra hugs every coastline and wiggles.
-                // The graded shore penalty pushes tracks into open water wherever it is
-                // free; the turn tax makes straight runs win every tie. Track aesthetics
-                // only: durations come from the un-penalised wet flood and boxDistance.
-                int next = ny * boxWidth + nx;
-                int step = move[2] + SHORE_PENALTIES[shore[next]] + (parentMove[index] >= 0 && parentMove[index] != m ? TURN_PENALTY : 0);
-                if (dist[index] + step < dist[next]) {
-                    dist[next] = dist[index] + step;
-                    parent[next] = index;
-                    parentMove[next] = (byte) m;
-                    queue.push((long) dist[next] << 32 | next);
-                }
-            }
-        }
-        if (dist[boxGoal] == Integer.MAX_VALUE) return null;
+    private static final int[] TRACK_MARGINS = {60, 600, Integer.MAX_VALUE};
+
+    private int[] computeSeaPathInBox(int start, int goal, int margin) {
+        SearchBox box = new SearchBox(this, start, goal, margin);
+        int cells = box.width * box.height;
+        byte[] incoming = new byte[cells];
+        if (flood(box, new int[cells], new LongHeap(4096), incoming, null) < 0) return null;
         List<Integer> waypoints = new ArrayList<>();
-        for (int at = boxGoal; at != -1; at = parent[at])
-            waypoints.add(packWorldPoint(sea.minX + x0 + at % boxWidth, sea.minY + y0 + at / boxWidth, 0));
+        int at = box.goal;
+        while (true) {
+            waypoints.add(packWorldPoint(minX + box.west + at % box.width, minY + box.south + at / box.width, 0));
+            if (at == box.start) break;
+            // The arrival bearing identifies the parent without a second full-size grid.
+            int[] move = MOVES[incoming[at]];
+            at -= move[1] * box.width + move[0];
+        }
         Collections.reverse(waypoints);
-        return smoothTrack(sea, waypoints);
+        return new Track(waypoints.get(0), waypoints.get(waypoints.size() - 1)).smooth(waypoints);
     }
 
     /**
@@ -764,22 +607,22 @@ import static gps.transport.TransportType.*;
      * Tiles-from-land for every box cell (8-dir BFS from land, capped at the penalty
      * table) — one linear pass instead of a 5x5 scan per relaxation.
      */
-    private static byte[] shoreDistances(SailingSea sea, int x0, int y0, int boxWidth, int boxHeight) {
+    private byte[] shoreDistances(int x0, int y0, int boxWidth, int boxHeight) {
         var shore = new byte[boxWidth * boxHeight];
         Arrays.fill(shore, (byte) (SHORE_PENALTIES.length - 1));
-        var queue = new ArrayDeque<Integer>();
+        var queue = new IntDeque(4096);
         for (int y = 0; y < boxHeight; y++) {
             for (int x = 0; x < boxWidth; x++) {
                 int gx = x0 + x;
                 int gy = y0 + y;
-                if (gx >= sea.width || gy >= sea.height || !bit(sea, gx, gy)) {
+                if (gx >= width || gy >= height || !bit(gx, gy)) {
                     shore[y * boxWidth + x] = 0;
-                    queue.add(y * boxWidth + x);
+                    queue.addLast(y * boxWidth + x);
                 }
             }
         }
         while (!queue.isEmpty()) {
-            int index = queue.poll();
+            int index = queue.pollFirst();
             int depth = shore[index];
             if (depth >= SHORE_PENALTIES.length - 1) continue;
             int x = index % boxWidth;
@@ -792,7 +635,7 @@ import static gps.transport.TransportType.*;
                     int next = ny * boxWidth + nx;
                     if (shore[next] > depth + 1) {
                         shore[next] = (byte) (depth + 1);
-                        queue.add(next);
+                        queue.addLast(next);
                     }
                 }
             }
@@ -806,312 +649,135 @@ import static gps.transport.TransportType.*;
      * "almost touching" at sea scale (field capture 212843). */
     private static final int STANDOFF = 2;
 
-    private static boolean nearLand(SailingSea sea, int gridX, int gridY) {
+    private boolean nearLand(int gridX, int gridY) {
         for (int dx = -STANDOFF; dx <= STANDOFF; dx++) {
             for (int dy = -STANDOFF; dy <= STANDOFF; dy++) {
-                int x = gridX + dx;
-                int y = gridY + dy;
-                if (x < 0 || y < 0 || x >= sea.width || y >= sea.height || !bit(sea, x, y)) return true;
+                if (!wet(gridX + dx, gridY + dy)) return true;
             }
         }
         return false;
     }
 
-    /**
-     * Long straight legs from a jittery grid path: greedy line-of-sight simplification (extend
-     * each leg to the farthest waypoint the straight line can reach over sailable water), then
-     * re-densify points every {@link #TRACK_POINT_SPACING} tiles along the straight legs —
-     * the overlays and off-route bands measure against WAYPOINTS, so long bare segments would
-     * break progress tracking mid-leg.
-     */
-    private static int[] smoothTrack(SailingSea sea, List<Integer> waypoints) {
-        List<Integer> corners = new ArrayList<>();
-        int trackStart = waypoints.get(0);
-        int trackGoal = waypoints.get(waypoints.size() - 1);
-        int at = 0;
-        corners.add(trackStart);
-        while (at < waypoints.size() - 1) {
-            int reach = at + 1;
-            for (int j = waypoints.size() - 1; j > at + 1; j--) {
-                if (lineKeepsStandoff(sea, waypoints.get(at), waypoints.get(j), trackStart, trackGoal)) {
-                    reach = j;
-                    break;
-                }
-            }
-            corners.add(waypoints.get(reach));
-            at = reach;
-        }
-        // Greedy never revisits: a second pass merges corners whose neighbours connect
-        // directly (13 -> fewer helm changes on the capture-212843 leg), repeated to fixpoint.
-        boolean merged = true;
-        while (merged) {
-            merged = false;
-            for (int c = 1; c + 1 < corners.size(); c++) {
-                if (lineKeepsStandoff(sea, corners.get(c - 1), corners.get(c + 1), trackStart, trackGoal)) {
-                    corners.remove(c);
-                    merged = true;
-                    c--;
-                }
+    /** First closest waypoint on this sailing leg, closer than the supplied distance. */
+    static int nearestWaypoint(int[] track, int player, int bestDistance) {
+        int closest = -1;
+        for (int i = 0; i < track.length; i++) {
+            int distance = distanceBetween(player, track[i]);
+            if (distance < bestDistance) {
+                closest = i;
+                bestDistance = distance;
             }
         }
-        // The boat steers 16 quantized bearings: snap every leg onto them by decomposing
-        // each chord into (at most) two runs along adjacent bearings — the adjacent basis
-        // determinants are 1, so the decomposition is exact and integer. Points sampled
-        // along an exact bearing run are perfectly collinear: the drawn line is straight
-        // because the geometry is, not because rendering hides jitter (field screenshot:
-        // tracks neither straight nor on sailable headings).
-        corners = snapCornersToBearings(sea, corners, trackStart, trackGoal);
-        List<Integer> dense = new ArrayList<>();
-        for (int c = 0; c + 1 < corners.size(); c++) densifyLeg(dense, corners.get(c), corners.get(c + 1));
-        dense.add(corners.get(corners.size() - 1));
-        var track = new int[dense.size()];
-        for (int i = 0; i < track.length; i++) track[i] = dense.get(i);
-        return track;
+        return closest;
     }
 
-    /**
-     * Indices of the REAL corners of a dense track: direction measured over a two-point
-     * window on each side, so the integer stair-stepping of a densified straight chord
-     * (E, E, NE, E...) does not count as helm changes. First and last index included.
-     */
-    public static List<Integer> trackCorners(int[] track) {
-        List<Integer> corners = new ArrayList<>();
-        corners.add(0);
-        for (int w = 2; w + 2 < track.length; w++) {
-            double inX = unpackWorldX(track[w]) - unpackWorldX(track[w - 2]);
-            double inY = unpackWorldY(track[w]) - unpackWorldY(track[w - 2]);
-            double outX = unpackWorldX(track[w + 2]) - unpackWorldX(track[w]);
-            double outY = unpackWorldY(track[w + 2]) - unpackWorldY(track[w]);
-            double cross = inX * outY - inY * outX;
-            double dot = inX * outX + inY * outY;
-            // > ~18 degrees of direction change across the window = a genuine turn.
-            if (Math.abs(Math.atan2(cross, dot)) > Math.toRadians(18)) {
-                corners.add(w);
-                w += 2;
-            }
-        }
-        corners.add(track.length - 1);
-        return corners;
-    }
-
-    /**
-     * The 16 boat bearings in angular order — the game's OWN movement vectors (chart-plotter's
-     * DX/DY table): a uniform 22.5-degree grid. NOT knight vectors: (2,1) is 26.6 degrees,
-     * visibly off the heading a boat actually holds; (9,4) is 24.0, within 1.5 of the grid.
-     */
-    private static final int[][] BEARINGS = {
-        {10, 0}, {9, 4}, {7, 7}, {4, 9}, {0, 10}, {-4, 9}, {-7, 7}, {-9, 4},
-        {-10, 0}, {-9, -4}, {-7, -7}, {-4, -9}, {0, -10}, {4, -9}, {7, -7}, {9, -4},
-    };
-
-    /**
-     * Rewrites each leg between corners as at most two exact bearing runs (A -> A+a*u -> B,
-     * u and v adjacent bearings whose cone contains the displacement). Both runs must keep
-     * the standoff or the raw chord stays — port approaches and tight channels degrade
-     * gracefully instead of failing.
-     */
-    /** Dogleg turn positions along the first bearing run, tried in order. */
     private static final double[] DOGLEG_FRACTIONS = {0.8, 0.65, 0.5, 0.35, 0.2};
 
-    private static List<Integer> snapCornersToBearings(SailingSea sea, List<Integer> corners, int trackStart, int trackGoal) {
-        List<Integer> snapped = new ArrayList<>();
-        snapped.add(corners.get(0));
-        for (int c = 1; c < corners.size(); c++) {
-            int from = snapped.get(snapped.size() - 1);
-            int to = corners.get(c);
-            // Strict standoff only: the corner chord already passed the standoff gates in
-            // simplification, so when no on-bearing shape holds the same clearance, the
-            // off-grid chord is the HONEST fallback — a relaxed on-bearing shape would
-            // trade real shore clearance for grid purity (it legalized a hugging departure
-            // at the Pandemonium; hulls gain nothing from relaxing, they are hard line
-            // blockers with no clearance band).
-            if (!snapLeg(sea, snapped, from, to, trackStart, trackGoal, 0)) snapped.add(to);
-        }
-        return snapped;
+    private static int deltaX(int from, int to) { return unpackWorldX(to) - unpackWorldX(from); }
+
+    private static int deltaY(int from, int to) { return unpackWorldY(to) - unpackWorldY(from); }
+
+    private static int sample(int from, int to, int step, int steps) {
+        return dxdy(from, Math.round((float) deltaX(from, to) * step / steps), Math.round((float) deltaY(from, to) * step / steps));
     }
 
-    /**
-     * Appends an on-bearing rewrite of from -> to (two-leg corner, else a three-leg
-     * dogleg with the turn slid along the first run — the shape that clears a moored
-     * hull the single corner cannot). False when no shape fits at this clearance.
-     */
-    private static boolean snapLeg(SailingSea sea, List<Integer> snapped, int from, int to, int trackStart, int trackGoal, int depth) {
-        int dx = unpackWorldX(to) - unpackWorldX(from);
-        int dy = unpackWorldY(to) - unpackWorldY(from);
-        int mid = bearingMidpoint(from, dx, dy, false);
-        if (mid == from || mid == to) {
-            // Already (nearly) a single bearing run: nothing to rewrite. Inside a split
-            // that IS the half's answer — the chord was standoff-checked by the caller.
-            if (depth > 0) {
-                snapped.add(to);
+    /** Snaps the furthest visible chords to the 16 steering bearings without reducing shore clearance. */
+    @lombok.RequiredArgsConstructor private final class Track {
+        final int start, goal;
+        final List<Integer> corners = new ArrayList<>();
+
+        int[] smooth(List<Integer> path) {
+            corners.add(start);
+            for (int at = 0; at < path.size() - 1;) {
+                int reach = path.size() - 1;
+                int from = path.get(at);
+                while (reach > at + 1 && !clear(from, path.get(reach))) reach--;
+                int to = path.get(reach);
+                if (!snap(from, to, 0)) corners.add(to);
+                at = reach;
+            }
+            List<Integer> dense = new ArrayList<>();
+            for (int i = 1; i < corners.size(); i++) {
+                int from = corners.get(i - 1), to = corners.get(i);
+                int count = Math.max(1, distanceBetween(from, to) / TRACK_POINT_SPACING);
+                for (int step = 0; step < count; step++) dense.add(sample(from, to, step, count));
+            }
+            dense.add(goal);
+            return com.google.common.primitives.Ints.toArray(dense);
+        }
+
+        boolean clear(int from, int to) {
+            int steps = distanceBetween(from, to) * 2;
+            for (int s = 0; s <= steps; s++) {
+                int tile = sample(from, to, s, steps);
+                int x = unpackWorldX(tile) - minX, y = unpackWorldY(tile) - minY;
+                if (!wet(x, y) || obstacleAtGrid(x, y)) return false;
+                if (distanceBetween(tile, start) > 8 && distanceBetween(tile, goal) > 8 && nearLand(x, y)) return false;
+            }
+            return true;
+        }
+
+        boolean appendClear(int from, int... legs) {
+            for (int next : legs) {
+                if (next == from || !clear(from, next)) return false;
+                from = next;
+            }
+            for (int next : legs) corners.add(next);
+            return true;
+        }
+
+        boolean snap(int from, int to, int depth) {
+            int dx = deltaX(from, to), dy = deltaY(from, to);
+            int[] bends = bearingCorners(from, to, dx, dy);
+            if (bends.length == 0) {
+                corners.add(to); // Already aligned. Its parent checked the chord.
                 return true;
+            }
+            for (int bend : bends) if (appendClear(from, bend, to)) return true;
+            for (int bend : bends) {
+                int firstX = deltaX(from, bend), firstY = deltaY(from, bend);
+                for (double t : DOGLEG_FRACTIONS) {
+                    int a = dxdy(from, (int) Math.round(firstX * t), (int) Math.round(firstY * t));
+                    if (appendClear(from, a, dxdy(a, dx - firstX, dy - firstY), to)) return true;
+                }
+            }
+            // Tight channels can need a smaller maneuver on each half of a clear chord.
+            if (depth < 2 && distanceBetween(from, to) >= 8) {
+                int half = dxdy(from, dx / 2, dy / 2);
+                if (isSailable(half)) {
+                    int mark = corners.size();
+                    if (snap(from, half, depth + 1) && snap(half, to, depth + 1)) return true;
+                    corners.subList(mark, corners.size()).clear();
+                }
             }
             return false;
         }
-        int alt = bearingMidpoint(from, dx, dy, true);
-        int[] mids = alt == from || alt == to ? new int[]{mid} : new int[]{mid, alt};
-        for (int full : mids) {
-            if (lineKeepsStandoff(sea, from, full, trackStart, trackGoal) && lineKeepsStandoff(sea, full, to, trackStart, trackGoal)) {
-                snapped.add(full);
-                snapped.add(to);
-                return true;
-            }
-        }
-        // Doglegs: mid1 = lerp(from, full, t) stays on the first bearing; mid2 = mid1 +
-        // (to - full) makes the middle leg EXACTLY the second bearing's displacement;
-        // the final leg is the first bearing's remainder. Only mid1 rounds.
-        for (int full : mids) {
-            int fx = unpackWorldX(full);
-            int fy = unpackWorldY(full);
-            int sx = unpackWorldX(from);
-            int sy = unpackWorldY(from);
-            for (double t : DOGLEG_FRACTIONS) {
-                int mid1 = packWorldPoint(sx + (int) Math.round((fx - sx) * t), sy + (int) Math.round((fy - sy) * t), 0);
-                int mid2 = packWorldPoint(unpackWorldX(mid1) + unpackWorldX(to) - fx, unpackWorldY(mid1) + unpackWorldY(to) - fy, 0);
-                if (mid1 == from || mid1 == mid2 || mid2 == to) continue;
-                if (lineKeepsStandoff(sea, from, mid1, trackStart, trackGoal) && lineKeepsStandoff(sea, mid1, mid2, trackStart, trackGoal)
-                    && lineKeepsStandoff(sea, mid2, to, trackStart, trackGoal)) {
-                    snapped.add(mid1);
-                    snapped.add(mid2);
-                    snapped.add(to);
-                    return true;
-                }
-            }
-        }
-        // A gap too narrow for any two-corner shape (hull channels): split at the chord's
-        // midpoint — it lies ON the standoff-true chord, so it is sailable — and give each
-        // half its own, smaller maneuver. Bounded: two levels, legs no shorter than 8.
-        if (depth < 2 && Math.max(Math.abs(dx), Math.abs(dy)) >= 8) {
-            int half = packWorldPoint(unpackWorldX(from) + dx / 2, unpackWorldY(from) + dy / 2, 0);
-            if (half != from && half != to && isSailable(half)) {
-                int mark = snapped.size();
-                if (snapLeg(sea, snapped, from, half, trackStart, trackGoal, depth + 1)
-                    && snapLeg(sea, snapped, half, to, trackStart, trackGoal, depth + 1)) {
-                    return true;
-                }
-                while (snapped.size() > mark) snapped.remove(snapped.size() - 1);
-            }
-        }
-        return false;
     }
 
-    /**
-     * The corner of the two-bearing decomposition of (dx, dy): from + a*u (or from + b*v
-     * when {@code swapOrder}). Returns {@code from} when the displacement is already a
-     * single bearing run or the cone search fails.
-     */
-    private static int bearingMidpoint(int from, int dx, int dy, boolean swapOrder) {
+    /** Two equivalent orders of the adjacent steering bearings that span the displacement. */
+    private static int[] bearingCorners(int from, int to, int dx, int dy) {
         for (int k = 0; k < BEARINGS.length; k++) {
-            int[] u = BEARINGS[k];
-            int[] v = BEARINGS[(k + 1) % BEARINGS.length];
+            int[] u = BEARINGS[k], v = BEARINGS[(k + 1) % BEARINGS.length];
             double det = u[0] * v[1] - u[1] * v[0];
             double a = (dx * v[1] - dy * v[0]) / det;
             double b = (dy * u[0] - dx * u[1]) / det;
-            // Real-valued cone test: the true bearing vectors have det 40-ish, so the
-            // decomposition is fractional; the midpoint rounds to the nearest tile (the
-            // half-tile error tilts a long leg by well under a degree).
             if (a < -1e-9 || b < -1e-9) continue;
-            if (a < 0.5 || b < 0.5) return from;
-            int x = unpackWorldX(from);
-            int y = unpackWorldY(from);
-            return swapOrder ? packWorldPoint(x + (int) Math.round(b * v[0]), y + (int) Math.round(b * v[1]), 0)
-                : packWorldPoint(x + (int) Math.round(a * u[0]), y + (int) Math.round(a * u[1]), 0);
+            if (a < 0.5 || b < 0.5) break;
+            int first = dxdy(from, (int) Math.round(a * u[0]), (int) Math.round(a * u[1]));
+            if (first == from || first == to) break;
+            int second = dxdy(from, (int) Math.round(b * v[0]), (int) Math.round(b * v[1]));
+            return second == from || second == to ? new int[]{first} : new int[]{first, second};
         }
-        return from;
-    }
-
-    /**
-     * Densifies one leg. Exact bearing runs step their basis vector (points ON the line);
-     * fallback chords keep the rounded interpolation.
-     */
-    private static void densifyLeg(List<Integer> dense, int from, int to) {
-        int ax = unpackWorldX(from);
-        int ay = unpackWorldY(from);
-        int dx = unpackWorldX(to) - ax;
-        int dy = unpackWorldY(to) - ay;
-        // Bearing-aligned legs interpolate along the true (fractional) direction; rounding
-        // keeps every point within half a tile of the ideal line, which is sub-pixel on the
-        // world map — no basis-stepping special case needed with the 10-scale vectors.
-        int steps = Math.max(1, Math.max(Math.abs(dx), Math.abs(dy)) / TRACK_POINT_SPACING);
-        for (int s = 0; s < steps; s++)
-            dense.add(packWorldPoint(ax + Math.round((float) dx * s / steps), ay + Math.round((float) dy * s / steps), 0));
-    }
-
-    /**
-     * Supercover line test that PRESERVES the standoff: every cell sailable, and — except
-     * within 8 tiles of the track's endpoints (port water must be approachable) — no cell
-     * within {@link #STANDOFF} of land. Without the standoff requirement the simplification
-     * chords cut straight back around every headland, undoing what the Dijkstra penalty paid
-     * to avoid (field capture 212843: smoothed tracks still touching the shore).
-     */
-    private static boolean lineKeepsStandoff(SailingSea sea, int fromPacked, int toPacked, int trackStart, int trackGoal) {
-        return lineKeepsStandoff(sea, fromPacked, toPacked, trackStart, trackGoal, true);
-    }
-
-    /** {@code requireClearance} false = sailable, obstacle-free water only — the reduced
-     * bar for last-resort on-bearing shapes through corridors the raw chord would have
-     * threaded anyway. */
-    private static boolean lineKeepsStandoff(SailingSea sea, int fromPacked, int toPacked,
-        int trackStart, int trackGoal, boolean requireClearance) {
-        int x0 = unpackWorldX(fromPacked) - sea.minX;
-        int y0 = unpackWorldY(fromPacked) - sea.minY;
-        int x1 = unpackWorldX(toPacked) - sea.minX;
-        int y1 = unpackWorldY(toPacked) - sea.minY;
-        int steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2;
-        for (int s = 0; s <= steps; s++) {
-            int x = x0 + Math.round((float) (x1 - x0) * s / steps);
-            int y = y0 + Math.round((float) (y1 - y0) * s / steps);
-            if (!bit(sea, x, y) || obstacleAtGrid(sea, x, y)) return false;
-            int world = packWorldPoint(sea.minX + x, sea.minY + y, 0);
-            boolean nearEndpoint = WorldPointUtil.distanceBetween(world, trackStart) <= 8
-                    || WorldPointUtil.distanceBetween(world, trackGoal) <= 8;
-            if (requireClearance && !nearEndpoint && nearLand(sea, x, y)) return false;
-        }
-        return true;
-    }
-
-    /**
-     * Failed or uncomputable tracks RETRY after a cooldown instead of poisoning the cache
-     * forever: an early computation (water grid mid-load, a transient failure) permanently
-     * dashed its leg - capture 20260827-223426's direct-sail track computed fine offline yet
-     * never rendered in the client. Genuine no-track pairs just re-verify every cooldown while
-     * a route keeps asking; the BFS is bounded.
-     */
-    private static final long TRACK_RETRY_MS = 10_000;
-    private static final HashMap<Long, Long> failedTracks = new HashMap<>();
-
-    private static boolean failureCoolingDown(long key) {
-        synchronized (trackCache) {
-            Long at = failedTracks.get(key);
-            if (at == null) return false;
-            if (System.currentTimeMillis() - at < TRACK_RETRY_MS) return true;
-            failedTracks.remove(key);
-            return false;
-        }
+        return new int[0];
     }
 
     /** Test visibility: whether a SUCCESSFUL track sits in the cache for this pair. */
     static boolean trackPermanentlyCached(int fromPacked, int toPacked) {
-        synchronized (trackCache) {
-            return trackCache.get(trackKey(fromPacked, toPacked)) != null;
-        }
+        return trackCache.getIfPresent(trackKey(fromPacked, toPacked)) != null;
     }
 
     private static long trackKey(int fromPacked, int toPacked) {
         return (long) fromPacked << 32 | toPacked & 0xFFFFFFFFL;
-    }
-
-    private static int[] cachedTrack(long key) {
-        synchronized (trackCache) {
-            return trackCache.get(key);
-        }
-    }
-
-    /** Distinguishes a cached null (no track computable) from a cache miss. */
-    private static boolean trackCached(long key) {
-        synchronized (trackCache) {
-            return trackCache.containsKey(key);
-        }
     }
 
     /**
@@ -1120,32 +786,16 @@ import static gps.transport.TransportType.*;
      * magenta pocket instead of the harbour (Sunset coast: every track from that port flooded
      * a puddle, returned null, and dashed the whole port). Water tiles map to themselves.
      */
-    private static int trackEndpoint(SailingSea sea, int packed) {
-        int x = unpackWorldX(packed);
-        int y = unpackWorldY(packed);
-        for (var mooring : sea.moorings) {
-            if (mooring[0] == x && mooring[1] == y)
-                return (mooring[3] - sea.minY) * sea.width + (mooring[2] - sea.minX);
-        }
-        if (isSailable(packed)) return (y - sea.minY) * sea.width + (x - sea.minX);
-        return nearestSailable(sea, packed);
-    }
-
-    /**
-     * Grid index of the nearest sailable tile within 10 of the endpoint, or -1. Ten, not six:
-     * the mooring dumper pairs land tiles with water up to 8 tiles away (piers), and the track
-     * must reach the water from the same land tile the transport departs from.
-     */
-    private static int nearestSailable(SailingSea sea, int packed) {
-        int px = unpackWorldX(packed);
-        int py = unpackWorldY(packed);
+    private int trackEndpoint(int packed) {
+        Integer port = byLand.get(packWorldPoint(unpackWorldX(packed), unpackWorldY(packed), 0));
+        if (port != null) return gridIndex(moorings.get(port).water);
+        int px = unpackWorldX(packed) - minX, py = unpackWorldY(packed) - minY;
         for (int radius = 0; radius <= 10; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dy = -radius; dy <= radius; dy++) {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) != radius) continue;
-                    int x = px + dx - sea.minX;
-                    int y = py + dy - sea.minY;
-                    if (x >= 0 && y >= 0 && x < sea.width && y < sea.height && bit(sea, x, y)) return y * sea.width + x;
+                    int x = px + dx, y = py + dy;
+                    if (wet(x, y)) return y * width + x;
                 }
             }
         }
@@ -1162,32 +812,21 @@ import static gps.transport.TransportType.*;
         return (int) Math.round(Math.max(0, durationTicks - OVERHEAD_TICKS) * TILES_PER_TICK);
     }
 
-    /** The shipped port display name, falling back to the boarding tile's coordinates. */
-    private static String portName(int mooringIndex) {
-        SailingSea sea = get();
-        String name = mooringIndex < sea.mooringNames.size() ? sea.mooringNames.get(mooringIndex) : "";
-        if (!name.isEmpty()) return name;
-        int[] mooring = sea.moorings.get(mooringIndex);
-        return mooring[0] + "," + mooring[1];
-    }
-
-    /** The shipped walk-reachable flag: a mainland port the walking network serves. */
-    private static boolean reachable(int[] mooring) { return mooring[4] == 1; }
-
     /**
      * Half-wind (knight) steps must not cut across obstacle corners: both interposed tiles —
      * the half-step along the long axis, and the full short-axis neighbour beside it — must be
      * sailable. The one subtle piece of the 16-bearing geometry, shared by both Dijkstras.
      */
-    private static boolean knightBlocked(SailingSea sea, int x, int y, int dx, int dy) {
-        return Math.abs(dx) + Math.abs(dy) == 3 && (!bit(sea, x + dx / 2, y + dy / 2) || !bit(sea, Math.abs(dx) == 2 ? x + dx / 2 : x + dx,
+    private boolean knightBlocked(int x, int y, int dx, int dy) {
+        return Math.abs(dx) + Math.abs(dy) == 3 && (!bit(x + dx / 2, y + dy / 2) || !bit(Math.abs(dx) == 2 ? x + dx / 2 : x + dx,
                     Math.abs(dx) == 2 ? y + dy : y + dy / 2));
     }
 
     /** Local-grid sailability test used by the wet-endpoint flood's move loop. */
-    private static boolean bit(SailingSea sea, int x, int y) {
-        long index = (long) y * sea.width + x;
-        return (sea.bits[(int) (index >> 3)] & 1 << (index & 7)) != 0;
-    }
+    private boolean wet(int x, int y) { return x >= 0 && y >= 0 && x < width && y < height && bit(x, y); }
 
+    private boolean bit(int x, int y) {
+        long index = (long) y * width + x;
+        return (bits[(int) (index >> 3)] & 1 << (index & 7)) != 0;
     }
+}

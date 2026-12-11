@@ -1,9 +1,15 @@
 package gps;
 
+import net.runelite.api.DecorativeObject;
+import net.runelite.api.Scene;
+import net.runelite.api.Tile;
+import net.runelite.api.WallObject;
 import net.runelite.api.WorldView;
+import java.util.Set;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -23,6 +29,39 @@ public class PohSceneDetectionTest
 		Mockito.when(worldView.isInstance()).thenReturn(true);
 		Mockito.when(worldView.getMapRegions()).thenReturn(regions);
 		return worldView;
+	}
+
+	@Test
+	public void aMappedRoomWithoutAnyTilesMakesTheHouseIncomplete()
+	{
+		WorldView view = instanceWithRegions(7534);
+		Scene scene = Mockito.mock(Scene.class);
+		Mockito.when(view.getScene()).thenReturn(scene);
+		int room = (29 * 8 << 14) | (110 * 8 << 3);
+		Mockito.when(view.getInstanceTemplateChunks()).thenReturn(new int[][][]{{{room, room, -1}}});
+		Tile[][][] tiles = new Tile[1][8][16];
+		tiles[0][2][2] = Mockito.mock(Tile.class);
+		Mockito.when(scene.getTiles()).thenReturn(tiles);
+		assertFalse(PlayerOwnedHouse.houseChunksLoaded(view));
+		tiles[0][2][9] = Mockito.mock(Tile.class);
+		assertTrue(PlayerOwnedHouse.houseChunksLoaded(view));
+	}
+
+	@Test
+	public void wallFurnitureIsReadEvenOnTilesWithoutGameObjects()
+	{
+		WorldView view = instanceWithRegions(7534);
+		Scene scene = Mockito.mock(Scene.class);
+		Tile tile = Mockito.mock(Tile.class);
+		DecorativeObject decoration = Mockito.mock(DecorativeObject.class);
+		WallObject wall = Mockito.mock(WallObject.class);
+		Mockito.when(view.getScene()).thenReturn(scene);
+		Mockito.when(scene.getTiles()).thenReturn(new Tile[][][]{{{tile}}});
+		Mockito.when(tile.getDecorativeObject()).thenReturn(decoration);
+		Mockito.when(tile.getWallObject()).thenReturn(wall);
+		Mockito.when(decoration.getId()).thenReturn(13523);
+		Mockito.when(wall.getId()).thenReturn(33420);
+		assertEquals(Set.of(13523, 33420), new PlayerOwnedHouse.HouseScene(view, () -> false).objectIds());
 	}
 
 	@Test

@@ -15,14 +15,11 @@ import net.runelite.client.input.*;
  * at once.
  */
 final class PluginHotkeys {
-    private final KeyListener clearPath;
-    private final KeyListener focusSearch;
-    private final MouseAdapter dismissArrival;
+    final KeyListener[] shortcuts;
+    final MouseAdapter dismissArrival;
 
-    PluginHotkeys(Supplier<Keybind> clearPathKey, Runnable onClearPath,
-        Supplier<Keybind> focusSearchKey, Runnable onFocusSearch, Predicate<Point> dismissArrivalAt) {
-        this.clearPath = hotkey(clearPathKey, onClearPath);
-        this.focusSearch = hotkey(focusSearchKey, onFocusSearch);
+    PluginHotkeys(Predicate<Point> dismissArrivalAt, KeyListener... shortcuts) {
+        this.shortcuts = shortcuts;
         this.dismissArrival = new MouseAdapter() {
             @Override public MouseEvent mousePressed(MouseEvent event) {
                 if (dismissArrivalAt.test(event.getPoint())) event.consume();
@@ -31,13 +28,14 @@ final class PluginHotkeys {
         };
     }
 
-    private static KeyListener hotkey(Supplier<Keybind> key, Runnable action) {
+    static KeyListener hotkey(Supplier<Keybind> key, Runnable action) {
         return new KeyListener() {
             @Override public void keyTyped(KeyEvent e) {
             }
 
             @Override public void keyPressed(KeyEvent e) {
-                if (key.get().matches(e)) action.run();
+                Keybind bound = key.get();
+                if (bound != null && bound.matches(e)) action.run();
             }
 
             @Override public void keyReleased(KeyEvent e) {
@@ -46,20 +44,13 @@ final class PluginHotkeys {
     }
 
     void register(KeyManager keys, MouseManager mouse) {
-        keys.registerKeyListener(clearPath);
-        keys.registerKeyListener(focusSearch);
+        for (var shortcut : shortcuts) keys.registerKeyListener(shortcut);
         mouse.registerMouseListener(dismissArrival);
     }
 
     void unregister(KeyManager keys, MouseManager mouse) {
-        keys.unregisterKeyListener(clearPath);
-        keys.unregisterKeyListener(focusSearch);
+        for (var shortcut : shortcuts) keys.unregisterKeyListener(shortcut);
         mouse.unregisterMouseListener(dismissArrival);
     }
 
-    KeyListener clearPath() { return clearPath; }
-
-    KeyListener focusSearch() { return focusSearch; }
-
-    MouseAdapter dismissArrival() { return dismissArrival; }
 }

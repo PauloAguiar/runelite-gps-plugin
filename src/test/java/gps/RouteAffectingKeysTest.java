@@ -26,10 +26,7 @@ public class RouteAffectingKeysTest
 	private static final Pattern OVERRIDE_READ = Pattern.compile("override\\(\"(\\w+)\"");
 	private static final Pattern DIRECT_READ = Pattern.compile("\\bconfig\\.(\\w+)\\(\\)");
 
-	/** Config reads inside the engine that do NOT change what routing computes. */
-	private static final Set<String> NOT_ROUTING = Set.of(
-		"rememberBank" // persistence only: whether the bank snapshot is stored across sessions
-	);
+	private static final Pattern METHOD_REFERENCE = Pattern.compile("ShortestPathConfig::(\\w+)");
 
 	@Test
 	public void everyKeyTheEngineReadsRegeneratesRoutes() throws IOException
@@ -37,10 +34,11 @@ public class RouteAffectingKeysTest
 		Set<String> keys = new TreeSet<>();
 		for (String source : List.of(
 			"src/main/java/gps/pathfinder/PathfinderConfig.java",
-			"src/main/java/gps/transport/TransportTypeConfig.java"))
+			"src/main/java/gps/transport/TransportTypeConfig.java",
+			"src/main/java/gps/transport/TransportType.java"))
 		{
 			String text = Files.readString(Paths.get(source), StandardCharsets.UTF_8);
-			for (Pattern pattern : List.of(OVERRIDE_READ, DIRECT_READ))
+			for (Pattern pattern : List.of(OVERRIDE_READ, DIRECT_READ, METHOD_REFERENCE))
 			{
 				Matcher m = pattern.matcher(text);
 				while (m.find())
@@ -49,12 +47,13 @@ public class RouteAffectingKeysTest
 				}
 			}
 		}
-		assertTrue("the scan must find the engine's config reads", keys.size() > 20);
+		assertTrue("Scan overrides, direct reads and transport method references",
+			keys.containsAll(List.of("pohJewelleryBoxTier", "balloonSmartMode", "costCharterShips")));
 
 		Set<String> missing = new TreeSet<>();
 		for (String key : keys)
 		{
-			if (!NOT_ROUTING.contains(key) && !ConfigOverrides.affectsRouting(key))
+			if (!ConfigOverrides.affectsRouting(key))
 			{
 				missing.add(key);
 			}

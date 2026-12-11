@@ -13,19 +13,12 @@ public final class DestinationRequirements {
     /**
      * All-zero skill array; no skill requirements.
      */
-    public static final DestinationRequirements EMPTY = new DestinationRequirements();
+    public static final DestinationRequirements EMPTY = new DestinationRequirements(null, null, null, null);
 
     @Getter private final int[] skillLevels;
     @Getter private final Set<Quest> quests;
     @Getter private final Set<VarRequirement> varbits;
     @Getter private final Set<VarRequirement> varPlayers;
-
-    private DestinationRequirements() {
-        this.skillLevels = new int[Skill.values().length + 3];
-        this.quests = Collections.emptySet();
-        this.varbits = Collections.emptySet();
-        this.varPlayers = Collections.emptySet();
-    }
 
     public DestinationRequirements(int[] skillLevels, Set<Quest> quests, Set<VarRequirement> varbits, Set<VarRequirement> varPlayers) {
         this.skillLevels = skillLevels != null ? skillLevels : new int[Skill.values().length + 3];
@@ -42,13 +35,13 @@ public final class DestinationRequirements {
         if (b == null || b.isEmpty()) return a;
         var skills = new int[Skill.values().length + 3];
         for (int i = 0; i < skills.length; i++) skills[i] = Math.max(a.skillLevels[i], b.skillLevels[i]);
-        Set<Quest> q = new HashSet<>(a.quests);
-        q.addAll(b.quests);
-        Set<VarRequirement> vb = new HashSet<>(a.varbits);
-        vb.addAll(b.varbits);
-        Set<VarRequirement> vp = new HashSet<>(a.varPlayers);
-        vp.addAll(b.varPlayers);
-        return new DestinationRequirements(skills, q, vb, vp);
+        return new DestinationRequirements(skills, union(a.quests, b.quests), union(a.varbits, b.varbits), union(a.varPlayers, b.varPlayers));
+    }
+
+    private static <T> Set<T> union(Set<T> first, Set<T> second) {
+        var merged = new HashSet<>(first);
+        merged.addAll(second);
+        return merged;
     }
 
     public boolean isEmpty() {

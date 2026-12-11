@@ -5,6 +5,8 @@ import java.util.*;
 import java.util.function.*;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import lombok.AllArgsConstructor;
+import lombok.AccessLevel;
 
 /**
  * Represents a variable-based requirement for a transport.
@@ -15,7 +17,7 @@ import lombok.Getter;
  * classes which had identical logic.
  * </p>
  */
-@Getter @EqualsAndHashCode public class VarRequirement {
+@Getter @EqualsAndHashCode @AllArgsConstructor(access = AccessLevel.PRIVATE) public class VarRequirement {
 
     private final VarType varType;
     private final int id;
@@ -26,14 +28,6 @@ import lombok.Getter;
 
     public VarRequirement(VarType varType, int id, int value, VarCheckType checkType) {
         this(varType, id, value, checkType, null);
-    }
-
-    private VarRequirement(VarType varType, int id, int value, VarCheckType checkType, List<VarRequirement> alternatives) {
-        this.varType = varType;
-        this.id = id;
-        this.value = value;
-        this.checkType = checkType;
-        this.alternatives = alternatives;
     }
 
     /** One requirement holding when any of the clauses does (they share the var type). */
@@ -57,20 +51,6 @@ import lombok.Getter;
         for (var clause : alternatives)
             if (clause.checkValue(lookup.applyAsInt(clause.id))) return true;
         return false;
-    }
-
-    /**
-     * Creates a varbit requirement.
-     */
-    public static VarRequirement varbit(int id, int value, VarCheckType checkType) {
-        return new VarRequirement(VarType.VARBIT, id, value, checkType);
-    }
-
-    /**
-     * Creates a varplayer requirement.
-     */
-    public static VarRequirement varPlayer(int id, int value, VarCheckType checkType) {
-        return new VarRequirement(VarType.VARPLAYER, id, value, checkType);
     }
 
     /**
@@ -104,7 +84,7 @@ import lombok.Getter;
             case BIT_SET:
                 return (currentValue & value) > 0;
             case COOLDOWN_MINUTES:
-                return ((System.currentTimeMillis() / 60000) - currentValue) > value;
+                return ((System.currentTimeMillis() / 60000) - currentValue) >= value;
             default:
                 return false;
         }

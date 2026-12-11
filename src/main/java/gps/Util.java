@@ -1,6 +1,7 @@
 package gps;
 
 import java.io.*;
+import java.util.*;
 
 /**
  * General utility helpers for I/O and primitive array manipulation used by the
@@ -18,16 +19,7 @@ public class Util {
      * @throws IOException if an I/O error occurs while reading.
      */
     public static byte[] readAllBytes(InputStream in) throws IOException {
-        var result = new ByteArrayOutputStream();
-        var buffer = new byte[1024];
-
-        while (true) {
-            int read = in.read(buffer, 0, buffer.length);
-
-            if (read == -1) return result.toByteArray();
-
-            result.write(buffer, 0, read);
-        }
+        return in.readAllBytes();
     }
 
     /**
@@ -43,16 +35,11 @@ public class Util {
      * copy.
      */
     public static int[] concatenate(int[][] arrays) {
-        int n = 0;
-        for (var value : arrays) n += (value == null) ? 0 : value.length;
-        if (n == 0) return null;
-        var array = new int[n];
-        int k = 0;
-        for (var ints : arrays) {
-            if (ints != null) {
-                for (int anInt : ints) array[k++] = anInt;
-            }
-        }
-        return array;
+        return concatenateSegments(Arrays.asList(arrays));
+    }
+
+    public static int[] concatenateSegments(List<int[]> segments) {
+        int[] combined = segments.stream().filter(Objects::nonNull).flatMapToInt(Arrays::stream).toArray();
+        return combined.length == 0 ? null : combined;
     }
 }

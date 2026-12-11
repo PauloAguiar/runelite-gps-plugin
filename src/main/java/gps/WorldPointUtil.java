@@ -2,7 +2,6 @@ package gps;
 
 import java.util.*;
 import net.runelite.api.*;
-import net.runelite.api.*;
 import static net.runelite.api.Constants.CHUNK_SIZE;
 import static net.runelite.api.Perspective.LOCAL_COORD_BITS;
 import net.runelite.api.coords.*;
@@ -116,6 +115,13 @@ public class WorldPointUtil {
         return distanceBetween(previousPacked, currentPacked, 1);
     }
 
+    /** Distance to the closest tile on this plane. An empty set has no reachable target. */
+    static int nearestDistance(int origin, Set<Integer> targets) {
+        int best = Integer.MAX_VALUE;
+        for (int target : targets) best = Math.min(best, distanceBetween(origin, target));
+        return best;
+    }
+
     /**
      * Computes the 2D distance (ignoring plane) between two packed points using
      * Chebyshev metric (diagonal = 1).
@@ -134,13 +140,8 @@ public class WorldPointUtil {
      * @return distance or {@code Integer.MAX_VALUE} if plane differs.
      */
     public static int distanceBetween(int previousPacked, int currentPacked, int diagonal) {
-        int previousX = WorldPointUtil.unpackWorldX(previousPacked);
-        int previousY = WorldPointUtil.unpackWorldY(previousPacked);
-        int previousZ = WorldPointUtil.unpackWorldPlane(previousPacked);
-        int currentX = WorldPointUtil.unpackWorldX(currentPacked);
-        int currentY = WorldPointUtil.unpackWorldY(currentPacked);
-        int currentZ = WorldPointUtil.unpackWorldPlane(currentPacked);
-        return distanceBetween(previousX, previousY, previousZ, currentX, currentY, currentZ, diagonal);
+        return unpackWorldPlane(previousPacked) == unpackWorldPlane(currentPacked)
+            ? distanceBetween2D(previousPacked, currentPacked, diagonal) : Integer.MAX_VALUE;
     }
 
     /**
@@ -150,11 +151,8 @@ public class WorldPointUtil {
      * @see #distanceBetween(int, int, int, int, int, int, int)
      */
     public static int distanceBetween2D(int previousPacked, int currentPacked, int diagonal) {
-        int previousX = WorldPointUtil.unpackWorldX(previousPacked);
-        int previousY = WorldPointUtil.unpackWorldY(previousPacked);
-        int currentX = WorldPointUtil.unpackWorldX(currentPacked);
-        int currentY = WorldPointUtil.unpackWorldY(currentPacked);
-        return distanceBetween2D(previousX, previousY, currentX, currentY, diagonal);
+        return distanceBetween2D(unpackWorldX(previousPacked), unpackWorldY(previousPacked),
+            unpackWorldX(currentPacked), unpackWorldY(currentPacked), diagonal);
     }
 
     /**
@@ -172,11 +170,7 @@ public class WorldPointUtil {
      * @return distance or {@code Integer.MAX_VALUE} if planes differ.
      */
     public static int distanceBetween(int previousX, int previousY, int previousZ, int currentX, int currentY, int currentZ, int diagonal) {
-        int dz = previousZ - currentZ;
-
-        if (dz != 0) return Integer.MAX_VALUE;
-
-        return distanceBetween2D(previousX, previousY, currentX, currentY, diagonal);
+        return previousZ == currentZ ? distanceBetween2D(previousX, previousY, currentX, currentY, diagonal) : Integer.MAX_VALUE;
     }
 
     /**
@@ -219,6 +213,11 @@ public class WorldPointUtil {
             current.getX(), current.getY(), current.getPlane(), diagonal);
     }
 
+    /** A named surface rectangle stored as name, x, y, width, height in a game data table. */
+    public static WorldArea surfaceArea(String[] row) {
+        return new WorldArea(Integer.parseInt(row[1]), Integer.parseInt(row[2]), Integer.parseInt(row[3]), Integer.parseInt(row[4]), 0);
+    }
+
     /**
      * Distance from a packed point to a {@link WorldArea} using Chebyshev metric,
      * respecting plane.
@@ -246,27 +245,9 @@ public class WorldPointUtil {
         return Math.max(dx, dy);
     }
 
-    private static int rotate(int originalX, int originalY, int z, int rotation) {
-        int chunkX = originalX & -CHUNK_SIZE;
-        int chunkY = originalY & -CHUNK_SIZE;
-        int x = originalX & (CHUNK_SIZE - 1);
-        int y = originalY & (CHUNK_SIZE - 1);
-        switch (rotation) {
-            case 1:
-                return packWorldPoint(chunkX + y, chunkY + (CHUNK_SIZE - 1 - x), z);
-            case 2:
-                return packWorldPoint(chunkX + (CHUNK_SIZE - 1 - x), chunkY + (CHUNK_SIZE - 1 - y), z);
-            case 3:
-                return packWorldPoint(chunkX + (CHUNK_SIZE - 1 - y), chunkY + x, z);
-        }
-        return packWorldPoint(originalX, originalY, z);
-    }
+    static int unpackChunkTemplateY(int chunkData) { return (chunkData >> 3 & 0x7FF) * CHUNK_SIZE; }
 
-    private static int unpackChunkRotation(int chunkData) { return chunkData >> 1 & 0x3; }
-
-    private static int unpackChunkTemplateY(int chunkData) { return (chunkData >> 3 & 0x7FF) * CHUNK_SIZE; }
-
-    private static int unpackChunkTemplateX(int chunkData) { return (chunkData >> 14 & 0x3FF) * CHUNK_SIZE; }
+    static int unpackChunkTemplateX(int chunkData) { return (chunkData >> 14 & 0x3FF) * CHUNK_SIZE; }
 
     private static int unpackChunkTemplatePlane(int chunkData) { return chunkData >> 24 & 0x3; }
 
@@ -281,44 +262,37 @@ public class WorldPointUtil {
         if (chunks == null) return "no chunk data";
         Set<Integer> seen = new HashSet<>();
         var planes = new TreeSet<Integer>();
-        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+        var xs = new IntSummaryStatistics();
+        var ys = new IntSummaryStatistics();
         for (var planeChunks : chunks) {
             if (planeChunks == null) continue;
             for (var column : planeChunks) {
                 if (column == null) continue;
                 for (int chunkData : column) {
                     if (chunkData == -1 || !seen.add(chunkData)) continue;
-                    int x = unpackChunkTemplateX(chunkData), y = unpackChunkTemplateY(chunkData);
-                    minX = Math.min(minX, x);
-                    maxX = Math.max(maxX, x);
-                    minY = Math.min(minY, y);
-                    maxY = Math.max(maxY, y);
+                    xs.accept(unpackChunkTemplateX(chunkData));
+                    ys.accept(unpackChunkTemplateY(chunkData));
                     planes.add(unpackChunkTemplatePlane(chunkData));
                 }
             }
         }
         if (seen.isEmpty()) return "all chunks empty";
-        var text = new StringBuilder(seen.size() + " template chunks, x " + minX + ".." + maxX + ", y " + minY + ".." + maxY + ", planes");
+        var text = new StringBuilder(seen.size() + " template chunks, x " + xs.getMin() + ".." + xs.getMax() + ", y " + ys.getMin() + ".." + ys.getMax() + ", planes");
         for (int plane : planes) text.append(' ').append(plane);
         return text.toString();
     }
 
     public static int fromLocalInstance(Client client, Player localPlayer) {
-        WorldView worldView = localPlayer.getWorldView();
-        int worldViewId = worldView.getId();
-        boolean isOnBoat = worldViewId != WorldView.TOPLEVEL;
-        if (isOnBoat) {
+        int worldViewId = localPlayer.getWorldView().getId();
+        if (worldViewId != WorldView.TOPLEVEL) {
             // The boat is a WorldEntity in the top level; byIndex is briefly null during view
             // transitions (boarding, chunk swaps) — a single NPE here used to stall every
             // position consumer for the rest of the session. Resolution goes through
             // RuneLite's own fromLocalInstance, which stays correct on the open sea
             // (port-tasks' path matching depends on the same call mid-sail).
             WorldEntity worldEntity = client.getTopLevelWorldView().worldEntities().byIndex(worldViewId);
-            if (worldEntity == null) return UNDEFINED;
-            LocalPoint boatLocal = worldEntity.getLocalLocation();
-            if (boatLocal == null) return UNDEFINED;
-            WorldPoint world = WorldPoint.fromLocalInstance(client, boatLocal);
-            return world != null ? packWorldPoint(world.getX(), world.getY(), world.getPlane()) : UNDEFINED;
+            LocalPoint boatLocal = worldEntity == null ? null : worldEntity.getLocalLocation();
+            return boatLocal == null ? UNDEFINED : fromLocalInstance(client, boatLocal);
         }
         return fromLocalInstance(client, localPlayer.getLocalLocation());
     }
@@ -342,30 +316,7 @@ public class WorldPointUtil {
                 plane);
         }
 
-        int[][][] instanceTemplateChunks = worldView.getInstanceTemplateChunks();
-
-        // get position in the scene
-        int sceneX = localPoint.getSceneX();
-        int sceneY = localPoint.getSceneY();
-
-        // get chunk from scene
-        int chunkX = sceneX / CHUNK_SIZE;
-        int chunkY = sceneY / CHUNK_SIZE;
-
-        // get the template chunk for the chunk
-        int templateChunk = instanceTemplateChunks[plane][chunkX][chunkY];
-
-        int rotation = unpackChunkRotation(templateChunk);
-        int templateChunkY = unpackChunkTemplateY(templateChunk);
-        int templateChunkX = unpackChunkTemplateX(templateChunk);
-        int templateChunkPlane = unpackChunkTemplatePlane(templateChunk);
-
-        // calculate world point of the template
-        int x = templateChunkX + (sceneX & (CHUNK_SIZE - 1));
-        int y = templateChunkY + (sceneY & (CHUNK_SIZE - 1));
-
-        // create and rotate point back to 0, to match with template
-        return rotate(x, y, templateChunkPlane, 4 - rotation);
+        return packWorldPoint(WorldPoint.fromLocalInstance(client, localPoint, plane));
     }
 
     /**
@@ -388,47 +339,9 @@ public class WorldPointUtil {
             return worldPoints;
         }
 
-        int baseX = worldView.getBaseX();
-        int baseY = worldView.getBaseY();
-        int worldPointX = unpackWorldX(packedPoint);
-        int worldPointY = unpackWorldY(packedPoint);
-        int worldPointPlane = unpackWorldPlane(packedPoint);
-
-        int[][][] instanceTemplateChunks = worldView.getInstanceTemplateChunks();
-
-        // find instance chunks using the template point. there might be more than one.
-        for (int z = 0; z < instanceTemplateChunks.length; z++) {
-            for (int x = 0; x < instanceTemplateChunks[z].length; ++x) {
-                for (int y = 0; y < instanceTemplateChunks[z][x].length; ++y) {
-                    int chunkData = instanceTemplateChunks[z][x][y];
-                    int rotation = unpackChunkRotation(chunkData);
-                    int templateChunkY = unpackChunkTemplateY(chunkData);
-                    int templateChunkX = unpackChunkTemplateX(chunkData);
-                    int plane = unpackChunkTemplatePlane(chunkData);
-                    if (worldPointX >= templateChunkX && worldPointX < templateChunkX + CHUNK_SIZE
-                        && worldPointY >= templateChunkY && worldPointY < templateChunkY + CHUNK_SIZE && plane == worldPointPlane) {
-                        worldPoints.add(rotate(baseX + x * CHUNK_SIZE + (worldPointX & (CHUNK_SIZE - 1)),
-                            baseY + y * CHUNK_SIZE + (worldPointY & (CHUNK_SIZE - 1)),
-                            z,
-                            rotation));
-                    }
-                }
-            }
-        }
+        for (WorldPoint tile : WorldPoint.toLocalInstance(worldView, unpackWorldPoint(packedPoint)))
+            worldPoints.add(packWorldPoint(tile));
         return worldPoints;
-    }
-
-    private static boolean isInScene(WorldView worldView, int packedPoint) {
-        int x = unpackWorldX(packedPoint);
-        int y = unpackWorldY(packedPoint);
-
-        int baseX = worldView.getBaseX();
-        int baseY = worldView.getBaseY();
-
-        int maxX = baseX + worldView.getSizeX();
-        int maxY = baseY + worldView.getSizeY();
-
-        return x >= baseX && x < maxX && y >= baseY && y < maxY;
     }
 
     /**
@@ -446,10 +359,6 @@ public class WorldPointUtil {
 
         if (worldView.getPlane() != unpackWorldPlane(packedPoint)) return null;
 
-        if (!isInScene(worldView, packedPoint)) return null;
-
-        return new LocalPoint((unpackWorldX(packedPoint) - worldView.getBaseX() << LOCAL_COORD_BITS) + (1 << LOCAL_COORD_BITS - 1),
-            (unpackWorldY(packedPoint) - worldView.getBaseY() << LOCAL_COORD_BITS) + (1 << LOCAL_COORD_BITS - 1),
-            worldView.getId());
+        return LocalPoint.fromWorld(worldView, unpackWorldX(packedPoint), unpackWorldY(packedPoint));
     }
 }

@@ -15,76 +15,50 @@ import net.runelite.api.worldmap.*;
  * render thread both read the live widget; no widget means no projection.
  */
 @RequiredArgsConstructor final class WorldMapProjection {
-    /** The pixel result when the world map is not open. */
-    static final int NONE = Integer.MIN_VALUE;
-
     private final Client client;
+
+    /** One coordinate system for an entire overlay frame, even when the player pans or zooms. */
+    View view() {
+        Widget map = client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER);
+        if (map == null) return null;
+        WorldMap worldMap = client.getWorldMap();
+        return new View(map.getBounds(), worldMap.getWorldMapPosition(), worldMap.getWorldMapZoom());
+    }
 
     /** The world point under a screen pixel, or UNDEFINED when the map is not open. */
     int worldPointAt(int pixelX, int pixelY) {
-        WorldMap worldMap = client.getWorldMap();
-        float zoom = worldMap.getWorldMapZoom();
-        int mapPoint = WorldPointUtil.packWorldPoint(worldMap.getWorldMapPosition().getX(), worldMap.getWorldMapPosition().getY(), 0);
-        int middleX = toGraphicsX(mapPoint);
-        int middleY = toGraphicsY(mapPoint);
-
-        if (pixelX == NONE || pixelY == NONE || middleX == NONE || middleY == NONE) return WorldPointUtil.UNDEFINED;
-
-        int dx = (int) ((pixelX - middleX) / zoom);
-        int dy = (int) ((-(pixelY - middleY)) / zoom);
-
-        return WorldPointUtil.dxdy(mapPoint, dx, dy);
+        View view = view();
+        if (view == null || pixelX == Integer.MIN_VALUE || pixelY == Integer.MIN_VALUE) return WorldPointUtil.UNDEFINED;
+        return WorldPointUtil.dxdy(view.center,
+            (int) ((pixelX - view.pixelX(view.center)) / view.zoom),
+            (int) ((view.pixelY(view.center) - pixelY) / view.zoom));
     }
 
-    /** The screen x of a world point on the map, or NONE when the map is not open. */
-    int toGraphicsX(int packedWorldPoint) {
-        WorldMap worldMap = client.getWorldMap();
+    static final class View {
+        final Rectangle bounds;
+        private final float zoom;
+        private final int center, west, south, halfTile;
 
-        float pixelsPerTile = worldMap.getWorldMapZoom();
-
-        Widget map = client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER);
-        if (map != null) {
-            Rectangle worldMapRect = map.getBounds();
-
-            int widthInTiles = (int) Math.ceil(worldMapRect.getWidth() / pixelsPerTile);
-
-            Point worldMapPosition = worldMap.getWorldMapPosition();
-
-            int xTileOffset = WorldPointUtil.unpackWorldX(packedWorldPoint) + widthInTiles / 2 - worldMapPosition.getX();
-
-            int xGraphDiff = ((int) (xTileOffset * pixelsPerTile));
-            xGraphDiff += (int) (pixelsPerTile - Math.ceil(pixelsPerTile / 2));
-            xGraphDiff += (int) worldMapRect.getX();
-
-            return xGraphDiff;
+        View(Rectangle bounds, Point position, float zoom) {
+            this.bounds = bounds;
+            this.zoom = zoom;
+            center = WorldPointUtil.packWorldPoint(position.getX(), position.getY(), 0);
+            west = position.getX() - (int) Math.ceil(bounds.getWidth() / zoom) / 2;
+            south = position.getY() - (int) Math.ceil(bounds.getHeight() / zoom) / 2 - 1;
+            halfTile = (int) (zoom - Math.ceil(zoom / 2));
         }
-        return NONE;
-    }
 
-    /** The screen y of a world point on the map, or NONE when the map is not open. */
-    int toGraphicsY(int packedWorldPoint) {
-        WorldMap worldMap = client.getWorldMap();
+        int pixelX(int point) { return bounds.x + (int) ((WorldPointUtil.unpackWorldX(point) - west) * zoom) + halfTile; }
 
-        float pixelsPerTile = worldMap.getWorldMapZoom();
-
-        Widget map = client.getWidget(InterfaceID.Worldmap.MAP_CONTAINER);
-        if (map != null) {
-            Rectangle worldMapRect = map.getBounds();
-
-            int heightInTiles = (int) Math.ceil(worldMapRect.getHeight() / pixelsPerTile);
-
-            Point worldMapPosition = worldMap.getWorldMapPosition();
-
-            int yTileMax = worldMapPosition.getY() - heightInTiles / 2;
-            int yTileOffset = (yTileMax - WorldPointUtil.unpackWorldY(packedWorldPoint) - 1) * -1;
-
-            int yGraphDiff = (int) (yTileOffset * pixelsPerTile);
-            yGraphDiff -= (int) (pixelsPerTile - Math.ceil(pixelsPerTile / 2));
-            yGraphDiff = worldMapRect.height - yGraphDiff;
-            yGraphDiff += (int) worldMapRect.getY();
-
-            return yGraphDiff;
+        int pixelY(int point) {
+            return bounds.y + bounds.height - (int) ((WorldPointUtil.unpackWorldY(point) - south) * zoom) + halfTile;
         }
-        return NONE;
+
+        Rectangle tileBounds(int point) {
+            int next = WorldPointUtil.dxdy(point, 1, -1);
+            int x = pixelX(point), y = pixelY(point);
+            int width = pixelX(next) - x, height = pixelY(next) - y;
+            return new Rectangle(x - width / 2, y - height / 2, width, height);
+        }
     }
 }

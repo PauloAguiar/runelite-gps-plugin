@@ -1,7 +1,5 @@
 package gps.pathfinder;
 
-import java.util.*;
-
 /**
  * A binary min-heap of primitive {@code int} node ids ordered by {@link NodeGraph#orderCost} (the
  * accumulated cost, plus the heuristic in A* mode).
@@ -12,48 +10,16 @@ import java.util.*;
  * duplicates with its dequeue-time visited re-check. Single-threaded (worker only), matching the
  * queue it replaces.
  */
-class IntMinHeap {
+final class IntMinHeap extends LongHeap {
     private final NodeGraph graph;
-    private int[] heap;
-    private int size;
 
     IntMinHeap(NodeGraph graph, int initialCapacity) {
+        super(initialCapacity);
         this.graph = graph;
-        this.heap = new int[Math.max(1, initialCapacity)];
-    }
-
-    boolean isEmpty() { return size == 0; }
-
-    /**
-     * @return the minimum-cost element, or {@link NodeGraph#NO_NODE} if empty.
-     */
-    int peek() { return size == 0 ? NodeGraph.NO_NODE : heap[0]; }
-
-    void add(int id) {
-        if (size == heap.length) heap = Arrays.copyOf(heap, heap.length << 1);
-        heap[size] = id;
-        siftUp(size);
-        size++;
     }
 
     /**
-     * @return the removed minimum-cost element, or {@link NodeGraph#NO_NODE} if empty.
-     */
-    int poll() {
-        if (size == 0) return NodeGraph.NO_NODE;
-        int top = heap[0];
-        size--;
-        if (size > 0) {
-            heap[0] = heap[size];
-            siftDown(0);
-        }
-        return top;
-    }
-
-    void clear() { size = 0; }
-
-    /**
-     * Ordering: orderCost (f = g + h) first, then HIGHER g, then node id (creation order).
+     * Order by f, then prefer no bank visit, higher g, and finally creation order.
      * <p>
      * The g tie-break is what keeps a near-exact heuristic from flooding its own plateau: every
      * tile on any optimal corridor shares the same f, so f-only ordering explores that whole
@@ -67,38 +33,17 @@ class IntMinHeap {
      * the FIFO search's (cardinals are generated first), which produces the long straight runs
      * that match the game's own click-walk movement, and makes searches fully deterministic.
      */
-    private boolean less(int a, int b) {
+    @Override protected boolean less(long left, long right) {
+        int a = (int) left, b = (int) right;
         int costA = graph.orderCost(a);
         int costB = graph.orderCost(b);
         if (costA != costB) return costA < costB;
+        boolean bankA = graph.bankVisited(a);
+        if (bankA != graph.bankVisited(b)) return !bankA;
         int gA = graph.cost(a);
         int gB = graph.cost(b);
         if (gA != gB) return gA > gB;
         return a < b;
     }
 
-    private void siftUp(int index) {
-        int id = heap[index];
-        while (index > 0) {
-            int parent = (index - 1) >> 1;
-            if (!less(id, heap[parent])) break;
-            heap[index] = heap[parent];
-            index = parent;
-        }
-        heap[index] = id;
-    }
-
-    private void siftDown(int index) {
-        int id = heap[index];
-        int half = size >> 1;
-        while (index < half) {
-            int child = (index << 1) + 1;
-            int right = child + 1;
-            if (right < size && less(heap[right], heap[child])) child = right;
-            if (!less(heap[child], id)) break;
-            heap[index] = heap[child];
-            index = child;
-        }
-        heap[index] = id;
-    }
 }

@@ -4,9 +4,11 @@ import gps.pathfinder.PathStep;
 import gps.pathfinder.PathfinderConfig;
 import gps.pathfinder.TestPathfinderConfig;
 import gps.transport.BankPickupRequirements;
+import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -24,12 +26,28 @@ import static org.junit.Assert.assertTrue;
 /**
  * The bank pickup names what the rest of the route needs from the bank, and now also says which
  * bank slots hold it, for the bank highlight: the ids of the items actually in the bank, so a
- * Games necklace(7) lights up even though the phrase names the canonical necklace(8).
+ * Games necklace(7) is both named and highlighted when the bank holds that variant.
  */
 public class BankPickupItemIdsTest
 {
 	private static final int CAMULET_LANDING = WorldPointUtil.packWorldPoint(3106, 9315, 2);
 	private static final int BURTHORPE = WorldPointUtil.packWorldPoint(2899, 3553, 0);
+
+	@Test
+	public void bankHighlightsTheShortfallUntilBothRemainingTeleportsAreCovered()
+	{
+		int tablet = 8007;
+		var transport = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_ITEM)
+			.destination(BURTHORPE).itemRequirements(tablet + "=1").isConsumable(true).build();
+		var use = new PathStep(BURTHORPE, true, 4, false, transport);
+		var path = List.of(new PathStep(CAMULET_LANDING, false, 0), use, use, use);
+		var route = new RouteOption(path, List.of(), List.of(), List.of(), 12, 12, true, Set.of(), List.of(), 0);
+		route.setRoundTripPickups(Map.of(tablet, 1)); // Already carried one when the route was planned.
+		Item[] bank = {new Item(tablet, 5)};
+		assertEquals(Set.of(tablet), route.remainingPickups(1, null));
+		assertEquals(Set.of(tablet), route.remainingPickups(1, new RoundTripItems(Map.of(tablet, 1), bank, id -> 0)));
+		assertTrue(route.remainingPickups(1, new RoundTripItems(Map.of(tablet, 2), bank, id -> 0)).isEmpty());
+	}
 
 	@Test
 	public void thePickupListsTheBankSlotsOfEveryItemTheRouteStillNeeds()
@@ -69,11 +87,11 @@ public class BankPickupItemIdsTest
 			(a, b) -> EdgeTransports.forEdge(owned, a, b), banks, path, 0);
 
 		assertEquals("one phrase per item step", 2, pickup.phrases.size());
-		assertEquals("the phrase names the canonical necklace", List.of("1 Item " + ItemID.CAMULET, "1 Item " + ItemID.NECKLACE_OF_MINIGAMES_8),
+		assertEquals("the phrase names the banked necklace", List.of("1 Item " + ItemID.CAMULET, "1 Item " + ItemID.NECKLACE_OF_MINIGAMES_7),
 			pickup.phrases);
 		assertEquals("the slots to light: the Camulet and the necklace the bank actually holds",
 			Set.of(ItemID.CAMULET, ItemID.NECKLACE_OF_MINIGAMES_7), pickup.itemIds);
-		assertFalse("the canonical necklace is a name, not a slot", pickup.itemIds.contains(ItemID.NECKLACE_OF_MINIGAMES_8));
+		assertFalse("the absent necklace is not highlighted", pickup.itemIds.contains(ItemID.NECKLACE_OF_MINIGAMES_8));
 	}
 
 	@Test

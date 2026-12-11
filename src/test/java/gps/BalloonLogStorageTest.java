@@ -1,17 +1,21 @@
 package gps;
 
+import com.google.gson.Gson;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.runelite.api.ChatMessageType;
 import net.runelite.client.config.ConfigManager;
 import org.junit.Test;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -70,43 +74,73 @@ public class BalloonLogStorageTest
 	}
 
 	@Test
-	public void lowTypesWarnsOnlyForUnlockedRoutesBelowTheThreshold()
+	public void arrivalHidesTheReminderWithoutGuessingCountsAndSurvivesRestart()
 	{
-		int[] stored = {0, 5, 0, 2, 0};
-		boolean[] unlocked = {true, true, true, true, false};
-		// normal (0) and willow (0) are unlocked and below 1; oak (5) and yew (2) are covered;
-		// magic (0) is low but the route is locked, so it is noise rather than a warning.
-		assertEquals(java.util.List.of("normal", "willow"),
-			BalloonLogStorage.lowTypes(stored, unlocked, 1));
-		// Threshold 3 pulls yew (2) in; threshold 0 disables warnings entirely.
-		assertEquals(java.util.List.of("normal", "willow", "yew"),
-			BalloonLogStorage.lowTypes(stored, unlocked, 3));
-		assertTrue(BalloonLogStorage.lowTypes(stored, unlocked, 0).isEmpty());
+		ConfigManager profiles = mock(ConfigManager.class);
+		when(profiles.getRSProfileKey()).thenReturn("first");
+		int station = WorldPointUtil.packWorldPoint(2478, 3456, 0);
+		BalloonLogStorage logs = new BalloonLogStorage(profiles, new Gson(), Set.of(station));
+		logs.restore();
+		logs.visit(WorldPointUtil.packWorldPoint(2483, 3458, 1));
+		logs.visit(WorldPointUtil.dxdy(station, 6, 0));
+		assertFalse(logs.visited());
+		logs.visit(WorldPointUtil.packWorldPoint(2483, 3458, 0)); // Grand Tree's east boarding tile.
+		logs.visit(station);
+		assertTrue(logs.visited());
+		assertTrue(logs.items().isEmpty());
+		String unknown = "[-1,-1,-1,-1,-1]";
+		verify(profiles, times(1)).setRSProfileConfiguration("gps", "balloonLogSnapshot", unknown);
+		when(profiles.getRSProfileConfiguration("gps", "balloonLogSnapshot")).thenReturn(unknown);
+		logs = new BalloonLogStorage(profiles, new Gson(), Set.of(station));
+		logs.restore();
+		assertTrue(logs.visited());
+		assertArrayEquals(new int[]{-1, -1, -1, -1, -1}, logs.counts());
 	}
 
-	/** Plan step L34: the chat tracking itself, out of the plugin class. */
 	@Test
-	public void chatLinesUpdateTheCountsOnlyOnTheGameChannelsWithSmartModeOn()
+	public void partialAndFullReportsAreAppliedToTheReportingCharacter()
 	{
-		ShortestPathConfig config = mock(ShortestPathConfig.class);
-		ConfigManager configManager = mock(ConfigManager.class);
-		when(config.balloonSmartMode()).thenReturn(true);
-		String stored = "You put the Willow logs in the crate. You now have 7 stored.";
+		ConfigManager profiles = mock(ConfigManager.class);
+		BalloonLogStorage logs = new BalloonLogStorage(profiles, new Gson(), Set.of());
+		String line = "You put the Willow logs in the crate. You now have 7 stored.";
+		logs.track(ChatMessageType.PUBLICCHAT, line);
+		verifyNoInteractions(profiles);
+		when(profiles.getRSProfileKey()).thenReturn("first");
+		logs.track(ChatMessageType.SPAM, line);
+		assertTrue(logs.visited());
+		assertArrayEquals(new int[]{-1, -1, 7, -1, -1}, logs.counts());
+		assertEquals(Map.of(net.runelite.api.gameval.ItemID.WILLOW_LOGS, 7), logs.items());
+		logs.track(ChatMessageType.MESBOX, "You used the last of your Willow logs.");
+		assertArrayEquals(new int[]{-1, -1, 0, -1, -1}, logs.counts());
+		logs.track(ChatMessageType.GAMEMESSAGE, "This crate currently contains 0 logs, 0 oak logs, 0 willow logs, 0 yew logs and 0 magic logs.");
+		verify(profiles).setRSProfileConfiguration("gps", "balloonLogSnapshot", "[0,0,0,0,0]");
+		assertTrue(logs.items().isEmpty());
 
-		BalloonLogStorage.track(ChatMessageType.PUBLICCHAT, stored, config, configManager, "gps");
-		verifyNoInteractions(configManager);
+		when(profiles.getRSProfileKey()).thenReturn("second");
+		logs.restore();
+		assertFalse(logs.visited());
+		assertArrayEquals(new int[]{-1, -1, -1, -1, -1}, logs.counts());
+	}
 
-		BalloonLogStorage.track(ChatMessageType.SPAM, stored, config, configManager, "gps");
-		verify(configManager).setConfiguration("gps", "balloonStoredWillowLogs", 7);
-		verify(configManager).setConfiguration("gps", "balloonStorageSynced", true);
+	@Test
+	public void legacyBalancesRequireAnUnambiguousCharacterAndOnlyPositiveCountsAreKnown()
+	{
+		ConfigManager profiles = mock(ConfigManager.class);
+		when(profiles.getRSProfileKey()).thenReturn("first");
+		when(profiles.getConfiguration("gps", "balloonStorageSynced", Boolean.class)).thenReturn(true);
+		var first = mock(net.runelite.client.config.RuneScapeProfile.class);
+		when(first.getKey()).thenReturn("first");
+		when(profiles.getRSProfiles()).thenReturn(List.of(first));
+		when(profiles.getConfiguration("gps", "balloonStoredYewLogs", Integer.class)).thenReturn(2);
+		BalloonLogStorage logs = new BalloonLogStorage(profiles, new Gson(), Set.of());
+		logs.restore();
+		assertTrue(logs.visited());
+		assertArrayEquals(new int[]{-1, -1, -1, 2, -1}, logs.counts());
 
-		when(config.balloonStorageSynced()).thenReturn(true);
-		BalloonLogStorage.track(ChatMessageType.MESBOX, "You used the last of your Yew logs.", config, configManager, "gps");
-		verify(configManager).setConfiguration("gps", "balloonStoredYewLogs", 0);
-		verify(configManager, times(1)).setConfiguration("gps", "balloonStorageSynced", true);
-
-		when(config.balloonSmartMode()).thenReturn(false);
-		BalloonLogStorage.track(ChatMessageType.SPAM, stored, config, configManager, "gps");
-		verifyNoMoreInteractions(configManager);
+		when(profiles.getRSProfileKey()).thenReturn("second");
+		when(profiles.getRSProfiles()).thenReturn(List.of(first, mock(net.runelite.client.config.RuneScapeProfile.class)));
+		logs.restore();
+		assertFalse(logs.visited());
+		verify(profiles, times(1)).setRSProfileConfiguration("gps", "balloonLogSnapshot", "[-1,-1,-1,2,-1]");
 	}
 }

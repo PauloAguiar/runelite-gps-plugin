@@ -1,9 +1,12 @@
 package gps;
 
 import java.util.*;
+import java.util.regex.Pattern;
+import java.util.function.ToIntFunction;
+import static gps.transport.parser.TsvParser.resourceIndex;
 
 /**
- * Fuzzy name matching for the destination search. {@link #score} returns 0 for no match and a
+ * Fuzzy name matching for the destination search. {@link #prepare} returns 0 for no match and a
  * positive score otherwise, tiered so tighter matches always outrank looser ones:
  * exact name &gt; name prefix &gt; word prefixes ("var pal" finds "Varrock Palace") &gt;
  * substring &gt; subsequence (query letters appear in order with gaps — typo-tolerant
@@ -20,44 +23,46 @@ final class SearchMatcher {
     // Subsequence matching needs a few characters to say anything — 1-2 letters match everything.
     private static final int MIN_SUBSEQUENCE_QUERY = 3;
 
-    static int score(String name, String query) {
+    private static final Pattern WORD_BOUNDARY = Pattern.compile("[^a-z0-9]+");
+    private static final Map<String, String> ALIASES = resourceIndex("/search-aliases.tsv", row -> row[1]);
+
+    /** Prepare the query once per keystroke, including multi-word aliases such as GE. */
+    static ToIntFunction<String> prepare(String query) {
         String literal = query.toLowerCase(Locale.ROOT).trim();
-        String expanded = SearchAliases.expand(query);
-        int direct = scoreLiteral(name, literal);
-        return expanded.equals(literal) ? direct : Math.max(direct, scoreLiteral(name, expanded));
+        String[] tokens = literal.split("\\s+");
+        SearchMatcher direct = new SearchMatcher(literal);
+        if (Collections.disjoint(Arrays.asList(tokens), ALIASES.keySet())) return direct::scoreName;
+        for (int i = 0; i < tokens.length; i++) tokens[i] = ALIASES.getOrDefault(tokens[i], tokens[i]);
+        SearchMatcher alias = new SearchMatcher(String.join(" ", tokens));
+        return name -> Math.max(direct.scoreName(name), alias.scoreName(name));
     }
 
-    private static int scoreLiteral(String name, String query) {
-        String n = name.toLowerCase(Locale.ROOT);
-        String q = query;
-        if (q.isEmpty()) return 0;
-        int lengthPenalty = Math.min(n.length(), MAX_LENGTH_PENALTY);
-        if (n.equals(q)) return TIER_EXACT;
-        if (n.startsWith(q)) return TIER_PREFIX - lengthPenalty;
-        if (wordPrefixes(n, q)) return TIER_WORD_PREFIX - lengthPenalty;
-        if (n.contains(q)) return TIER_SUBSTRING - lengthPenalty;
-        String letters = q.replaceAll("\\s+", "");
-        if (letters.length() >= MIN_SUBSEQUENCE_QUERY && isSubsequence(n, letters))
-            return TIER_SUBSEQUENCE - lengthPenalty;
-        return 0;
+    static int score(String name, String query) { return prepare(query).applyAsInt(name); }
+
+    private final String query;
+    private final String[] tokens;
+    private final String letters;
+
+    private SearchMatcher(String query) {
+        this.query = query;
+        tokens = query.split("\\s+");
+        letters = String.join("", tokens);
     }
 
-    /** Every whitespace-separated query token prefixes a distinct name word, in order. */
-    private static boolean wordPrefixes(String name, String query) {
-        String[] tokens = query.split("\\s+");
-        String[] words = name.split("[^a-z0-9]+");
-        int w = 0;
-        for (var token : tokens) {
-            boolean matched = false;
-            while (w < words.length) {
-                if (words[w++].startsWith(token)) {
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) return false;
+    private int scoreName(String name) {
+        if (query.isEmpty()) return 0;
+        String normalized = name.toLowerCase(Locale.ROOT);
+        int penalty = Math.min(normalized.length(), MAX_LENGTH_PENALTY);
+        if (normalized.equals(query)) return TIER_EXACT;
+        if (normalized.startsWith(query)) return TIER_PREFIX - penalty;
+        int matched = 0;
+        for (String word : WORD_BOUNDARY.split(normalized)) {
+            if (word.startsWith(tokens[matched])) matched++;
+            if (matched == tokens.length) return TIER_WORD_PREFIX - penalty;
         }
-        return true;
+        if (normalized.contains(query)) return TIER_SUBSTRING - penalty;
+        return letters.length() >= MIN_SUBSEQUENCE_QUERY && isSubsequence(normalized, letters)
+            ? TIER_SUBSEQUENCE - penalty : 0;
     }
 
     /** The query's letters appear in the name in order, gaps allowed. */

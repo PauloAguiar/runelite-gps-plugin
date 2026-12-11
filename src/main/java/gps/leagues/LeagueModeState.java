@@ -27,7 +27,7 @@ import net.runelite.api.*;
  * The unlock set is rebuilt from the {@code LEAGUE_AREA_SELECTION_*} varbit
  * slots ({@link #AREA_SELECTION_VARBITS}). Each slot stores a numeric area
  * id matching the wiki's enumeration (mapping defined in
- * {@link #AREA_VARBIT_TO_REGION}):
+ * {@link LeagueRegion#fromSelection(int)}):
  * </p>
  * <ul>
  *   <li>Slot 0 ({@code 10662}) — pre-set to Varlamore on a seasonal world.</li>
@@ -62,20 +62,7 @@ public class LeagueModeState {
      * and error (id 1 = Misthalin is included for completeness even though
      * it is never selectable).
      */
-    private static final Map<Integer, LeagueRegion> AREA_VARBIT_TO_REGION;
 
-    static {
-        AREA_VARBIT_TO_REGION = Map.ofEntries(Map.entry(1, LeagueRegion.MISTHALIN), Map.entry(2, LeagueRegion.KARAMJA),
-            Map.entry(3, LeagueRegion.ASGARNIA),
-            Map.entry(4, LeagueRegion.KANDARIN),
-            Map.entry(5, LeagueRegion.MORYTANIA),
-            Map.entry(6, LeagueRegion.DESERT),
-            Map.entry(7, LeagueRegion.TIRANNWN),
-            Map.entry(8, LeagueRegion.FREMENNIK),
-            Map.entry(11, LeagueRegion.WILDERNESS),
-            Map.entry(20, LeagueRegion.KOUREND),
-            Map.entry(21, LeagueRegion.VARLAMORE));
-    }
 
     @Getter private boolean seasonal;
 
@@ -93,17 +80,14 @@ public class LeagueModeState {
      * </p>
      */
     public void refresh(Client client) {
-        if (client == null) {
-            seasonal = false;
-            unlockedRegions = EnumSet.noneOf(LeagueRegion.class);
-            return;
-        }
-        EnumSet<WorldType> worldTypes = client.getWorldType();
+        EnumSet<WorldType> worldTypes = client == null ? null : client.getWorldType();
         seasonal = worldTypes != null && worldTypes.contains(WorldType.SEASONAL);
-
         EnumSet<LeagueRegion> next = EnumSet.noneOf(LeagueRegion.class);
         if (seasonal) {
-            for (int varbitId : AREA_SELECTION_VARBITS) addRegionFromSlot(client, varbitId, next);
+            for (int varbitId : AREA_SELECTION_VARBITS) {
+                LeagueRegion region = LeagueRegion.fromSelection(client.getVarbitValue(varbitId));
+                if (region != null) next.add(region);
+            }
         }
         unlockedRegions = next;
     }
@@ -113,11 +97,8 @@ public class LeagueModeState {
      * seasonal mode every region is considered unlocked.
      */
     public boolean isUnlocked(LeagueRegion region) {
-        if (region == null) return true;
-        if (region.isAlwaysUnlocked()) return true;
-        if (!seasonal) return true;
-        if (region.isAlwaysBlocked()) return false;
-        return unlockedRegions.contains(region);
+        if (!seasonal || region == null || region.isAlwaysUnlocked()) return true;
+        return !region.isAlwaysBlocked() && unlockedRegions.contains(region);
     }
 
     /**
@@ -126,8 +107,7 @@ public class LeagueModeState {
      * worlds so normal pathfinding is unaffected.
      */
     public boolean isInBlockedRegion(int packedPoint) {
-        if (!seasonal) return false;
-        return LeagueRegionChecker.getRegion(packedPoint).isAlwaysBlocked();
+        return seasonal && LeagueRegionChecker.getRegion(packedPoint).isAlwaysBlocked();
     }
 
     /**
@@ -137,12 +117,5 @@ public class LeagueModeState {
     public void setForTest(boolean seasonal, Set<LeagueRegion> unlocked) {
         this.seasonal = seasonal;
         this.unlockedRegions = unlocked == null ? EnumSet.noneOf(LeagueRegion.class) : EnumSet.copyOf(unlocked);
-    }
-
-    private static void addRegionFromSlot(Client client, int varbitId, Set<LeagueRegion> out) {
-        int value = client.getVarbitValue(varbitId);
-        if (value <= 0) return;
-        LeagueRegion region = AREA_VARBIT_TO_REGION.get(value);
-        if (region != null) out.add(region);
     }
 }

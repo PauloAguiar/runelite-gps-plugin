@@ -6,6 +6,9 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 import gps.WorldPointUtil;
+import gps.transport.Transport;
+import gps.transport.TransportType;
+import net.runelite.api.gameval.VarPlayerID;
 
 /**
  * Pins down the cost formulas and flag bookkeeping of the structure-of-arrays node store so a
@@ -14,6 +17,39 @@ import gps.WorldPointUtil;
  */
 public class NodeGraphTest
 {
+	@Test
+	public void walkOnlySearchCanGoAroundAnExpensiveDoor()
+	{
+		int start = WorldPointUtil.packWorldPoint(2549, 3274, 0);
+		int end = WorldPointUtil.packWorldPoint(2550, 3273, 0);
+		var config = new TestPathfinderConfig(org.mockito.Mockito.mock(net.runelite.api.Client.class), new gps.ShortestPathConfig() { });
+		var search = new Pathfinder(config, start, java.util.Set.of(end));
+		search.run();
+		assertEquals("Two steps around the door beat one diagonal step through it", 2, search.getResult().getTotalCost());
+	}
+
+	@Test
+	public void bankingDoorsWalkingAndTransportPreferencesUseOneElapsedClock()
+	{
+		int a = WorldPointUtil.packWorldPoint(3200, 3200, 0);
+		int b = WorldPointUtil.packWorldPoint(3201, 3200, 0);
+		var graph = new NodeGraph(16);
+		graph.unitsPerTile = 2;
+		int start = graph.createStart(a);
+		int doorDelay = CostUnits.fromTicks(gps.ClosedDoors.COST_TICKS);
+		int door = graph.createTile(b, start, false, doorDelay);
+		int bank = graph.createTile(b, door, true, -40);
+		var row = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_ITEM)
+			.destination(a).duration(5).build();
+		int teleport = graph.createTransport(row, bank, -100, true, null, 8);
+		var steps = graph.getPathSteps(teleport);
+		assertEquals(2 + doorDelay, steps.get(1).getElapsedUnits());
+		assertEquals(15, steps.get(2).getElapsedUnits());
+		assertEquals("house approach plus actual transport", 18, steps.get(3).getElapsedUnits());
+		assertEquals("preferences can waive the transport and bank score; walking remains physical",
+			2 + doorDelay + 8, graph.cost(teleport));
+	}
+
 	@Test
 	public void startNodeHasZeroCostAndNoPrevious()
 	{
@@ -156,6 +192,29 @@ public class NodeGraphTest
 
 		assertEquals(c, graph.getClosestTilePosition(teleportDest));
 		assertEquals(b, graph.getClosestTilePosition(abstractNode));
+	}
+
+	@Test
+	public void traceCarriesTheTransportAndItsWaitAcrossAPageBoundary()
+	{
+		int origin = WorldPointUtil.packWorldPoint(3200, 3200, 0);
+		int destination = WorldPointUtil.packWorldPoint(3250, 3250, 0);
+		var row = new Transport.TransportBuilder()
+			.type(TransportType.TELEPORTATION_MINIGAME)
+			.destination(destination).varPlayers(VarPlayerID.SLUG2_REGIONUID + "@20").duration(23).build();
+		NodeGraph graph = new NodeGraph(1, null, TravelCooldowns.EMPTY);
+		int start = graph.createStart(origin);
+		// Fill the first page with siblings; only the last one belongs to our path.
+		while (graph.size() < NodeGraph.PAGE_SIZE - 1) graph.createTile(origin, start, false, 0);
+		int first = graph.createTransport(row, start, 0, false, TravelCooldowns.timer(row));
+		int second = graph.createTransport(row, first, 0, true, TravelCooldowns.timer(row));
+		var steps = graph.getPathSteps(second);
+		assertEquals(3, steps.size());
+		assertEquals(row, steps.get(1).getTransport());
+		assertEquals(0, steps.get(1).getWaitTicks());
+		assertEquals(row, steps.get(2).getTransport());
+		assertEquals(2000, steps.get(2).getWaitTicks());
+		assertEquals(destination, graph.getClosestTilePosition(second));
 	}
 
 	@Test

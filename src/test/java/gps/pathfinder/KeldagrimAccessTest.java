@@ -1,12 +1,13 @@
 package gps.pathfinder;
 
+import gps.RoundTripItems;
 import gps.ShortestPathConfig;
 import gps.WorldPointUtil;
 import gps.transport.Transport;
 import gps.transport.TransportType;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -40,7 +41,7 @@ public class KeldagrimAccessTest
 	}
 
 	@Test
-	public void bothCartsAndBlastFurnaceOpenAfterVeldaban()
+	public void cartsOpenAfterVeldabanAndGroupingTeleportOnFirstVisit()
 	{
 		setStage(0);
 		assertAccess(false);
@@ -79,8 +80,11 @@ public class KeldagrimAccessTest
 		assertFalse(cartTo(carts, ice).isPresent());
 		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.DWARF_MINECART_TICKET_ICE_KELDA, 1)});
 		config.refresh();
-		assertTrue("the ticket rides to Keldagrim", cartTo(ice, STATION).isPresent());
-		assertFalse("but not the other way", cartTo(carts, ice).isPresent());
+		Transport ticket = cartTo(ice, STATION).get();
+		assertFalse(cartTo(carts, ice).isPresent());
+		RoundTripItems supplies = config.playerSupplies(null);
+		assertTrue(supplies.debit(ticket, false));
+		assertFalse(supplies.debit(ticket, false));
 	}
 
 	@Test
@@ -95,7 +99,36 @@ public class KeldagrimAccessTest
 	}
 
 	@Test
-	public void buyingATicketTakesLongerThanBoardingWithOne()
+	public void twoDiscountTicketsCost150AndPreserveTheRing()
+	{
+		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
+		int carts = WorldPointUtil.packWorldPoint(2923, 10176, 0);
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(ItemID.COINS, 150), new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1)});
+		setStage(10);
+		Transport toIce = discountCart(carts, ice);
+		Transport toKeldagrim = discountCart(ice, STATION);
+		RoundTripItems supplies = config.playerSupplies(null);
+		assertTrue(supplies.debit(toIce, false));
+		assertTrue(supplies.debit(toKeldagrim, false));
+		assertFalse(supplies.debit(toIce, false));
+	}
+
+	@Test
+	public void aCoinFareDoesNotMakeOtherConsumablesReusable()
+	{
+		Transport spell = new Transport.TransportBuilder().type(TransportType.TELEPORTATION_SPELL)
+			.destination(EXCHANGE).itemRequirements("COINS=5&LAW_RUNE=1").build();
+		RoundTripItems supplies = new RoundTripItems(Map.of(ItemID.COINS, 10, ItemID.LAWRUNE, 1), null, id -> 0);
+		assertTrue(supplies.available(spell, false));
+		assertTrue(supplies.debit(spell, false));
+		assertFalse(supplies.available(spell, false));
+		assertFalse(supplies.debit(spell, false));
+	}
+
+	@Test
+	public void boardingWithAnOwnedTicketBeatsBuyingOne()
 	{
 		int ice = WorldPointUtil.packWorldPoint(2995, 9835, 0);
 		ItemContainer inventory = mock(ItemContainer.class);
@@ -109,13 +142,25 @@ public class KeldagrimAccessTest
 		for (Transport row : choices)
 		{
 			if (row.isType(TransportType.MINECART) && row.getDestination() == STATION)
-			{
 				assertEquals(row.getDisplayInfo(), row.isConsumable() ? 21 : 23, row.getDuration());
-			}
 		}
+		Pathfinder search = new Pathfinder(config, ice, Set.of(STATION));
+		search.run();
+		Transport boarded = search.getPath().stream().map(PathStep::getTransport)
+			.filter(row -> row != null && row.isType(TransportType.MINECART))
+			.findFirst().orElseThrow(AssertionError::new);
+		assertTrue(boarded.hasDisplayInfo("Keldagrim (with ticket)"));
+		assertEquals(0, config.effectiveCoinFare(boarded));
 	}
 
-	private Optional<Transport> cartTo(int start, int landing)
+	private Transport discountCart(int start, int landing)
+	{
+		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
+			.filter(row -> row.isType(TransportType.MINECART) && row.getDestination() == landing && config.effectiveCoinFare(row) == 75)
+			.findFirst().orElseThrow(AssertionError::new);
+	}
+
+	private java.util.Optional<Transport> cartTo(int start, int landing)
 	{
 		return Arrays.stream(config.getTransportsPacked(false).getOrDefault(start, TransportAvailability.EMPTY_TRANSPORTS))
 			.filter(row -> row.isType(TransportType.MINECART) && row.getDestination() == landing).findFirst();
@@ -137,7 +182,7 @@ public class KeldagrimAccessTest
 			assertEquals("Cart at " + Arrays.toString(point), expected, Arrays.stream(choices)
 				.anyMatch(edge -> edge.isType(TransportType.MINECART) && edge.getDestination() == landing));
 		}
-		assertEquals("Blast Furnace grouping teleport", expected, Arrays.stream(config.getUsableTeleports(false))
+		assertEquals("Blast Furnace grouping teleport unlocks on first visiting Keldagrim", client.getVarbitValue(571) >= 5, Arrays.stream(config.getUsableTeleports(false))
 			.anyMatch(edge -> edge.hasDisplayInfo("Blast Furnace Minigame Teleport")));
 	}
 
@@ -146,9 +191,10 @@ public class KeldagrimAccessTest
 		Pathfinder search = new Pathfinder(config, start, Set.of(landing));
 		search.run();
 		List<PathStep> path = search.getPath();
-		assertEquals(landing, path.get(path.size() - 1).getPackedPosition());
-		// One hop from the start straight to the landing: only the cart joins the two.
-		assertEquals("the cart, not a detour", 2, path.size());
 		assertEquals(start, path.get(0).getPackedPosition());
+		assertEquals(landing, path.get(path.size() - 1).getPackedPosition());
+		assertEquals("Only the cart changes location", 2L, path.stream().map(PathStep::getPackedPosition).distinct().count());
+		assertTrue(path.stream().anyMatch(step -> step.getTransport() != null
+			&& step.getTransport().isType(TransportType.MINECART) && step.getPackedPosition() == landing));
 	}
 }

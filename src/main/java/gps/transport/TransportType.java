@@ -3,99 +3,57 @@ package gps.transport;
 import java.util.function.*;
 
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import net.runelite.api.*;
 import gps.*;
 
-@Getter public enum TransportType {
-    TRANSPORT("/transports/transports.tsv", null, null, "costTransports", ShortestPathConfig::costTransports),
-    AGILITY_SHORTCUT("/transports/agility_shortcuts.tsv", "useAgilityShortcuts", null, "costAgilityShortcuts", ShortestPathConfig::costAgilityShortcuts) {
-            @Override public TransportType refine(int[] skillLevels) {
-                if (skillLevels[Skill.RANGED.ordinal()] > 1 || skillLevels[Skill.STRENGTH.ordinal()] > 1)
-                    return GRAPPLE_SHORTCUT;
-                return this;
-            }
-        },
-    GRAPPLE_SHORTCUT(null, "useGrappleShortcuts", null, "costGrappleShortcuts", ShortestPathConfig::costGrappleShortcuts),
-    BOAT("/transports/boats.tsv", "useBoats", null, "costBoats", ShortestPathConfig::costBoats),
-    CANOE("/transports/canoes.tsv", "useCanoes", null, "costCanoes", ShortestPathConfig::costCanoes),
-    CHARTER_SHIP("/transports/charter_ships.tsv", "useCharterShips", null, "costCharterShips", ShortestPathConfig::costCharterShips),
-    SHIP("/transports/ships.tsv", "useShips", null, "costShips", ShortestPathConfig::costShips),
-    SAILING("/transports/sailing.tsv", "useSailing", ShortestPathConfig::useSailing, "costSailing", ShortestPathConfig::costSailing),
-    FAIRY_RING("/transports/fairy_rings.tsv", "useFairyRings", null, "costFairyRings", ShortestPathConfig::costFairyRings, 6),
-    GNOME_GLIDER("/transports/gnome_gliders.tsv", "useGnomeGliders", null, "costGnomeGliders", ShortestPathConfig::costGnomeGliders, 6),
-    HOT_AIR_BALLOON("/transports/hot_air_balloons.tsv", "useHotAirBalloons", ShortestPathConfig::useHotAirBalloons, "costHotAirBalloons", ShortestPathConfig::costHotAirBalloons, 7),
-    MAGIC_CARPET("/transports/magic_carpets.tsv", "useMagicCarpets", null, "costMagicCarpets", ShortestPathConfig::costMagicCarpets),
-    MAGIC_MUSHTREE("/transports/magic_mushtrees.tsv", "useMagicMushtrees", null, "costMagicMushtrees", ShortestPathConfig::costMagicMushtrees, 5),
-    MINECART("/transports/minecarts.tsv", "useMinecarts", null, "costMinecarts", ShortestPathConfig::costMinecarts),
-    MOUNTAIN_GUIDE("/transports/mountain_guides.tsv", "useMountainGuides", null, "costMountainGuides", ShortestPathConfig::costMountainGuides),
-    QUETZAL("/transports/quetzals.tsv", "useQuetzals", null, "costQuetzals", ShortestPathConfig::costQuetzals, 5) {
-            @Override public TransportType sharesDestinationsWith() {
-                return QUETZAL_WHISTLE;
-            }
-        },
-    QUETZAL_WHISTLE("/transports/quetzal_whistle.tsv", "useQuetzals", null, "costQuetzalWhistle", ShortestPathConfig::costQuetzals) {
-            @Override public boolean isTeleport() {
-                return true;
-            }
-
-            @Override public TransportType sharesDestinationsWith() {
-                return QUETZAL;
-            }
-
-            @Override public Function<ShortestPathConfig, Integer> differentialCostFunction() {
-                return ShortestPathConfig::costQuetzalWhistle;
-            }
-        },
-    SEASONAL_TRANSPORTS("/transports/seasonal_transports.tsv", "useSeasonalTransports", ShortestPathConfig::useSeasonalTransports, "costSeasonalTransports", ShortestPathConfig::costSeasonalTransports),
-    SPIRIT_TREE("/transports/spirit_trees.tsv", "useSpiritTrees", ShortestPathConfig::useSpiritTrees, "costSpiritTrees", ShortestPathConfig::costSpiritTrees, 5),
-    TELEPORTATION_BOX("/transports/teleportation_boxes.tsv", null, null, "costTeleportationBoxes", ShortestPathConfig::costTeleportationBoxes),
-    TELEPORTATION_ITEM("/transports/teleportation_items.tsv", null, null, "costNonConsumableTeleportationItems", ShortestPathConfig::costNonConsumableTeleportationItems) {
-            @Override public boolean isTeleport() {
-                return true;
-            }
-        },
-    TELEPORTATION_LEVER("/transports/teleportation_levers.tsv", "useTeleportationLevers", null, "costTeleportationLevers", ShortestPathConfig::costTeleportationLevers),
-    TELEPORTATION_MINIGAME("/transports/teleportation_minigames.tsv", "useTeleportationMinigames", null, "costTeleportationMinigames", ShortestPathConfig::costTeleportationMinigames) {
-            @Override public boolean isTeleport() {
-                return true;
-            }
-        },
-    TELEPORTATION_PORTAL("/transports/teleportation_portals.tsv", "useTeleportationPortals", null, "costTeleportationPortals", ShortestPathConfig::costTeleportationPortals),
-    TELEPORTATION_PORTAL_POH("/transports/teleportation_portals_poh.tsv", "useTeleportationPortalsPoh", ShortestPathConfig::useTeleportationPortalsPoh, null, null),
-    TELEPORTATION_SPELL("/transports/teleportation_spells.tsv", "useTeleportationSpells", null, "costTeleportationSpells", ShortestPathConfig::costTeleportationSpells) {
-            @Override public boolean isTeleport() {
-                return true;
-            }
-        },
-    WILDERNESS_OBELISK("/transports/wilderness_obelisks.tsv", "useWildernessObelisks", null, "costWildernessObelisks", ShortestPathConfig::costWildernessObelisks),
+@Getter @RequiredArgsConstructor public enum TransportType {
+    TRANSPORT(ShortestPathConfig::costTransports),
+    AGILITY_SHORTCUT(ShortestPathConfig::costAgilityShortcuts),
+    GRAPPLE_SHORTCUT(ShortestPathConfig::costGrappleShortcuts),
+    BOAT(ShortestPathConfig::costBoats),
+    CANOE(ShortestPathConfig::costCanoes),
+    CHARTER_SHIP(ShortestPathConfig::costCharterShips),
+    SHIP(ShortestPathConfig::costShips),
+    SAILING(ShortestPathConfig::useSailing, ShortestPathConfig::costSailing),
+    FAIRY_RING(ShortestPathConfig::costFairyRings),
+    EAGLE(ShortestPathConfig::costTransports),
+    GNOME_GLIDER(ShortestPathConfig::costGnomeGliders),
+    HOT_AIR_BALLOON(ShortestPathConfig::useHotAirBalloons, ShortestPathConfig::costHotAirBalloons),
+    MAGIC_CARPET(ShortestPathConfig::costMagicCarpets),
+    MAGIC_MUSHTREE(ShortestPathConfig::costMagicMushtrees),
+    MINECART(ShortestPathConfig::costMinecarts),
+    MOUNTAIN_GUIDE(ShortestPathConfig::costMountainGuides),
+    QUETZAL(ShortestPathConfig::costQuetzals),
+    QUETZAL_WHISTLE(ShortestPathConfig::costQuetzals),
+    SEASONAL_TRANSPORTS(ShortestPathConfig::useSeasonalTransports, ShortestPathConfig::costSeasonalTransports),
+    SPIRIT_TREE(ShortestPathConfig::useSpiritTrees, ShortestPathConfig::costSpiritTrees),
+    TELEPORTATION_BOX(ShortestPathConfig::costTeleportationBoxes),
+    TELEPORTATION_ITEM(ShortestPathConfig::costNonConsumableTeleportationItems),
+    TELEPORTATION_LEVER(ShortestPathConfig::costTeleportationLevers),
+    TELEPORTATION_MINIGAME(ShortestPathConfig::costTeleportationMinigames),
+    TELEPORTATION_PORTAL(ShortestPathConfig::costTeleportationPortals),
+    TELEPORTATION_PORTAL_POH(ShortestPathConfig::useTeleportationPortalsPoh, null),
+    TELEPORTATION_SPELL(ShortestPathConfig::costTeleportationSpells),
+    WILDERNESS_OBELISK(ShortestPathConfig::costWildernessObelisks),
     ;
 
-    private final String resourcePath;
-    private final String enabledKey;
     private final Function<ShortestPathConfig, Boolean> enabledGetter;
-    private final String costKey;
     private final Function<ShortestPathConfig, Integer> costGetter;
-    private final Integer radiusThreshold;
 
-    TransportType(String resourcePath, String enabledKey, Function<ShortestPathConfig, Boolean> enabledGetter, String costKey,
-        Function<ShortestPathConfig, Integer> costGetter) {
-        this(resourcePath, enabledKey, enabledGetter, costKey, costGetter, null);
-    }
+    TransportType(Function<ShortestPathConfig, Integer> costGetter) { this(null, costGetter); }
 
-    TransportType(String resourcePath, String enabledKey, Function<ShortestPathConfig, Boolean> enabledGetter, String costKey,
-        Function<ShortestPathConfig, Integer> costGetter,
-        Integer radiusThreshold) {
-        this.resourcePath = resourcePath;
-        this.enabledKey = enabledKey;
-        this.enabledGetter = enabledGetter;
-        this.costKey = costKey;
-        this.costGetter = costGetter;
-        this.radiusThreshold = radiusThreshold;
-    }
+    public String getResourcePath() { return TransportTypePresentation.row(this).resourcePath; }
 
-    public boolean hasResourcePath() { return resourcePath != null; }
+    public String getEnabledKey() { return TransportTypePresentation.row(this).enabledKey; }
 
-    public boolean hasRadiusThreshold() { return radiusThreshold != null; }
+    public String getCostKey() { return TransportTypePresentation.row(this).costKey; }
+
+    public Integer getRadiusThreshold() { return TransportTypePresentation.row(this).radius; }
+
+    public boolean hasResourcePath() { return getResourcePath() != null; }
+
+    public boolean hasRadiusThreshold() { return getRadiusThreshold() != null; }
 
     public boolean hasEnabledGetter() { return enabledGetter != null; }
 
@@ -107,13 +65,18 @@ import gps.*;
      * and not teleports because they have a pre-defined origin and no
      * wilderness level limit.
      */
-    public boolean isTeleport() { return false; }
+    public boolean isTeleport() {
+        return this == QUETZAL_WHISTLE || this == TELEPORTATION_ITEM || this == TELEPORTATION_MINIGAME || this == TELEPORTATION_SPELL;
+    }
 
     /**
      * Stores which transport type this transport shares destinations with, if any.
      * Used for delayed visit pathfinding so both types can compete in the priority queue.
      */
-    public TransportType sharesDestinationsWith() { return null; }
+    public TransportType sharesDestinationsWith() {
+        if (this == QUETZAL) return QUETZAL_WHISTLE;
+        return this == QUETZAL_WHISTLE ? QUETZAL : null;
+    }
 
     /**
      * Additional cost applied on top of the base cost when this transport type
@@ -121,10 +84,16 @@ import gps.*;
      * (e.g. how many extra tiles the whistle must save over a landing site
      * to justify using a charge).
      */
-    public Function<ShortestPathConfig, Integer> differentialCostFunction() { return null; }
+    public Function<ShortestPathConfig, Integer> differentialCostFunction() {
+        return this == QUETZAL_WHISTLE ? ShortestPathConfig::costQuetzalWhistle : null;
+    }
 
     /**
      * Refines the TransportType based on the required skill levels.
      */
-    public TransportType refine(int[] skillLevels) { return this; }
+    public TransportType refine(int[] skillLevels) {
+        if (this == AGILITY_SHORTCUT && (skillLevels[Skill.RANGED.ordinal()] > 1 || skillLevels[Skill.STRENGTH.ordinal()] > 1))
+            return GRAPPLE_SHORTCUT;
+        return this;
+    }
 }

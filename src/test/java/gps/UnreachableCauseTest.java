@@ -81,12 +81,20 @@ public class UnreachableCauseTest
 			assertEquals("reachable with everything, not with an empty inventory",
 				AlternativeRoutesService.UnreachableCause.MISSING_UNLOCKS, service.lastUnreachableCause());
 
+			List<RouteOption> planningOnly = generate(service, MOS_LE_HARMLESS, AlternativeRoutesMode.ALL_EVERYTHING);
+			assertTrue("the hypothetical charter can reach the island", planningOnly.stream().anyMatch(RouteOption::isReached));
+			assertTrue("no usable route with an empty inventory", planningOnly.stream().noneMatch(RouteOption::isUsableNow));
+
 			generate(service, RAFT_DECK, AlternativeRoutesMode.OWNED_INVENTORY);
 			assertEquals("sealed everywhere", AlternativeRoutesService.UnreachableCause.NO_KNOWN_ROUTE, service.lastUnreachableCause());
 
 			generate(service, RAFT_DECK, AlternativeRoutesMode.ALL_EVERYTHING);
 			assertEquals("the all mode already includes everything: no probe needed",
 				AlternativeRoutesService.UnreachableCause.NO_KNOWN_ROUTE, service.lastUnreachableCause());
+			when(config.calculationCutoff()).thenReturn(0);
+			generate(service, RAFT_DECK, AlternativeRoutesMode.OWNED_INVENTORY);
+			assertEquals("a bounded search did not establish that the tile is sealed",
+				AlternativeRoutesService.UnreachableCause.SEARCH_LIMIT, service.lastUnreachableCause());
 		}
 		finally
 		{
@@ -94,11 +102,11 @@ public class UnreachableCauseTest
 		}
 	}
 
-	private static void generate(AlternativeRoutesService service, int target, AlternativeRoutesMode mode) throws Exception
+	private static List<RouteOption> generate(AlternativeRoutesService service, int target, AlternativeRoutesMode mode) throws Exception
 	{
 		CountDownLatch latch = new CountDownLatch(1);
 		AtomicReference<List<RouteOption>> out = new AtomicReference<>();
-		service.generate(LUMBRIDGE, Set.of(target), Set.of(), mode, 10, 3, false,
+		service.generate(LUMBRIDGE, Set.of(target), Set.of(), mode, 10, 3, WorldPointUtil.UNDEFINED, 0,
 			(routes, catalog, unavailable, done) ->
 			{
 				if (done)
@@ -109,5 +117,6 @@ public class UnreachableCauseTest
 			});
 		assertTrue("generation must finish", latch.await(180, TimeUnit.SECONDS));
 		assertTrue("routes expected", out.get() != null && !out.get().isEmpty());
+		return out.get();
 	}
 }

@@ -33,19 +33,18 @@ package gps.leagues;
  * </p>
  */
 public enum LeagueRegion {
-    VARLAMORE,
-    KARAMJA,
-    ASGARNIA,
-    KANDARIN,
-    FREMENNIK,
-    KOUREND,
-    WILDERNESS,
-    MORYTANIA,
-    DESERT,
-    TIRANNWN,
-    MISTHALIN,
-    NEUTRAL;
+    VARLAMORE(21), KARAMJA(2), ASGARNIA(3), KANDARIN(4), FREMENNIK(8), KOUREND(20),
+    WILDERNESS(11), MORYTANIA(5), DESERT(6), TIRANNWN(7), MISTHALIN(1), NEUTRAL(-1);
 
+    private final int selection;
+
+    LeagueRegion(int selection) { this.selection = selection; }
+
+    static LeagueRegion fromSelection(int selection) {
+        if (selection > 0)
+            for (LeagueRegion region : values()) if (region.selection == selection) return region;
+        return null;
+    }
     /**
      * Whether this region is reachable regardless of which area unlocks the
      * player has chosen. Only Varlamore (the starting region) and the

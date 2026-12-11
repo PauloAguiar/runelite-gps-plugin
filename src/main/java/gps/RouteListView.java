@@ -1,44 +1,25 @@
 package gps;
 
-import gps.pathfinder.*;
-import gps.transport.*;
 import java.awt.*;
-import java.awt.*;
-import java.awt.event.*;
 import java.util.List;
 import java.util.*;
 import java.util.function.*;
 import javax.swing.*;
-import javax.swing.border.*;
-import net.runelite.client.ui.*;
 
-import static gps.PanelWidgets.CONTROL_SIZE;
-import static gps.PanelWidgets.SAIL_DOT_COLOUR;
-import static gps.PanelWidgets.WALK_DOT_COLOUR;
-import static gps.PanelWidgets.addClickRecursively;
-import static gps.PanelWidgets.control;
-import static gps.PanelWidgets.dot;
-import static gps.PanelWidgets.escapeHtml;
-import static gps.PanelWidgets.joinLabels;
-import static gps.PanelWidgets.methodDot;
-import static gps.PanelWidgets.methodTooltip;
-import static gps.PanelWidgets.methodTooltipBody;
-import static gps.PanelWidgets.noteRow;
-import static gps.PanelWidgets.priorityHoverIcon;
-import static gps.PanelWidgets.priorityRestIcon;
-import static gps.PanelWidgets.statusMarker;
-import static gps.PanelWidgets.verticalGap;
-import static gps.PanelWidgets.verticallyCentered;
-import static gps.PanelWidgets.wrappedLabel;
+import static net.runelite.client.ui.FontManager.*;
+import static net.runelite.client.ui.ColorScheme.*;
+import static gps.PanelWidgets.*;
+import static gps.RouteIcons.*;
+import static gps.RouteIcons.Glyph.*;
 import static gps.transport.TransportType.*;
 
 /**
  * The routes section (panel series P4, out of the panel class): a bold "Routes (N)" header with
  * the more/refresh/clear controls, fixed above a scrolling list of route cards. Each card leads
  * with the shown-on-map pin and the ETA, then one row per method with its priority control (a
- * hover reveal), the bank marker for a detoured item, and one walking and one sailing total. The
- * highlighted card is the route actually drawn on the map: the explicitly selected one, or route
- * 1 by default. Clicking a card shows it on the map; clicking the shown one hides it.
+ * hover reveal), the bank marker for a detoured item, and one walking and one sailing total.
+ * The navigation marker follows the active journey. The full outline follows the user's choice,
+ * including when they preview a route with different supplies or requirements.
  */
 final class RouteListView extends JPanel {
     // The found routes now span more than this multiple of the cheapest: the good options are in,
@@ -50,35 +31,33 @@ final class RouteListView extends JPanel {
     private final BiConsumer<Component, TeleportMethod> priorityMenu;
     // Fixed (non-scrolling) slot for the routes header, mounted above the card scroll area so the
     // count and controls stay visible while the cards scroll.
-    private final JPanel headerHolder = new JPanel();
-    private final JPanel listPanel = new JPanel();
+    private final JPanel headerHolder = column(DARK_GRAY_COLOR);
+    private final JPanel listPanel = column(DARK_GRAY_COLOR);
     // The last shown inputs, for the header's busy note and the cards' status markers.
     private List<RouteOption> routes = List.of();
     private Map<TeleportMethod, MethodAvailability> unavailable = Map.of();
+    private RouteOption shownRoute;
+    private RouteOption preview;
+    private JPanel previewCard;
+    private final List<Runnable> previewStyles = new ArrayList<>();
+    private Set<Integer> shownTargets = Set.of();
+    private final Set<String> expandedChoices = new HashSet<>();
 
     RouteListView(ShortestPathPlugin plugin, BiConsumer<Component, TeleportMethod> priorityMenu) {
         super(new BorderLayout());
         this.plugin = plugin;
         this.priorityMenu = priorityMenu;
-        setBackground(ColorScheme.DARK_GRAY_COLOR);
+        setBackground(DARK_GRAY_COLOR);
 
-        listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
-        listPanel.setBackground(ColorScheme.DARK_GRAY_COLOR);
         // Top-anchor the content so a short list keeps each row at its natural height. The wrapper
         // tracks the viewport width: without that, HORIZONTAL_SCROLLBAR_NEVER still lays the view out
         // at its preferred width and CLIPS the overflow at the right edge (the "scrollbar eats the
         // cards" effect) instead of shrinking the rows to fit.
         var listWrapper = new ScrollableBox(new BorderLayout());
-        listWrapper.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        listWrapper.setBackground(DARK_GRAY_COLOR);
         listWrapper.add(listPanel, BorderLayout.NORTH);
-        var scroll = new JScrollPane(listWrapper, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-        headerHolder.setLayout(new BoxLayout(headerHolder, BoxLayout.Y_AXIS));
-        headerHolder.setBackground(ColorScheme.DARK_GRAY_COLOR);
         add(headerHolder, BorderLayout.NORTH);
-        add(scroll, BorderLayout.CENTER);
+        add(scrollingRows(listWrapper));
     }
 
     /**
@@ -90,38 +69,94 @@ final class RouteListView extends JPanel {
         Map<TeleportMethod, MethodAvailability> newUnavailable) {
         routes = newRoutes;
         unavailable = newUnavailable;
-        headerHolder.removeAll();
-        if (hasTarget || calculating || !routes.isEmpty()) headerHolder.add(header(routes.size(), calculating));
-        headerHolder.revalidate();
-        headerHolder.repaint();
-        listPanel.removeAll();
-        for (int i = 0; i < routes.size(); i++) {
-            listPanel.add(card(i, routes.get(i), routes.get(i) == selected));
-            listPanel.add(verticalGap(6));
+        shownRoute = selected;
+        Set<Integer> targets = plugin.getPathTargets();
+        if (!shownTargets.equals(targets) || !hasTarget) {
+            expandedChoices.clear();
+            preview = null;
         }
-        listPanel.revalidate();
-        listPanel.repaint();
+        if (preview != null) preview = routes.stream().filter(r -> !r.fromHere(plugin.getRoutesMode())
+            && r.isOncePacked() == preview.isOncePacked() && r.sameJourney(preview))
+            .findFirst().orElse(null);
+        previewStyles.clear();
+        previewCard = null;
+        shownTargets = Set.copyOf(targets);
+        var groups = RouteCardGroup.of(routes, unavailable, plugin::routeAdjustmentSeconds);
+        headerHolder.removeAll();
+        if (hasTarget || calculating || !routes.isEmpty()) headerHolder.add(header(groups.size(), calculating));
+        relayout(headerHolder);
+        listPanel.removeAll();
+        if (hasTarget && plugin.previousPickUnavailable()) listPanel.add(wrappedLabel(sidebarText("previousPick")));
+        if (hasTarget || !groups.isEmpty()) showSections(groups, calculating);
+        relayout(listPanel);
     }
 
-    /**
-     * The ETA is the route's full configured cost: travel time, the bank detour, AND the
-     * implicit cost modifiers (charged items, transport type, currency). The modifiers are
-     * REAL-WORLD corrections, not preferences: tick-optimal cost is a lower bound no human hits,
-     * and interacting with a method (finding the item, its menu, the confirm click) has latency
-     * the raw path math cannot see, so the corrected number is the honest estimate. Explicit
-     * priorities stay outside (they are the chip): list order = this ETA + priority chips,
-     * nothing hidden. Static for tests.
-     */
-    static int routeEtaUnits(RouteOption route) { return route.getTotalCost(); }
-
-    static int routeEtaSeconds(RouteOption route) {
-        return (int) Math.ceil(routeEtaUnits(route) * CostUnits.SECONDS_PER_UNIT);
+    private void showSections(List<RouteCardGroup> groups, boolean calculating) {
+        var mode = plugin.getRoutesMode();
+        var sections = com.google.common.collect.ArrayListMultimap.<String, RouteCardGroup>create();
+        for (var group : groups) {
+            var route = group.first;
+            String key = route.fromHere(mode) ? "live" : route.needsHost() ? "host" : route.isOncePacked() ? "packed" : "missing";
+            sections.put(key, group);
+        }
+        var live = sections.get("live");
+        if (!live.isEmpty()) {
+            var primary = live.remove(0); // The planner has already ranked the recommendation.
+            sortCards(live);
+            boolean reaches = plugin.routeReachesTarget(primary.first);
+            String badge = !reaches ? "Closest point found" : live.stream().anyMatch(g -> plugin.routeReachesTarget(g.first)
+                && g.first.etaSeconds() < primary.first.etaSeconds()) ? "Recommended" : "Fastest";
+            listPanel.add(smallLabel("From here", BRAND_ORANGE));
+            addCard(listPanel, primary, badge);
+            if (!live.isEmpty() && plugin.routeReachesTarget(live.get(0).first)) addCard(listPanel, live.remove(0), null);
+            addOverflow("More routes from here", live);
+        }
+        addOverflow("Needs a host", sections.get("host"));
+        if (mode == AlternativeRoutesMode.OWNED_INVENTORY) return;
+        boolean open = plugin.isGearPlanningOpen();
+        var gear = routeButton(sidebarText("gearTitle"));
+        gear.setForeground(BRAND_ORANGE);
+        gear.setIcon(open ? CHEVRON_DOWN.icon : CHEVRON_RIGHT.icon);
+        gear.addActionListener(e -> plugin.setGearPlanningOpen(!open));
+        listPanel.add(gear);
+        if (!open) return;
+        boolean includeMissing = plugin.isMissingGearIncluded();
+        var owned = sections.get("packed");
+        var locked = sections.get("missing");
+        if (owned.isEmpty() && (!includeMissing || locked.isEmpty())) {
+            listPanel.add(wrappedLabel(sidebarText(calculating || plugin.isGearPlanningBusy() ? "gearSearching" : "gearNone")));
+        }
+        else {
+            listPanel.add(wrappedLabel(sidebarText("gearTiming")));
+            sortCards(owned);
+            int visible = Math.min(2, owned.size());
+            for (var group : owned.subList(0, visible)) addCard(listPanel, group, null);
+            addOverflow("More packed routes", owned.subList(visible, owned.size()));
+        }
+        String caption = sidebarText("gearMissing");
+        var missing = check(wrapHtml(caption, 115), includeMissing, plugin::setMissingGearIncluded);
+        missing.setFont(getRunescapeSmallFont());
+        missing.setOpaque(false);
+        missing.setFocusPainted(true);
+        missing.getAccessibleContext().setAccessibleName(caption);
+        listPanel.add(missing);
+        if (includeMissing) {
+            sortCards(locked);
+            for (var group : locked) addCard(listPanel, group, null);
+        }
     }
 
-    /** Seconds as "59s" or "1m 5s". */
-    static String formatDuration(int seconds) {
-        if (seconds < 60) return seconds + "s";
-        return (seconds / 60) + "m " + (seconds % 60) + "s";
+    private void sortCards(List<RouteCardGroup> members) {
+        members.sort(Comparator.<RouteCardGroup, Boolean>comparing(g -> !plugin.routeReachesTarget(g.first))
+            .thenComparingInt(g -> g.first.getRawCost()));
+    }
+
+    private void addOverflow(String name, List<RouteCardGroup> members) {
+        if (members.isEmpty()) return;
+        var body = column(DARK_GRAY_COLOR);
+        listPanel.add(disclosure(name, name + " (" + members.size() + ")", body));
+        listPanel.add(body);
+        for (var group : members) addCard(body, group, null);
     }
 
     /**
@@ -130,15 +165,8 @@ final class RouteListView extends JPanel {
      * alternatives, so the busy note says so instead of a bare "calculating".
      */
     static boolean searchingLongerRoutes(List<RouteOption> routes) {
-        if (routes.isEmpty()) return false;
-        int min = Integer.MAX_VALUE;
-        int max = 0;
-        for (var route : routes) {
-            int cost = route.getTotalCost();
-            min = Math.min(min, cost);
-            max = Math.max(max, cost);
-        }
-        return max > (long) min * LONG_ROUTE_MULTIPLE;
+        var costs = routes.stream().mapToInt(RouteOption::getTotalCost).summaryStatistics();
+        return costs.getMax() > (long) costs.getMin() * LONG_ROUTE_MULTIPLE;
     }
 
     /**
@@ -147,257 +175,311 @@ final class RouteListView extends JPanel {
      * more routes (green plus), refresh (blue) and clear (red). Tooltips explain each.
      */
     private JPanel header(int count, boolean calculating) {
-        var section = new JPanel();
-        section.setLayout(new BoxLayout(section, BoxLayout.Y_AXIS));
-        section.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        var section = column(DARK_GRAY_COLOR);
         // Extra top inset separates the routes header from the search controls and notes above it.
-        section.setBorder(new EmptyBorder(10, 0, 6, 0));
-        section.setAlignmentX(Component.LEFT_ALIGNMENT);
-        section.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        pad(section, 10, 0, 6, 0);
+        fullWidth(section, Integer.MAX_VALUE);
 
-        var titleRow = new JPanel(new BorderLayout(5, 0));
-        titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        titleRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        titleRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-        var title = new JLabel(calculating && count == 0 ? "Routes" : "Routes (" + count + ")");
-        title.setFont(FontManager.getRunescapeBoldFont());
-        title.setForeground(ColorScheme.BRAND_ORANGE);
+        var titleRow = fullWidth(row(5), Integer.MAX_VALUE);
+        var title = smallLabel(calculating && count == 0 ? "Routes" : "Routes (" + count + ")", BRAND_ORANGE);
+        title.setFont(getRunescapeBoldFont());
         titleRow.add(title, BorderLayout.WEST);
         if (calculating) {
             boolean longer = searchingLongerRoutes(routes);
-            var busy = new JLabel(longer ? "longer routes…" : "calculating…", RouteIcons.BANNER_BUSY, SwingConstants.LEADING);
+            var busy = smallLabel(longer ? "longer routes…" : "calculating…", Color.GRAY);
+            busy.setIcon(BANNER_BUSY.icon);
             busy.setIconTextGap(4);
-            busy.setFont(FontManager.getRunescapeSmallFont());
-            busy.setForeground(Color.GRAY);
-            busy.setToolTipText(longer ? "Your best routes are ready to use; still searching for longer alternatives"
-                : "Calculating routes…");
+            busy.setToolTipText(sidebarText(longer ? "longSearch" : "calculating"));
             titleRow.add(busy, BorderLayout.EAST);
         }
         section.add(titleRow);
 
-        var controls = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
-        controls.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        controls.setAlignmentX(Component.LEFT_ALIGNMENT);
-        controls.setBorder(new EmptyBorder(6, 0, 0, 0));
-        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        var controls = fullWidth(panel(new FlowLayout(FlowLayout.CENTER, 6, 0), DARK_GRAY_COLOR), Integer.MAX_VALUE);
+        pad(controls, 6, 0, 0, 0);
         if (!calculating && !routes.isEmpty() && plugin.canLoadMoreRoutes())
-            controls.add(controlButton(RouteIcons.SHOW_MORE, RouteIcons.SHOW_MORE_HOVER, "Search for more routes", plugin::loadMoreRoutes));
-        if (!calculating) {
-            controls.add(controlButton(RouteIcons.CTRL_REFRESH, RouteIcons.CTRL_REFRESH_HOVER,
-                "Recalculate the routes to the current destination", plugin::recomputeAlternatives));
-        }
-        controls.add(controlButton(RouteIcons.CTRL_CLEAR, RouteIcons.CTRL_CLEAR_HOVER,
-            "Clear the current destination and its route", plugin::clearTarget));
+            controls.add(controlButton(SHOW_MORE, SHOW_MORE_HOVER, "moreRoutes", plugin::loadMoreRoutes));
+        if (!calculating) controls.add(controlButton(CTRL_REFRESH, CTRL_REFRESH_HOVER, "recalculate", plugin::recomputeAlternatives));
+        controls.add(controlButton(CTRL_CLEAR, CTRL_CLEAR_HOVER, "clear", plugin::clearTarget));
         section.add(controls);
         return section;
     }
 
     /** A bordered, colour-icon control button (rollover swaps the icon; the panel lifts on hover). */
-    private static JButton controlButton(ImageIcon icon, ImageIcon hover, String tooltip, Runnable action) {
-        var button = new JButton(icon);
-        button.setRolloverIcon(hover);
-        button.setFocusPainted(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
-        button.setToolTipText(tooltip);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR),
-            new EmptyBorder(3, 12, 3, 12)));
+    private static JButton controlButton(Glyph icon, Glyph hover, String tooltipKey, Runnable action) {
+        var button = subtleButton(new JButton(icon.icon), 12);
+        button.setRolloverIcon(hover.icon);
+        button.setToolTipText(sidebarText(tooltipKey));
         button.addActionListener(e -> action.run());
-        button.addMouseListener(new MouseAdapter() {
-            @Override public void mouseEntered(MouseEvent e) {
-                button.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
-            }
-
-            @Override public void mouseExited(MouseEvent e) {
-                button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
-            }
-        });
         return button;
     }
 
-    private JPanel card(int index, RouteOption route, boolean selected) {
-        var card = new JPanel(new BorderLayout());
-        // Selection reads as a filled state: slightly lighter card plus a 3px orange edge stripe,
-        // instead of the old full orange outline. Children are non-opaque so one background rules.
-        Color cardBg = selected ? ColorScheme.DARK_GRAY_HOVER_COLOR : ColorScheme.DARKER_GRAY_COLOR;
-        card.setBackground(cardBg);
-        card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(0x3A3A3A)),
-            BorderFactory.createMatteBorder(0, 3, 0, 0, selected ? ColorScheme.BRAND_ORANGE : cardBg)));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+    private void addCard(JPanel body, RouteCardGroup group, String badge) {
+        // Capture the very page the user clicks, even when a refresh is queued on the client thread.
+        Set<Integer> targets = shownTargets;
+        RouteOption shown = shownRoute;
+        boolean grouped = group.alternate != null;
+        RouteOption route = group.contains(shown) ? shown : group.first;
+        boolean selected = route == shown;
+        var mode = plugin.getRoutesMode();
+        boolean live = route.fromHere(mode);
+        boolean packed = route.isOncePacked();
+        // The preview takes the outline while the active journey keeps its navigation marker.
+        var card = fullWidth(panel(new BorderLayout(), DARKER_GRAY_COLOR), Integer.MAX_VALUE);
 
-        var topRow = new JPanel(new BorderLayout());
-        topRow.setOpaque(false);
+        var topRow = transparentPanel(new BorderLayout());
         // Left inset 4 (not the methods' 8): the pin glyph is centred in its 16px canvas while the
         // method dots start at their canvas edge, so the smaller inset lines the pin up with the
         // dot column below.
-        topRow.setBorder(new EmptyBorder(4, 4, 2, 5));
+        pad(topRow, 4, 4, 2, 5);
 
         boolean reaches = plugin.routeReachesTarget(route);
-        // Shown-on-map pin leads the card (orange when this route is the one drawn), then the
-        // quiet rank chip, then the ETA, the decision-making number.
-        var left = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
-        left.setOpaque(false);
-        // Pin and rank read as one unit (no gap); the clock and ETA sit a space apart.
-        var rank = new JLabel(Integer.toString(index + 1), selected ? RouteIcons.SHOW_ACTIVE : RouteIcons.SHOW, SwingConstants.LEADING);
-        rank.setIconTextGap(1);
-        rank.setFont(FontManager.getRunescapeSmallFont());
-        rank.setForeground(Color.GRAY);
-        left.add(rank);
-        // The ETA counts travel plus the bank detour; ordering additionally counts preference
-        // modifiers (transport type, currency), so a route can be faster yet ranked lower.
-        var eta = new JLabel(formatDuration(routeEtaSeconds(route)), RouteIcons.CLOCK, SwingConstants.LEADING);
+        // Elapsed time stays readable even when the player adds a ranking adjustment.
+        var left = transparentPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+        boolean hypothetical = mode == AlternativeRoutesMode.ALL_EVERYTHING && !route.isUsableNow();
+        String time = RouteDirections.formatDuration(route.etaSeconds());
+        var eta = new JLabel(time + (packed ? " if packed" : route.isViaBank() ? " with bank stop" : ""), CLOCK.icon, SwingConstants.LEADING);
         eta.setIconTextGap(3);
-        eta.setBorder(new EmptyBorder(0, 12, 0, 0));
-        eta.setFont(FontManager.getRunescapeBoldFont());
-        eta.setForeground(selected ? ColorScheme.BRAND_ORANGE : Color.WHITE);
-        eta.setToolTipText("<html>Estimated time, assuming you run" + (route.isViaBank() ? " (includes the bank detour)" : "")
-            + ".<br>Includes your cost modifiers: real-world corrections for the clicks and"
-            + "<br>menus a method costs beyond raw travel (charged items, transport type,"
-            + "<br>currency). Routes are ordered by this plus the green/red priority chips.</html>");
-        if (!reaches) eta.setToolTipText("The target can't be reached; this ends at the closest reachable tile");
+        pad(eta, 0, SHOW.icon.getIconWidth(), 0, 0);
+        eta.setFont(getRunescapeBoldFont());
+        String estimate = !reaches ? "closest" : packed ? "packed" : hypothetical ? "hypothetical" : "eta";
+        eta.setToolTipText(bankHint(route, estimate));
         left.add(eta);
-        // Explicit-priority chip beside the ETA. Implicit cost modifiers are inside the ETA
-        // itself now, so the chip is purely the user's prefer/avoid/walk/bank bias, and list
-        // order is always ETA plus chip, nothing hidden. Green = ranks as if faster, red = slower.
+        // Show the adjustment separately from the elapsed travel time.
         int adjustment = plugin.routeAdjustmentSeconds(route);
         if (adjustment != 0) {
-            var priorityChip = new JLabel((adjustment > 0 ? "+" : "−") + Math.abs(adjustment) + "s");
-            priorityChip.setFont(FontManager.getRunescapeSmallFont());
-            priorityChip.setBorder(new EmptyBorder(0, 4, 0, 0));
-            priorityChip.setForeground(adjustment < 0 ? new Color(0x46C85A) : ColorScheme.PROGRESS_ERROR_COLOR);
-            priorityChip.setToolTipText("Your priority bias: changes this route's position, not its ETA");
+            var priorityChip = smallLabel(MethodPriority.chipText(adjustment), adjustment < 0 ? new Color(0x46C85A) : PROGRESS_ERROR_COLOR);
+            pad(priorityChip, 0, 4, 0, 0);
+            priorityChip.setToolTipText(sidebarText("preference"));
             left.add(priorityChip);
         }
         topRow.add(left, BorderLayout.WEST);
 
-        var right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
-        right.setOpaque(false);
-        if (route.isViaBank()) {
-            // The bank detour as a compact header chip; the coin glyph on the method row below
-            // marks WHICH method the detour is for. The tooltip states WHAT gets withdrawn,
-            // resolved on the CLIENT thread (item names come from getItemDefinition, which
-            // asserts it; the EDT crash of 2026-08-15) and swapped in when ready.
-            var bankChip = new JLabel(RouteIcons.IN_BANK);
-            // Connectors (a jungle bush, a dig) are bank-gated too but have no method row; the
-            // placeholder names them by object so the chip never reads "for: <nothing>".
-            var needs = new StringBuilder(joinLabels(route.getBankMethods()));
-            for (var connector : route.getBankTransports()) {
-                String text = RouteDirections.objectText(connector);
-                if (text != null && needs.indexOf(text) < 0) needs.append(needs.length() == 0 ? "" : ", ").append(text);
-            }
-            bankChip.setToolTipText("<html>Walks to a bank first; withdraws the item for: <b>"
-                + escapeHtml(needs.toString()) + "</b></html>");
-            plugin.getClientThread().invokeLater(() -> {
-                List<String> pickups = RouteDirections.pickupLines(plugin, route);
-                if (!pickups.isEmpty()) {
-                    var tip = new StringBuilder("<html>Withdraws at a bank:");
-                    for (var pickup : pickups) tip.append("<br>• <b>").append(escapeHtml(pickup)).append("</b>");
-                    SwingUtilities.invokeLater(() -> bankChip.setToolTipText(tip.append("</html>").toString()));
-                }
-            });
-            right.add(bankChip);
-        }
+        var right = transparentPanel(new FlowLayout(FlowLayout.TRAILING, 2, 0));
+        if (route.needsHost()) right.add(smallLabel("Needs host", BRAND_ORANGE));
+        if (route.isViaBank() || packed) addBankMarkers(right, group, live);
         topRow.add(right, BorderLayout.EAST);
+        if (badge != null) {
+            var tag = smallLabel(badge, LIGHT_GRAY_COLOR);
+            pad(tag, 0, 4, 0, 0);
+            if ("Recommended".equals(badge)) tag.setToolTipText(sidebarText("recommended"));
+            topRow.add(tag, BorderLayout.NORTH);
+        }
         card.add(topRow, BorderLayout.NORTH);
 
-        var methods = new JPanel();
-        methods.setLayout(new BoxLayout(methods, BoxLayout.Y_AXIS));
+        var methods = column(DARKER_GRAY_COLOR);
         methods.setOpaque(false);
-        methods.setBorder(new EmptyBorder(1, 8, 5, 5));
-        if (!reaches) {
-            methods.add(noteRow("<font color='#FF981F'>Can't reach the target, ends at the closest point.</font>",
-                "This destination isn't reachable; the route stops at the nearest tile GPS can get to."));
-        }
+        pad(methods, 1, 8, 5, 5);
+        if (!reaches) methods.add(noteRow(sidebarText("stopsShort"), sidebarText("unreachable")));
         // Each method row reveals its OWN priority control only while the pointer is over that row.
-        for (int m = 0; m < route.getMethods().size(); m++)
-            methods.add(methodRow(route.getMethods().get(m), route, route.walkBefore(m)));
-        // One walking row for the WHOLE route: every leg between methods plus the trailing leg;
-        // per-method walk counts live in the method tooltips instead of cluttering each row.
         int totalWalk = route.getTrailingWalkSteps();
-        for (int m = 0; m < route.getMethods().size(); m++) totalWalk += route.walkBefore(m);
-        if (totalWalk > 0 || route.isWalkOnly()) methods.add(walkRow(totalWalk));
-        // One sailing row for the whole route, mirroring the walk row: total sea tiles across
-        // every sailing leg (distances inverted from the legs' durations).
         int totalSail = 0;
+        int choicePosition = 0;
         for (int m = 0; m < route.getMethods().size(); m++) {
-            if (route.getMethods().get(m).getType() == SAILING && m < route.getMethodDurations().size())
+            var method = route.getMethods().get(m);
+            int walk = route.walkBefore(m);
+            totalWalk += walk;
+            if (method.getType() == SAILING && m < route.getMethodDurations().size())
                 totalSail += SailingSea.tilesFromDuration(route.getMethodDurations().get(m));
+            int edge = route.methodEdgeAt(m);
+            int wait = edge < 0 ? 0 : route.getPath().get(edge).getWaitTicks();
+            if (wait > 0) {
+                String duration = RouteDirections.formatTicks(wait);
+                methods.add(noteRow("Wait " + duration + " for cooldown", sidebarText("waiting")));
+            }
+            if (grouped && m == group.methodIndex) choicePosition = methods.getComponentCount();
+            else methods.add(methodRow(method, group, route, live, walk));
         }
-        if (totalSail > 0) methods.add(sailRow(totalSail));
-        card.add(methods, BorderLayout.CENTER);
+        if (totalWalk > 0 || route.isWalkOnly()) methods.add(distanceRow(totalWalk, false));
+        if (totalSail > 0) methods.add(distanceRow(totalSail, true));
+        card.add(methods);
 
         // The best route is the fallback whenever nothing else is selected, so hiding it never
         // shows anything else: say what the click does, not what it cannot (plan step N12).
-        card.setToolTipText(selected ? (index == 0 ? "Showing on map (the best route)" : "Showing on map, click to hide")
-            : "Click to show this route on the map");
-        card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        // A click anywhere on the card (its icon controls aside) shows that route on the map.
-        addClickRecursively(card, new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent e) {
-                plugin.selectRoute(index);
+        if (grouped) {
+            methods.add(noteRow(escapeHtml(group.label), null), choicePosition);
+            methods.add(teleportChoices(group, live, targets), choicePosition + 1);
+            if (live && selected) {
+                eta.setBorder(null);
+                left.add(iconLabel(SHOW_ACTIVE.icon, "Shown on map"), 0);
             }
+        }
+        else {
+            var pick = routeButton(null);
+            String hint = !live ? "preview" : !selected ? "mapShow" : route == routes.get(0) ? "mapBest" : "mapHide";
+            pick.setToolTipText(sidebarText(hint));
+            pick.getAccessibleContext().setAccessibleName(pick.getToolTipText());
+            pick.addActionListener(e -> {
+                if (live) follow(route, targets);
+                else selectPreview(route);
+            });
+            pick.setIcon((live ? selected ? SHOW_ACTIVE : SHOW : packed ? IN_BANK : LOCKED).icon);
+            eta.setBorder(null);
+            left.add(pick, 0);
+            onRowClick(card, () -> pick.doClick(0));
+            card.setToolTipText(pick.getToolTipText());
+            card.setCursor(HAND);
+        }
+
+        onPreview(() -> {
+            boolean active = group.contains(preview);
+            if (active) previewCard = card;
+            Color fill = selected || active ? DARK_GRAY_HOVER_COLOR : DARKER_GRAY_COLOR;
+            card.setBackground(fill);
+            boolean outlined = active || selected && preview == null;
+            card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(outlined ? BRAND_ORANGE : new Color(0x3A3A3A)),
+                BorderFactory.createMatteBorder(0, 3, 0, 0, selected || active ? BRAND_ORANGE : fill)));
+            eta.setForeground(selected || active ? BRAND_ORANGE : Color.WHITE);
         });
-        return card;
+        if (reaches && packed && !route.needsHost() && !route.isRoundTrip()) {
+            var bank = routeButton("Route via bank");
+            bank.setToolTipText(bankHint(route, "packAtBank"));
+            if (grouped) onPreview(() -> bank.setEnabled(group.contains(preview)));
+            bank.addActionListener(e -> follow(grouped ? preview : route, targets));
+            methods.add(bank);
+        }
+        if (packed && route.isRoundTrip()) methods.add(noteRow("Pack before starting this loop", sidebarText("packLoop")));
+        // BoxLayout uses each child's alignment to position the entire row inside this column.
+        for (Component row : methods.getComponents()) ((JComponent) row).setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(card);
+        body.add(verticalGap(5));
     }
 
-    /**
-     * Fires the handler with true when the pointer enters the component tree and false when it
-     * truly leaves it (Swing fires exit when moving onto a CHILD, so exits are checked against the
-     * root's bounds). Used to reveal a route row's priority control only while hovering that row.
-     */
-    private static void addHoverRecursively(Component root, Consumer<Boolean> handler) {
-        MouseAdapter hover = new MouseAdapter() {
-            @Override public void mouseEntered(MouseEvent e) {
-                handler.accept(true);
-            }
+    private void onPreview(Runnable update) {
+        previewStyles.add(update);
+        update.run();
+    }
 
-            @Override public void mouseExited(MouseEvent e) {
-                Point p = SwingUtilities.convertPoint((Component) e.getSource(), e.getPoint(), root);
-                if (!root.contains(p)) handler.accept(false);
-            }
+    private void follow(RouteOption route, Set<Integer> targets) {
+        boolean resume = preview != null && route == shownRoute;
+        selectPreview(null);
+        if (!resume) plugin.selectRoute(route, targets);
+    }
+
+    private void selectPreview(RouteOption route) {
+        preview = route;
+        previewStyles.forEach(Runnable::run);
+        relayout(listPanel);
+    }
+
+    private String bankHint(RouteOption route, String key) {
+        return sidebarText(key) + bankStatus(route, " ");
+    }
+
+    private String bankStatus(RouteOption route, String separator) {
+        if (!route.isViaBank() && !route.isOncePacked()) return "";
+        String source = plugin.isBankRestored() ? "savedItems" : plugin.needsBankSync() ? "partialItems" : null;
+        return source == null ? "" : separator + sidebarText(source);
+    }
+
+    private static JButton routeButton(String label) {
+        return styleRouteButton(new JButton(label));
+    }
+
+    private static <T extends AbstractButton> T styleRouteButton(T button) {
+        for (String action : List.of("pressed", "released"))
+            button.getInputMap().put(KeyStroke.getKeyStroke(action + " ENTER"), action);
+        button.setHorizontalAlignment(SwingConstants.LEADING);
+        button.setContentAreaFilled(false);
+        pad(button, 1, 0, 1, 0);
+        button.setForeground(LIGHT_GRAY_COLOR);
+        button.setFont(getRunescapeSmallFont());
+        button.setCursor(HAND);
+        return button;
+    }
+
+    private JPanel teleportChoices(RouteCardGroup group, boolean live, Set<Integer> targets) {
+        var choices = transparentPanel(new GridLayout(1, 2, 4, 0));
+        // Keep Tablet on the left even if the planner returns the spell first on a later update.
+        var variants = group.first.getMethods().get(group.methodIndex).getType() == TELEPORTATION_ITEM
+            ? List.of(group.first, group.alternate) : List.of(group.alternate, group.first);
+        for (var route : variants) {
+            var method = route.getMethods().get(group.methodIndex);
+            var button = styleRouteButton(new JRadioButton(method.getType() == TELEPORTATION_SPELL ? "Spell" : "Tablet"));
+            button.setIcon(methodDot(method));
+            button.setSelectedIcon(CHECK.icon);
+            button.setIconTextGap(2);
+            button.setHorizontalAlignment(SwingConstants.CENTER);
+            button.setOpaque(true);
+            button.setBorder(BorderFactory.createLineBorder(MEDIUM_GRAY_COLOR));
+            button.addActionListener(e -> {
+                if (!live) selectPreview(route);
+                else if (route == shownRoute) selectPreview(null);
+                else follow(route, targets);
+            });
+            button.setToolTipText(methodTooltip(method, route.walkBefore(group.methodIndex)));
+            onPreview(() -> {
+                button.setSelected(route == (live ? shownRoute : preview));
+                button.setBackground(button.isSelected() ? DARK_GRAY_HOVER_COLOR : DARKER_GRAY_HOVER_COLOR);
+                button.setForeground(button.isSelected() ? BRAND_ORANGE : Color.WHITE);
+            });
+            var cell = transparentPanel(new BorderLayout());
+            cell.add(button);
+            addPriority(cell, method);
+            choices.add(cell);
+        }
+        return choices;
+    }
+
+    private JButton disclosure(String key, String label, JPanel body) {
+        var button = routeButton(label);
+        Runnable update = () -> {
+            boolean open = expandedChoices.contains(key);
+            body.setVisible(open);
+            button.setIcon(open ? CHEVRON_DOWN.icon : CHEVRON_RIGHT.icon);
         };
-        addHoverListener(root, hover);
+        button.addActionListener(e -> {
+            if (!expandedChoices.remove(key)) expandedChoices.add(key);
+            update.run();
+            if (!body.isVisible() && body.isAncestorOf(previewCard)) selectPreview(null);
+        });
+        update.run();
+        return button;
     }
 
-    private static void addHoverListener(Component component, MouseAdapter hover) {
-        component.addMouseListener(hover);
-        if (component instanceof Container) {
-            for (var child : ((Container) component).getComponents()) addHoverListener(child, hover);
+    /** Total distance for the walking or sailing legs of a route. */
+    private static JPanel distanceRow(int tiles, boolean sailing) {
+        var row = transparentPanel(new BorderLayout(5, 0));
+        row.add(verticallyCentered(iconLabel(dot(sailing ? SAIL_DOT_COLOUR : WALK_DOT_COLOUR), sailing ? "Sailing" : "Walking")), BorderLayout.WEST);
+
+        String label = sailing ? "Sail" : "Walk";
+        if (tiles > 0) label += sidebarText("distance", tiles);
+        JLabel text = wrappedLabel(label);
+        text.setVerticalAlignment(SwingConstants.CENTER);
+        text.setToolTipText(sidebarText(sailing ? "sailing" : "walking"));
+        row.add(text);
+        return row;
+    }
+
+    private static void addMarker(JPanel row, JLabel marker) {
+        marker.setAlignmentY(Component.CENTER_ALIGNMENT);
+        pad(marker, 0, 3, 0, 0);
+        row.add(marker);
+    }
+
+    // A delayed lookup can update only its own variant, including on a shared onward bank step.
+    private void addBankMarkers(JPanel row, RouteCardGroup group, boolean live) {
+        boolean grouped = group.alternate != null;
+        for (var variant : grouped ? List.of(group.first, group.alternate) : List.of(group.first)) {
+            var marker = bankMarker(variant);
+            addMarker(row, marker);
+            if (grouped) onPreview(() -> marker.setVisible(variant == (live ? shownRoute : preview)));
         }
     }
 
-    /** The sailing twin of the walk row: sea-blue dot, total tiles sailed across the route. */
-    private static JPanel sailRow(int tiles) {
-        var row = new JPanel(new BorderLayout(5, 0));
-        row.setOpaque(false);
-        var dot = new JLabel(dot(SAIL_DOT_COLOUR));
-        dot.setToolTipText("Sailing");
-        row.add(verticallyCentered(dot), BorderLayout.WEST);
-        JLabel text = wrappedLabel("Sail <font color='#9E9E9E'>" + tiles + " tiles</font>");
-        text.setVerticalAlignment(SwingConstants.CENTER);
-        text.setToolTipText("Total open-sea distance across this route's sailing legs" + " (ETAs assume a mid-tier hull speed)");
-        row.add(text, BorderLayout.CENTER);
-        return row;
-    }
-
-    /**
-     * The walking-leg row, shaped exactly like a method row: a neutral grey dot in the
-     * category-dot column, then the step count.
-     */
-    private static JPanel walkRow(int steps) {
-        var row = new JPanel(new BorderLayout(5, 0));
-        row.setOpaque(false);
-
-        var dot = new JLabel(dot(WALK_DOT_COLOUR));
-        dot.setToolTipText("Walking");
-        row.add(verticallyCentered(dot), BorderLayout.WEST);
-
-        JLabel text = wrappedLabel(steps > 0 ? "Walk <font color='#9E9E9E'>" + steps + " tiles</font>" : "Walk");
-        text.setVerticalAlignment(SwingConstants.CENTER);
-        text.setToolTipText("Total walking across this route: every leg between methods plus the final stretch");
-        row.add(text, BorderLayout.CENTER);
-        return row;
+    /** Item names resolve on the client thread. Replace the immediate fallback on Swing's thread. */
+    private JLabel bankMarker(RouteOption route) {
+        JLabel label = iconLabel(IN_BANK.icon, bankHint(route, route.isOncePacked() ? "packed" : "bankItem"));
+        plugin.getClientThread().invokeLater(() -> {
+            var details = new StringJoiner("");
+            for (String line : RouteDirections.pickupLines(plugin, route))
+                details.add(sidebarText("pickupLine", escapeHtml(line)));
+            if (details.length() > 0) {
+                String heading = sidebarText(route.isOncePacked() ? "packedSupplies" : "bankSupplies");
+                String tooltip = sidebarText("pickupList", heading, details, bankStatus(route, "<br>"));
+                SwingUtilities.invokeLater(() -> label.setToolTipText(tooltip));
+            }
+        });
+        return label;
     }
 
     /**
@@ -406,16 +488,12 @@ final class RouteListView extends JPanel {
      * is clear which method the route's bank detour is for. {@code walkBefore} tiles of walking to
      * reach the method go into the tooltip.
      */
-    private JPanel methodRow(TeleportMethod method, RouteOption route, int walkBefore) {
-        var row = new JPanel(new BorderLayout(5, 0));
-        row.setOpaque(false);
+    private JPanel methodRow(TeleportMethod method, RouteCardGroup group, RouteOption route, boolean live, int walkBefore) {
+        var row = transparentPanel(new BorderLayout(5, 0));
 
-        var dot = new JLabel(methodDot(method));
-        dot.setAlignmentY(Component.CENTER_ALIGNMENT);
-        dot.setToolTipText(method.getType() == TELEPORTATION_ITEM
-            ? (method.isConsumable() ? "Item (charged: consumes a charge or the item)" : "Item (permanent: reusable)") : method.category());
+        var dot = iconLabel(methodDot(method), method.getType() == TELEPORTATION_ITEM
+            ? sidebarText(method.isConsumable() ? "charged" : "permanent") : method.category());
         MethodAvailability status = unavailable.get(method);
-        boolean bankGated = route.getBankMethods().contains(method);
         // The dot and any inline glyphs form a left-to-right box, centred against each other; the
         // whole box is then centred vertically against the (possibly two-line) label.
         var west = new JPanel();
@@ -425,36 +503,11 @@ final class RouteListView extends JPanel {
         // Network methods carry their real glyph inline after the dot (like the bank marker and
         // the overlay's fairy-ring step), so "C K S" reads as a fairy-ring code at a glance.
         String networkGlyph = method.getType() == FAIRY_RING ? "fairy_ring" : method.getType() == SPIRIT_TREE ? "spirit_tree" : null;
-        if (networkGlyph != null) {
-            var glyph = new JLabel(RouteIcons.destinationIcon(networkGlyph));
-            glyph.setAlignmentY(Component.CENTER_ALIGNMENT);
-            glyph.setBorder(new EmptyBorder(0, 3, 0, 0));
-            glyph.setToolTipText(method.category());
-            west.add(glyph);
-        }
-        if (bankGated) {
-            var bankMarker = new JLabel(RouteIcons.IN_BANK);
-            bankMarker.setAlignmentY(Component.CENTER_ALIGNMENT);
-            bankMarker.setBorder(new EmptyBorder(0, 3, 0, 0));
-            // Client-thread resolution, same as the header chip: item names assert it.
-            bankMarker.setToolTipText("This method needs an item from your bank; the route withdraws it first");
-            plugin.getClientThread().invokeLater(() -> {
-                String pickup = RouteDirections.pickupLineFor(plugin, route, method);
-                if (pickup != null) {
-                    SwingUtilities.invokeLater(() -> bankMarker.setToolTipText(
-                        "<html>From your bank: <b>" + escapeHtml(pickup) + "</b></html>"));
-                }
-            });
-            west.add(bankMarker);
-        }
+        if (networkGlyph != null) addMarker(west, iconLabel(destinationIcon(networkGlyph), method.category()));
+        if (route.getBankMethods().contains(method)) addBankMarkers(west, group, live);
         // The availability map records IN_BANK in every mode; on a route it is already shown by
         // the bank marker above, so only add the status marker for other, distinct reasons.
-        if (status != null && !bankGated) {
-            JLabel statusMarker = statusMarker(plugin, status, method);
-            statusMarker.setAlignmentY(Component.CENTER_ALIGNMENT);
-            statusMarker.setBorder(new EmptyBorder(0, 3, 0, 0));
-            west.add(statusMarker);
-        }
+        else if (status != null) addMarker(west, statusMarker(plugin, status, method));
         row.add(verticallyCentered(west), BorderLayout.WEST);
 
         // No per-row step counts: the card's walk row totals every leg, and this row's tooltip
@@ -462,31 +515,21 @@ final class RouteListView extends JPanel {
         // so network methods name their vehicle ("Balloon to Varrock", not a bare "Varrock").
         JLabel text = wrappedLabel(escapeHtml(method.routeLabel()));
         text.setVerticalAlignment(SwingConstants.CENTER);
-        text.setToolTipText(walkBefore > 0
-            ? "<html>Walk " + walkBefore + " tiles to reach this method.<br>" + methodTooltipBody(method) + "</html>"
-            : methodTooltip(method));
-        row.add(text, BorderLayout.CENTER);
+        text.setToolTipText(methodTooltip(method, walkBefore));
+        row.add(text);
 
         // Shows the method's CURRENT tier: near-invisible dash at rest when normal (so the row
         // stays quiet), the stacked arrows when a preference is set. Hovering the row brightens
         // it; clicking opens the priority menu (prefer/avoid tiers; exclude at the bottom).
-        MethodPriority cardTier = plugin.getMethodPriority(method);
-        var holder = new IconActionLabel[1];
-        holder[0] = new IconActionLabel(cardTier == MethodPriority.NORMAL ? RouteIcons.PRIORITY_NEUTRAL_DIM : priorityRestIcon(cardTier),
-            priorityHoverIcon(cardTier),
-            "Priority: " + cardTier.label + ", click to change",
-            () -> priorityMenu.accept(holder[0], method));
-        IconActionLabel priority = holder[0];
-        var actionWrap = new JPanel(new GridBagLayout());
-        actionWrap.setOpaque(false);
-        actionWrap.setPreferredSize(new Dimension(CONTROL_SIZE, CONTROL_SIZE));
-        actionWrap.add(control(priority));
-        row.add(actionWrap, BorderLayout.EAST);
+        addPriority(row, method);
+        return row;
+    }
+
+    private void addPriority(JPanel row, TeleportMethod method) {
+        var priority = priorityControl(method, plugin.getMethodPriority(method), true, anchor -> priorityMenu.accept(anchor, method));
+        row.add(verticallyCentered(control(priority)), BorderLayout.EAST);
 
         // Reveal only this row's control on hover, not the whole card.
-        MethodPriority hoverTier = cardTier;
-        addHoverRecursively(row, hovered -> priority.setRestIcon(hovered ? priorityHoverIcon(hoverTier)
-                : (hoverTier == MethodPriority.NORMAL ? RouteIcons.PRIORITY_NEUTRAL_DIM : priorityRestIcon(hoverTier))));
-        return row;
+        priority.highlightWithin(row);
     }
 }

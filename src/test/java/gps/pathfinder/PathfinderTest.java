@@ -32,6 +32,7 @@ import org.mockito.Mock;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.MockitoJUnitRunner;
+import gps.HostedHouse;
 import gps.ItemVariations;
 import gps.PrimitiveIntHashMap;
 import gps.ShortestPathConfig;
@@ -43,6 +44,7 @@ import gps.transport.TransportLoader;
 import gps.TypeOverrides;
 import gps.transport.TransportType;
 import gps.transport.requirement.TransportItems;
+import gps.transport.requirement.ItemRequirement;
 
 @SuppressWarnings("SameParameterValue")
 @RunWith(MockitoJUnitRunner.class)
@@ -60,6 +62,7 @@ public class PathfinderTest
 	@Mock
 	ShortestPathConfig config;
 	private PathfinderConfig pathfinderConfig;
+	private Map<Integer, Integer> checkedCharges = Map.of();
 
 	@After
 	public void clearTypeOverrides()
@@ -72,6 +75,266 @@ public class PathfinderTest
 	{
 		when(config.calculationCutoff()).thenReturn(30);
 		when(config.currencyThreshold()).thenReturn(10000000);
+	}
+
+	@Test
+	public void shantayTripWalksOutOfTheCellThroughItsOneWayLock()
+	{
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of());
+		int shantay = WorldPointUtil.packWorldPoint(3304, 3124, 0);
+		int port = WorldPointUtil.packWorldPoint(3016, 3183, 0);
+		List<PathStep> path = runPathfinder(shantay, port).getPath();
+		assertEquals(port, path.get(path.size() - 1).getPackedPosition());
+		List<Integer> actions = new ArrayList<>();
+		for (PathStep step : path)
+		{
+			if (step.getTransport() != null)
+			{
+				actions.add(step.getTransport().objectId());
+			}
+		}
+		assertEquals(List.of(4642, 9565), actions);
+		int inside = WorldPointUtil.packWorldPoint(3014, 3181, 0);
+		int outside = WorldPointUtil.packWorldPoint(3014, 3182, 0);
+		assertFalse(transportsForStep(outside, false).stream().anyMatch(row -> row.getDestination() == inside));
+	}
+
+	@Test
+	public void jarvaldChargesOnDepartureAndCanBringAnUnfundedVisitorBack()
+	{
+		int mainland = WorldPointUtil.packWorldPoint(2621, 3683, 0);
+		int island = WorldPointUtil.packWorldPoint(2544, 3761, 0);
+		setupInventory(new Item(ItemID.COINS, 999));
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of());
+		assertFalse(transportsForStep(mainland, false).stream().anyMatch(row -> row.getDestination() == island));
+		assertTrue(transportsForStep(island, false).stream().anyMatch(row -> row.getDestination() == mainland));
+		setupInventory(new Item(ItemID.COINS, 1000));
+		pathfinderConfig.refresh();
+		List<PathStep> outward = runPathfinder(mainland, island).getPath();
+		Transport ferry = outward.get(outward.size() - 1).getTransport();
+		Assert.assertNotNull(ferry);
+		assertEquals(island, ferry.getDestination());
+		assertEquals(1000, PathfinderConfig.baseCoinFare(ferry));
+		setupInventory(new Item(ItemID.COINS, 1000));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of());
+		when(client.getVarpValue(VarPlayerID.VIKING)).thenReturn(9);
+		pathfinderConfig = new TestPathfinderConfig(client, config, QuestState.FINISHED, false, false);
+		pathfinderConfig.refresh();
+		var fares = new ArrayList<Integer>();
+		for (Transport row : transportsForStep(mainland, false))
+		{
+			if (row.getDestination() == island) fares.add(PathfinderConfig.baseCoinFare(row));
+		}
+		assertEquals("Fremennik passengers only see the free fare", List.of(0), fares);
+	}
+
+	@Test
+	public void kathyRowsNorthForTheFareCharmOrAcceptedQuest()
+	{
+		int south = WorldPointUtil.packWorldPoint(2368, 3486, 0);
+		int north = WorldPointUtil.packWorldPoint(2357, 3641, 0);
+		Item charm = new Item(ItemID.RING_OF_CHAROS_UNLOCKED, 1);
+		setupInventory(new Item(ItemID.COINS, 49), new Item(ItemID.RING_OF_CHAROS, 1));
+		setupEquipment();
+		when(config.includeBankPath()).thenReturn(true);
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY_AND_BANK, Map.of(VarbitID.SWANSONG, 0));
+		assertFalse(kathyOffersPassage(south, north, false));
+		pathfinderConfig.setBankSnapshot(new Item[]{charm});
+		pathfinderConfig.refresh();
+		assertFalse(kathyOffersPassage(south, north, false));
+		assertTrue("a real bank stop can supply the charm", kathyOffersPassage(south, north, true));
+
+		setupInventory(new Item(ItemID.COINS, 50));
+		pathfinderConfig.refresh();
+		Pathfinder trip = runPathfinder(south, north);
+		assertEquals(north, lastTile(trip));
+		Transport boat = trip.getPath().get(trip.getPath().size() - 1).getTransport();
+		assertEquals("Talk-to Kathy Corkat 4298", boat.getObjectInfo());
+		assertEquals(50, pathfinderConfig.effectiveCoinFare(boat));
+
+		setupInventory(charm);
+		pathfinderConfig.refresh();
+		assertTrue("a carried ring can be equipped before speaking", kathyOffersPassage(south, north, false));
+		setupInventory();
+		setupEquipment(charm);
+		pathfinderConfig.refresh();
+		assertTrue(kathyOffersPassage(south, north, false));
+		setupEquipment();
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(10);
+		pathfinderConfig.refresh();
+		assertTrue("Herman has accepted the player's help", kathyOffersPassage(south, north, false));
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(200);
+		pathfinderConfig.refresh();
+		assertTrue(kathyOffersPassage(south, north, false));
+	}
+
+	@Test
+	public void kathyOffersAFreeSpokenReturnBeforeTheQuest()
+	{
+		int north = WorldPointUtil.packWorldPoint(2357, 3641, 0);
+		int south = WorldPointUtil.packWorldPoint(2368, 3486, 0);
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.NOT_STARTED, 1, TeleportationItem.INVENTORY, Map.of(VarbitID.SWANSONG, 0));
+		Pathfinder trip = runPathfinder(north, south);
+		assertEquals(south, lastTile(trip));
+		Transport boat = trip.getPath().get(trip.getPath().size() - 1).getTransport();
+		assertEquals("Talk-to Kathy Corkat 4299", boat.getObjectInfo());
+		assertEquals(0, pathfinderConfig.effectiveCoinFare(boat));
+		when(client.getVarbitValue(VarbitID.SWANSONG)).thenReturn(200);
+		pathfinderConfig.refresh();
+		assertTrue(transportsForStep(north, false).stream().anyMatch(row -> row.getDestination() == south
+			&& "Travel Kathy Corkat 4299".equals(row.getObjectInfo())));
+	}
+
+	private boolean kathyOffersPassage(int from, int to, boolean bankVisited)
+	{
+		return transportsForStep(from, bankVisited).stream().anyMatch(row -> row.getType() == TransportType.BOAT
+			&& row.getDestination() == to && row.getObjectInfo().contains("Kathy Corkat"));
+	}
+
+	@Test
+	public void lunarBankerReturnsToRellekkaOnlyWhenTheCharacterCanBeEjected()
+	{
+		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
+		Item seal = new Item(ItemID.LUNAR_SEAL_OF_PASSAGE, 1);
+		when(config.includeBankPath()).thenReturn(true);
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY_AND_BANK, Map.of(2448, 200));
+		pathfinderConfig.setBankSnapshot(new Item[]{seal});
+		pathfinderConfig.refresh();
+		assertTrue(lunarInteraction(booth, false, 3843));
+		assertTrue("a seal stored in the bank can stay there", lunarInteraction(booth, true, 3843));
+		int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		Pathfinder walk = runPathfinder(booth, dock);
+		assertEquals(dock, lastTile(walk));
+		assertTrue(walk.getPath().stream().anyMatch(step -> step.getTransport() != null && Integer.valueOf(3843).equals(step.getTransport().objectId())
+			&& step.getPackedPosition() == WorldPointUtil.packWorldPoint(2630, 3678, 0)));
+
+		setupInventory(seal);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, false, 3843));
+		setupInventory();
+		setupEquipment(seal);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, true, 3843));
+		Pathfinder fallback = runPathfinder(booth, dock);
+		assertEquals(dock, lastTile(fallback));
+		assertTrue(usedTransportWithDisplayInfo(fallback, TransportType.SHIP, "Pirates' Cove"));
+		assertTrue(usedTransportWithDisplayInfo(fallback, TransportType.BOAT, "Rellekka"));
+		PathfinderConfig owned = pathfinderConfig;
+		pathfinderConfig = owned.copyForPlanning();
+		pathfinderConfig.refresh();
+		assertFalse("All cannot make a banker eject a sealed player", lunarInteraction(booth, false, 3843));
+		setupEquipment();
+		when(client.getVarbitValue(VarbitID.FREMENNIK_DIARY_ELITE_COMPLETE)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertFalse(lunarInteraction(booth, false, 3843));
+	}
+
+	@Test
+	public void lunarScrollAndBankerCarryThePlayerFromOutsideToTheWesternDock()
+	{
+		int grandExchange = WorldPointUtil.packWorldPoint(3165, 3487, 0);
+		int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		setupInventory(new Item(ItemID.TELEPORTSCROLL_LUNARISLE, 1));
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of(VarbitID.LUNAR_QUEST_MAIN, 200));
+
+		Pathfinder trip = runPathfinder(grandExchange, dock);
+		List<PathStep> path = trip.getPath();
+		assertEquals(grandExchange, path.get(0).getPackedPosition());
+		assertEquals(dock, lastTile(trip));
+		List<PathStep> rides = new ArrayList<>();
+		for (PathStep step : path)
+		{
+			if (step.getTransport() != null)
+			{
+				rides.add(step);
+			}
+		}
+		assertEquals(2, rides.size());
+		PathStep scroll = rides.get(0);
+		assertEquals(1, path.indexOf(scroll));
+		assertTrue(scroll.getTransport().isType(TransportType.TELEPORTATION_ITEM));
+		assertTrue(scroll.getTransport().hasDisplayInfo("Lunar isle teleport"));
+		assertEquals(WorldPointUtil.packWorldPoint(2094, 3913, 0), scroll.getPackedPosition());
+
+		PathStep banker = rides.get(1);
+		assertEquals(Integer.valueOf(3843), banker.getTransport().objectId());
+		int arrival = path.indexOf(banker);
+		assertTrue(arrival > 2);
+		assertTrue(path.subList(2, arrival).stream().allMatch(PathStep::isWalking));
+		assertTrue(Set.of(WorldPointUtil.packWorldPoint(2097, 3919, 0), WorldPointUtil.packWorldPoint(2098, 3919, 0))
+			.contains(path.get(arrival - 1).getPackedPosition()));
+		assertEquals(WorldPointUtil.packWorldPoint(2630, 3678, 0), banker.getPackedPosition());
+		assertTrue(arrival < path.size() - 1);
+		assertTrue(path.subList(arrival + 1, path.size()).stream().allMatch(PathStep::isWalking));
+	}
+
+	@Test
+	public void lunarReturnOrbNeedsTheClaimedRewardAndRemainsAvailableWithTheSealWorn()
+	{
+		final int orbNorth = WorldPointUtil.packWorldPoint(2101, 3918, 0);
+		final int booth = WorldPointUtil.packWorldPoint(2098, 3919, 0);
+		setupInventory();
+		setupEquipment(new Item(ItemID.LUNAR_SEAL_OF_PASSAGE, 1));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY,
+			Map.of(2448, 200, VarbitID.FREMENNIK_DIARY_ELITE_COMPLETE, 1));
+		PathfinderConfig owned = pathfinderConfig;
+		pathfinderConfig = owned.copyForPlanning();
+		pathfinderConfig.refresh();
+		assertFalse("an unclaimed orb is visible but unusable", lunarInteraction(orbNorth, false, 30160));
+		when(client.getVarbitValue(VarbitID.FREMENNIK_ELITE_REWARD)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertTrue(lunarInteraction(orbNorth, false, 30160));
+		assertTrue(lunarInteraction(WorldPointUtil.packWorldPoint(2100, 3917, 0), true, 30160));
+		assertFalse(lunarInteraction(booth, false, 3843));
+		pathfinderConfig = owned;
+		pathfinderConfig.refresh();
+		final int dock = WorldPointUtil.packWorldPoint(2620, 3685, 0);
+		Pathfinder trip = runPathfinder(orbNorth, dock);
+		assertEquals(dock, lastTile(trip));
+		assertTrue(trip.getPath().stream().anyMatch(step -> step.getTransport() != null
+			&& Integer.valueOf(30160).equals(step.getTransport().objectId())));
+		when(client.getVarbitValue(2448)).thenReturn(124);
+		pathfinderConfig.refresh();
+		assertFalse("Lunar Isle has not been reached", lunarInteraction(orbNorth, false, 30160));
+	}
+
+	@Test
+	public void bankedAbsenceItemsDoNotBlockTheMaplessCaveOrFungusFreeStaircase()
+	{
+		// Fixed outgoing edges where taking the physical item would change the result.
+		int[][] cases = {{2376, 2562, 3024, 2523, 3070}, {4075, 2691, 4437, 2712, 4593}};
+		for (int[] link : cases)
+		{
+			Item item = new Item(link[0], 1);
+			when(config.includeBankPath()).thenReturn(true);
+			setupInventory();
+			setupEquipment();
+			setupConfigWithBank(item);
+			int origin = WorldPointUtil.packWorldPoint(link[1], link[2], 0);
+			int end = WorldPointUtil.packWorldPoint(link[3], link[4], 0);
+			assertTrue(transportsForStep(origin, true).stream().anyMatch(row -> row.getDestination() == end));
+			setupInventory(item);
+			pathfinderConfig = pathfinderConfig.copyForPlanning();
+			pathfinderConfig.refresh();
+			assertFalse(transportsForStep(origin, false).stream().anyMatch(row -> row.getDestination() == end));
+		}
+		var parser = gps.transport.parser.FieldParser.ITEMS;
+		assertFalse(parser.parse("HEADSLOT=0&CAPESLOT=0").requiresAbsentItem());
+		assertFalse(parser.parse("9083=0&995=1").requiresAbsentItem());
+		assertFalse(parser.parse("AIR_RUNE=0").requiresAbsentItem());
+	}
+
+	private boolean lunarInteraction(int origin, boolean bankVisited, int id)
+	{
+		return transportsForStep(origin, bankVisited).stream().anyMatch(t -> Integer.valueOf(id).equals(t.objectId()));
 	}
 
 	@Test
@@ -908,7 +1171,8 @@ public class PathfinderTest
 	{
 
 		// Setup whistle in inventory
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 
 		// With whistle cost threshold, platform should be preferred
 		when(config.costQuetzalWhistle()).thenReturn(10);
@@ -932,7 +1196,8 @@ public class PathfinderTest
 	{
 
 		// Setup whistle in inventory
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 
 		// Even with zero additional whistle cost
 		when(config.costQuetzalWhistle()).thenReturn(0);
@@ -994,7 +1259,8 @@ public class PathfinderTest
 	public void testQuetzalWhistleCostBoundary()
 	{
 
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 		int nearAldarinPlatform = WorldPointUtil.packWorldPoint(1390, 2901, 0); // 1 tile away
 		int hunterGuild = WorldPointUtil.packWorldPoint(1585, 3053, 0);
 
@@ -1022,7 +1288,8 @@ public class PathfinderTest
 	public void testWhistleUsedFromFarAway()
 	{
 
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 		// Zero differential so the whistle is clearly the cheapest option
 		when(config.costQuetzalWhistle()).thenReturn(0);
 		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY);
@@ -1055,7 +1322,8 @@ public class PathfinderTest
 	{
 		when(config.costConsumableTeleportationItems()).thenReturn(6);
 		when(config.costQuetzalWhistle()).thenReturn(0);
-		setupInventory(new Item(29271, 1)); // Quetzal whistle
+		setupInventory(new Item(29271, 1)); // A checked, charged basic quetzal whistle
+		checkedCharges = Map.of(29271, 2);
 		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY);
 
 		int nearAldarin = WorldPointUtil.packWorldPoint(1390, 2901, 0);
@@ -1487,6 +1755,105 @@ public class PathfinderTest
 	}
 
 	@Test
+	public void eagleFlightsRequireTheQuestAndRopeAndConnectEveryNestViaThePeak()
+	{
+		TypeOverrides.only(TransportType.TRANSPORT, TransportType.EAGLE);
+		int[] departures = {WorldPointUtil.packWorldPoint(2019, 4958, 3), WorldPointUtil.packWorldPoint(2515, 9322, 0),
+			WorldPointUtil.packWorldPoint(2729, 10203, 0)};
+		int[] birds = {1487, 1488, 1489};
+		setupInventory();
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY_AND_BANK, Map.of(2780, 40, 3088, 1, 3109, 3));
+		for (int i = 0; i < birds.length; i++)
+		{
+			assertFalse(eagleStep(departures[i], birds[i]));
+		}
+		Item rope = new Item(ItemID.ROPE, 1);
+		pathfinderConfig.setBankSnapshot(new Item[]{rope});
+		when(config.includeBankPath()).thenReturn(true);
+		pathfinderConfig.refresh();
+		assertFalse(eagleStep(departures[0], birds[0]));
+		assertTrue(transportsForStep(departures[0], true).stream().anyMatch(t -> Integer.valueOf(birds[0]).equals(t.objectId())));
+		setupInventory(rope);
+		setupConfig(QuestState.IN_PROGRESS, 99, TeleportationItem.INVENTORY, Map.of());
+		assertFalse(eagleStep(departures[0], birds[0]));
+		setupConfig(QuestState.FINISHED, 99, TeleportationItem.INVENTORY, Map.of(2780, 40, 3088, 1, 3109, 3));
+		for (int i = 0; i < birds.length; i++)
+		{
+			assertTrue(eagleStep(departures[i], birds[i]));
+		}
+
+		int peak = WorldPointUtil.packWorldPoint(2328, 3496, 0);
+		int[] outside = {WorldPointUtil.packWorldPoint(3405, 3159, 0), WorldPointUtil.packWorldPoint(2513, 2927, 0),
+			WorldPointUtil.packWorldPoint(2740, 3830, 1)};
+		for (int i = 0; i < outside.length; i++)
+		{
+			assertEagleJourney(peak, outside[i], birds[i]);
+			assertEagleJourney(outside[i], peak, birds[i]);
+		}
+		assertEagleJourney(outside[2], outside[1], 1489, 1488);
+	}
+
+	private void assertEagleJourney(int from, int to, Integer... expectedBirds)
+	{
+		Pathfinder trip = runPathfinder(from, to);
+		assertEquals(to, lastTile(trip));
+		List<Integer> birds = new ArrayList<>();
+		for (PathStep step : trip.getPath())
+		{
+			Integer id = step.getTransport() == null ? null : step.getTransport().objectId();
+			if (step.getTransport() != null && step.getTransport().getType() == TransportType.EAGLE)
+			{
+				assertTrue(step.getTransport().method().routeLabel().startsWith("Eagle to "));
+				assertFalse(step.getTransport().isConsumable());
+				birds.add(id);
+			}
+		}
+		assertEquals(Arrays.asList(expectedBirds), birds);
+	}
+
+	private boolean eagleStep(int from, int id)
+	{
+		return transportsForStep(from, false).stream().anyMatch(t -> Integer.valueOf(id).equals(t.objectId()));
+	}
+
+	@Test
+	public void eagleCaveAccessRespectsTheDirectionAndUnlockState()
+	{
+		int desert = WorldPointUtil.packWorldPoint(3405, 3159, 0);
+		int insideDesert = WorldPointUtil.packWorldPoint(3419, 9562, 0);
+		int jungle = WorldPointUtil.packWorldPoint(2513, 2927, 0);
+		int insideJungle = WorldPointUtil.packWorldPoint(2526, 9324, 0);
+		int foot = WorldPointUtil.packWorldPoint(2740, 3830, 1);
+		int top = WorldPointUtil.packWorldPoint(2744, 3830, 1);
+		setupInventory(new Item(ItemID.ROPE, 1));
+		setupEquipment();
+		setupConfig(QuestState.FINISHED, 34, TeleportationItem.INVENTORY, Map.of(3109, 2));
+		assertFalse(eagleStep(foot, 19846));
+		assertFalse(eagleStep(top, 19847));
+		assertFalse(eagleStep(desert, 19798));
+		assertFalse(eagleStep(insideDesert, 19791));
+		assertTrue("The diary flight can reach the nest before its surface exit opens",
+			eagleStep(WorldPointUtil.packWorldPoint(2019, 4958, 3), 1487));
+		assertFalse(eagleStep(jungle, 19988));
+		assertTrue(eagleStep(insideJungle, 19759));
+		when(client.getBoostedSkillLevel(Skill.AGILITY)).thenReturn(35);
+		when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(45);
+		pathfinderConfig.refresh();
+		assertTrue(eagleStep(foot, 19846));
+		assertTrue(eagleStep(top, 19847));
+		assertTrue(eagleStep(desert, 19798));
+		assertFalse(eagleStep(insideDesert, 19791));
+		when(client.getVarbitValue(3088)).thenReturn(1);
+		when(client.getVarbitValue(3109)).thenReturn(3);
+		when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(1);
+		pathfinderConfig.refresh();
+		assertTrue(eagleStep(desert, 19798));
+		assertTrue(eagleStep(insideDesert, 19791));
+		assertTrue(eagleStep(jungle, 19988));
+	}
+
+	@Test
 	public void testTransportItems()
 	{
 		// Varrock Teleport
@@ -1503,16 +1870,10 @@ public class PathfinderTest
 		TransportItems expected;
 		if (actual != null)
 		{
-			expected = new TransportItems(
-				new int[][]{
-					ItemVariations.fromName("AIR_RUNE").getIds(),
-					ItemVariations.fromName("FIRE_RUNE").getIds(),
-					ItemVariations.fromName("LAW_RUNE").getIds()},
-				new int[][]{
-					ItemVariations.fromName("STAFF_OF_AIR").getIds(),
-					ItemVariations.fromName("STAFF_OF_FIRE").getIds(), null},
-				new int[][]{null, ItemVariations.fromName("TOME_OF_FIRE").getIds(), null},
-				new int[]{3, 1, 1});
+			expected = new TransportItems(List.of(
+				new ItemRequirement(ItemVariations.fromName("AIR_RUNE").getIds(), ItemVariations.fromName("STAFF_OF_AIR").getIds(), null, 3),
+				new ItemRequirement(ItemVariations.fromName("FIRE_RUNE").getIds(), ItemVariations.fromName("STAFF_OF_FIRE").getIds(), ItemVariations.fromName("TOME_OF_FIRE").getIds(), 1),
+				new ItemRequirement(ItemVariations.fromName("LAW_RUNE").getIds(), null, null, 1)));
 			assertEquals(expected, actual);
 		}
 
@@ -1528,17 +1889,9 @@ public class PathfinderTest
 		}
 		if (actual != null)
 		{
-			expected = new TransportItems(
-				new int[][]{
-					ItemVariations.fromName("FIRE_RUNE").getIds(),
-					ItemVariations.fromName("LAW_RUNE").getIds()},
-				new int[][]{
-					ItemVariations.fromName("STAFF_OF_FIRE").getIds(),
-					null},
-				new int[][]{
-					ItemVariations.fromName("TOME_OF_FIRE").getIds(),
-					null},
-				new int[]{2, 2});
+			expected = new TransportItems(List.of(
+				new ItemRequirement(ItemVariations.fromName("FIRE_RUNE").getIds(), ItemVariations.fromName("STAFF_OF_FIRE").getIds(), ItemVariations.fromName("TOME_OF_FIRE").getIds(), 2),
+				new ItemRequirement(ItemVariations.fromName("LAW_RUNE").getIds(), null, null, 2)));
 			assertEquals(expected, actual);
 		}
 	}
@@ -1561,8 +1914,9 @@ public class PathfinderTest
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(client.getClientThread()).thenReturn(Thread.currentThread());
 		when(client.getBoostedSkillLevel(any(Skill.class))).thenReturn(skillLevel);
+		when(client.getRealSkillLevel(any(Skill.class))).thenReturn(skillLevel);
 		when(config.useTeleportationItems()).thenReturn(useTeleportationItems);
-
+		pathfinderConfig.setCheckedCharges(checkedCharges);
 		pathfinderConfig.refresh();
 	}
 
@@ -1584,6 +1938,7 @@ public class PathfinderTest
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(client.getClientThread()).thenReturn(Thread.currentThread());
 		when(client.getBoostedSkillLevel(any(Skill.class))).thenReturn(skillLevel);
+		when(client.getRealSkillLevel(any(Skill.class))).thenReturn(skillLevel);
 		when(config.useTeleportationItems()).thenReturn(useTeleportationItems);
 		for (Map.Entry<Integer, Integer> entry : varbitValues.entrySet())
 		{
@@ -1641,6 +1996,11 @@ public class PathfinderTest
 		TeleportationItem useTeleportationItems)
 	{
 		setupConfig(questState, skillLevel, useTeleportationItems);
+		if (transportType == TransportType.MAGIC_MUSHTREE)
+		{
+			pathfinderConfig.setFossilUnlocks(15);
+			pathfinderConfig.refresh();
+		}
 
 		int counter = 0;
 		int cheaperRoutes = 0;
@@ -1690,14 +2050,14 @@ public class PathfinderTest
 	{
 		setupConfig(QuestState.FINISHED, 99, TeleportationItem.NONE);
 
-		// Count expected transports from the full transport list
+		// This fixture is outside a host. Guest-only departures exist in the raw graph.
 		int expectedCount = 0;
 		Transport sampleTransport = null;
 		for (int origin : transports.keySet())
 		{
 			for (Transport transport : transports.get(origin))
 			{
-				if (transportType.equals(transport.getType()))
+				if (transportType.equals(transport.getType()) && !HostedHouse.isRoute(transport))
 				{
 					expectedCount++;
 					if (sampleTransport == null)
@@ -1714,6 +2074,7 @@ public class PathfinderTest
 		{
 			if (transportType.equals(t.getType()))
 			{
+				assertFalse("Guest-only departure available outside a host", HostedHouse.isRoute(t));
 				actualCount++;
 			}
 		}
@@ -1913,9 +2274,9 @@ public class PathfinderTest
 				{
 					continue;
 				}
-				int[][] reqs = items.getItems();
-				for (int[] inner : reqs)
+				for (ItemRequirement requirement : items.getRequirements())
 				{
+					int[] inner = requirement.getItemIds();
 					if (inner == null)
 					{
 						continue;

@@ -1,5 +1,6 @@
 package gps;
 
+import gps.Destinations.Entry;
 import java.util.*;
 
 /**
@@ -11,8 +12,8 @@ final class SearchHistory {
     static final int LIMIT = 10;
 
     /** A new list with {@code entry} at the front, duplicates removed, capped at {@link #LIMIT}. */
-    static List<Destinations.Entry> push(List<Destinations.Entry> history, Destinations.Entry entry) {
-        List<Destinations.Entry> out = new ArrayList<>();
+    static List<Entry> push(List<Entry> history, Entry entry) {
+        List<Entry> out = new ArrayList<>();
         out.add(entry);
         for (var old : history) {
             if (out.size() >= LIMIT) break;
@@ -21,26 +22,23 @@ final class SearchHistory {
         return out;
     }
 
-    static String serialize(List<Destinations.Entry> history) {
-        var sb = new StringBuilder();
-        for (var entry : history) {
-            if (sb.length() > 0) sb.append('\n');
-            sb.append(entry.category).append('\t').append(entry.name).append('\t').append(entry.packedPosition);
-        }
-        return sb.toString();
+    static String serialize(List<Entry> history) {
+        var rows = new StringJoiner("\n");
+        for (var entry : history) rows.add(entry.category + "\t" + entry.name + "\t" + entry.packedPosition);
+        return rows.toString();
     }
 
-    static List<Destinations.Entry> deserialize(String raw) { return deserialize(raw, LIMIT); }
+    static List<Entry> deserialize(String raw) { return deserialize(raw, LIMIT); }
 
     /** Deserializes an entry list with a caller-chosen cap (the favourites list allows more rows). */
-    static List<Destinations.Entry> deserialize(String raw, int limit) {
-        List<Destinations.Entry> out = new ArrayList<>();
+    static List<Entry> deserialize(String raw, int limit) {
+        List<Entry> out = new ArrayList<>();
         if (raw == null || raw.isEmpty()) return out;
         for (var line : raw.split("\\R")) {
             String[] fields = line.split("\t");
             if (fields.length < 3) continue;
             try {
-                out.add(new Destinations.Entry(fields[0], fields[1], Integer.parseInt(fields[2])));
+                out.add(new Entry(fields[0], fields[1], Integer.parseInt(fields[2])));
                 if (out.size() >= limit) break;
             }
             catch (NumberFormatException e) {

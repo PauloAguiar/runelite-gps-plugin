@@ -5,10 +5,15 @@
 section	path
 Land pathfinding	gps/pathfinder/Pathfinder.java
 Land pathfinding	gps/pathfinder/NodeGraph.java
+Land pathfinding	gps/pathfinder/CooldownFrontier.java
+Land pathfinding	gps/pathfinder/RegionCosts.java
+Land pathfinding	gps/pathfinder/JourneySupplies.java
+Land pathfinding	gps/pathfinder/TravelCooldowns.java
 Land pathfinding	gps/pathfinder/CollisionMap.java
 Land pathfinding	gps/pathfinder/SplitFlagMap.java
 Land pathfinding	gps/pathfinder/VisitedTiles.java
 Land pathfinding	gps/pathfinder/IntMinHeap.java
+Land pathfinding	gps/pathfinder/LongHeap.java
 Land pathfinding	gps/pathfinder/IntBucketQueue.java
 Land pathfinding	gps/pathfinder/IntDeque.java
 Land pathfinding	gps/pathfinder/TentativeCosts.java
@@ -45,6 +50,16 @@ Transport and world data	gps/SpiritTreeSync.java
 Transport and world data	gps/PlayerOwnedHouse.java
 Transport and world data	gps/PohDetectionService.java
 Transport and world data	gps/PohScanner.java
+Transport and world data	gps/CheckedCharges.java
+Transport and world data	gps/RespawnPoint.java
+Transport and world data	gps/TravelMessage.java
+Transport and world data	gps/FossilTravel.java
+Transport and world data	gps/HostedHouse.java
+Transport and world data	gps/HostedHouseVisit.java
+Transport and world data	gps/PohFurnitureSettings.java
+Transport and world data	gps/PohMount.java
+Transport and world data	gps/PohNexus.java
+Transport and world data	gps/HouseApproach.java
 Transport and world data	gps/SceneObjects.java
 Transport and world data	gps/TeleportationItem.java
 Transport and world data	gps/JewelleryBoxTier.java
@@ -54,7 +69,6 @@ Destinations and search index	gps/Destination.java
 Destinations and search index	gps/DestinationRequirements.java
 Destinations and search index	gps/DestinationController.java
 Destinations and search index	gps/SearchMatcher.java
-Destinations and search index	gps/SearchAliases.java
 Destinations and search index	gps/SearchHistory.java
 Destinations and search index	gps/SearchMemory.java
 Destinations and search index	gps/BankDetour.java
@@ -62,6 +76,8 @@ Alternative routes engine	gps/AlternativeRoutesService.java
 Alternative routes engine	gps/AlternativeRoutesMode.java
 Alternative routes engine	gps/RouteAcceptance.java
 Alternative routes engine	gps/RouteOption.java
+Alternative routes engine	gps/RoundTripItems.java
+Alternative routes engine	gps/OwnedRoutes.java
 Alternative routes engine	gps/RouteSession.java
 Alternative routes engine	gps/RouteController.java
 Alternative routes engine	gps/RoutePreferences.java
@@ -76,7 +92,6 @@ Alternative routes engine	gps/PendingTask.java
 Directions and in-game overlays	gps/RouteDirectionsOverlay.java
 Directions and in-game overlays	gps/PathTileOverlay.java
 Directions and in-game overlays	gps/PathMapOverlay.java
-Directions and in-game overlays	gps/PathMapTooltipOverlay.java
 Directions and in-game overlays	gps/PathMinimapOverlay.java
 Directions and in-game overlays	gps/MinimapClip.java
 Directions and in-game overlays	gps/WorldMapProjection.java
@@ -85,34 +100,39 @@ Directions and in-game overlays	gps/ArrowHead.java
 Directions and in-game overlays	gps/RouteDirections.java
 Directions and in-game overlays	gps/DirectionsCache.java
 Directions and in-game overlays	gps/RouteProgress.java
+Directions and in-game overlays	gps/GpsOverlay.java
+Directions and in-game overlays	gps/RouteObjectHighlight.java
 Directions and in-game overlays	gps/OffRouteTracker.java
 Directions and in-game overlays	gps/JourneyTracker.java
 Directions and in-game overlays	gps/RouteItemCue.java
 Directions and in-game overlays	gps/RouteItemMark.java
 Directions and in-game overlays	gps/RouteItemOverlay.java
-Directions and in-game overlays	gps/SpellbookOverlay.java
+Directions and in-game overlays	gps/RouteWidgetOverlay.java
+Directions and in-game overlays	gps/NetworkMenuRows.java
+Directions and in-game overlays	gps/ScrollBookRows.java
 Directions and in-game overlays	gps/SpellWidgets.java
 Directions and in-game overlays	gps/FairyRingHighlighter.java
 Directions and in-game overlays	gps/OverlaySettings.java
 Directions and in-game overlays	gps/MapMenu.java
 Swing side panel	gps/ShortestPathPanel.java
 Swing side panel	gps/RouteListView.java
+Swing side panel	gps/RouteCardGroup.java
 Swing side panel	gps/MethodCatalogView.java
 Swing side panel	gps/PanelWidgets.java
 Swing side panel	gps/PanelHeaderView.java
 Swing side panel	gps/NoticesView.java
 Swing side panel	gps/ConfigSectionsView.java
+Swing side panel	gps/TravelText.java
 Swing side panel	gps/TravelOptionsView.java
 Swing side panel	gps/DestinationSearchView.java
 Swing side panel	gps/SidebarButton.java
 Swing side panel	gps/IconActionLabel.java
 Swing side panel	gps/ScrollableBox.java
 Swing side panel	gps/RouteIcons.java
-Swing side panel	gps/TransportTypePresentation.java
+Transport and world data	gps/transport/TransportTypePresentation.java
 Swing side panel	gps/PanelVarbits.java
 Swing side panel	gps/IssueReport.java
 Swing side panel	gps/PluginHotkeys.java
-Swing side panel	gps/NearestBankHotkeys.java
 Config	gps/ShortestPathConfig.java
 Config	gps/ConfigOverrides.java
 Plugin glue, integration and debug	gps/ShortestPathPlugin.java

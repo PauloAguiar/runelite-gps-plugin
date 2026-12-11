@@ -91,8 +91,11 @@ public class ProvisionalDisplayTest
 	private static RouteOption route(int cost, TeleportMethod method)
 	{
 		List<PathStep> path = List.of(new PathStep(START, false), new PathStep(TARGET, false));
-		return new RouteOption(path, List.of(method), List.of(1), List.of(1), cost, cost, true,
+		RouteOption route = new RouteOption(path, List.of(method), List.of(1), List.of(1), cost, cost, true,
 			Set.of(), List.of(0), 0);
+		// The default bank planning mode publishes this executable flag from the owned search.
+		route.markUsableNow();
+		return route;
 	}
 
 	@Test

@@ -2,6 +2,7 @@ package gps.pathfinder;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static net.runelite.api.Constants.REGION_SIZE;
 
 import org.junit.Test;
 import gps.WorldPointUtil;
@@ -11,6 +12,35 @@ public class VisitedTilesTest
 	private static CollisionMap collisionMap()
 	{
 		return new CollisionMap(SplitFlagMap.fromResources());
+	}
+
+	@Test
+	public void outsideTheEasternMapEdgeCannotAliasTheWesternTileOnTheNextRow()
+	{
+		CollisionMap map = collisionMap();
+		SplitFlagMap.RegionExtent bounds = SplitFlagMap.getRegionExtents();
+		int west = bounds.getMinX() * REGION_SIZE;
+		int beyondEast = (bounds.getMaxX() + 1) * REGION_SIZE;
+		int north = 2048;
+		assertTrue(map.n(west, north, 0));
+		assertFalse(map.n(beyondEast, north - REGION_SIZE, 0));
+
+		VisitedTiles visited = new VisitedTiles(map);
+		assertFalse(visited.set(beyondEast, north - REGION_SIZE, 0, false));
+		assertTrue(visited.set(west, north, 0, false));
+	}
+
+	@Test
+	public void unallocatedAndMissingPlanesKeepTheirDifferentVisitedStates()
+	{
+		VisitedTiles visited = new VisitedTiles(collisionMap());
+		assertFalse(visited.get(3200, 3200, 4, false));
+		assertTrue(visited.set(3200, 3200, 0, false));
+		assertTrue(visited.get(3200, 3200, 4, false));
+		assertFalse(visited.set(3200, 3200, 4, false));
+		assertFalse(visited.get(3201, 3200, 0, false));
+		visited.clear();
+		assertFalse(visited.get(3200, 3200, 4, false));
 	}
 
 	@Test

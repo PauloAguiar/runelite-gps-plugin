@@ -33,8 +33,10 @@ import lombok.RequiredArgsConstructor;
     }
 
     /** The +Ns / -Ns chip text ("" for no adjustment). */
-    public String chipText() {
-        if (adjustSeconds == 0) return "";
-        return (adjustSeconds > 0 ? "+" : "−") + Math.abs(adjustSeconds) + "s";
+    public String chipText() { return chipText(adjustSeconds); }
+
+    static String chipText(int seconds) {
+        if (seconds == 0) return "";
+        return (seconds > 0 ? "+" : "") + seconds + "s";
     }
 }

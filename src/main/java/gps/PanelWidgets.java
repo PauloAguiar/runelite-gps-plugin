@@ -2,13 +2,21 @@ package gps;
 
 import gps.transport.*;
 import java.awt.*;
-import java.awt.*;
 import java.awt.event.*;
 import java.util.*;
+import java.util.function.Consumer;
 import java.awt.image.*;
 import javax.swing.*;
 import javax.swing.border.*;
+import javax.swing.event.*;
 import net.runelite.client.ui.*;
+import net.runelite.client.ui.components.IconTextField;
+
+import static gps.RouteIcons.*;
+import static gps.RouteIcons.Glyph.*;
+import static net.runelite.client.ui.ColorScheme.*;
+import static gps.transport.parser.TsvParser.*;
+import static net.runelite.client.ui.FontManager.*;
 
 /**
  * The side panel's shared chrome (panel series P1): the sizes and accent colours every section
@@ -17,6 +25,15 @@ import net.runelite.client.ui.*;
  * hover states and tooltips.
  */
 final class PanelWidgets {
+    private static final ResourceBundle SIDEBAR = ResourceBundle.getBundle("gps.sidebar");
+
+    static String sidebarText(String key) { return SIDEBAR.getString(key); }
+
+    static String sidebarText(String key, Object... values) {
+        return String.format(Locale.ROOT, sidebarText(key), values);
+    }
+
+    static final Cursor HAND = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
     static final int CONTROL_SIZE = 18;
     static final int METHOD_TEXT_WIDTH = 132;
     // Wrap width for message-banner text: the sidebar content (~192px after the panel's outer
@@ -35,23 +52,97 @@ final class PanelWidgets {
     static final Color SAIL_DOT_COLOUR = new Color(0x2E86C1);
     // Teleport-item dots are coloured by charge model, permanent (reusable) against charged
     // (consumes a charge or the item), so the two read apart in a route card.
-    static final Color PERMANENT_ITEM_DOT = new Color(0x4DB6AC); // teal
     static final Color CHARGED_ITEM_DOT = new Color(0xF2C14E);   // amber
+
+    private static final Map<String, Color> CATEGORY_COLOURS =
+        resourceIndex("/category-colours.tsv", row -> new Color(Integer.parseInt(row[1], 16)));
+
+    static final Color PERMANENT_ITEM_DOT = CATEGORY_COLOURS.get("Items");
 
     // Stable, distinct-ish palette; categories without a fixed colour hash into it so the same
     // category always gets the same dot colour.
-    private static final Color[] CATEGORY_PALETTE = {
-        new Color(0x5B9BD5), // blue
-        new Color(0x4CAF50), // green
-        new Color(0xE97D3B), // orange
-        new Color(0xB46FD4), // purple
-        new Color(0x4DB6AC), // teal
-        new Color(0xE57399), // pink
-        new Color(0xC0A83B), // gold
-        new Color(0x7E8C9A), // slate
-        new Color(0x8BC34A), // lime
-        new Color(0xD15B5B), // red
-    };
+    private static final Color[] CATEGORY_PALETTE = resourceRows("/category-palette.tsv").stream()
+        .map(row -> Color.decode("#" + row[1])).toArray(Color[]::new);
+
+    static JScrollPane scrollingRows(JComponent rows) { return configureScroll(new JScrollPane(rows)); }
+
+    static JScrollPane configureScroll(JScrollPane scroll) {
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
+    }
+
+    static JPopupMenu darkMenu() {
+        var menu = new JPopupMenu();
+        menu.setBackground(DARKER_GRAY_COLOR);
+        menu.setBorder(BorderFactory.createLineBorder(MEDIUM_GRAY_COLOR));
+        return menu;
+    }
+
+    static void styleMenuItem(JMenuItem item) {
+        item.setBackground(DARKER_GRAY_COLOR);
+        item.setForeground(Color.WHITE);
+        item.setFont(getRunescapeSmallFont());
+    }
+
+    static JPanel panel(LayoutManager layout, Color background) {
+        JPanel panel = new JPanel(layout);
+        panel.setBackground(background);
+        return panel;
+    }
+
+    /** Horizontal sidebar row, with the same spacing on either side of its centre control. */
+    static JPanel row(int gap) { return row(gap, DARK_GRAY_COLOR); }
+
+    static JPanel row(int gap, Color background) { return panel(new BorderLayout(gap, 0), background); }
+
+    static JPanel transparentPanel(LayoutManager layout) {
+        JPanel panel = new JPanel(layout);
+        panel.setOpaque(false);
+        return panel;
+    }
+
+    static JPanel column(Color background) {
+        JPanel panel = new JPanel();
+        configureColumn(panel, background);
+        return panel;
+    }
+
+    static void configureColumn(JPanel panel, Color background) {
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBackground(background);
+    }
+
+    static void relayout(JComponent component) {
+        component.revalidate();
+        component.repaint();
+    }
+
+    static JLabel label(String text, Color colour) {
+        JLabel label = new JLabel(text);
+        label.setForeground(colour);
+        return label;
+    }
+
+    static JLabel smallLabel(String text, Color colour) {
+        JLabel label = label(text, colour);
+        label.setFont(getRunescapeSmallFont());
+        return label;
+    }
+
+    static IconTextField searchBox(Runnable update) {
+        var search = new IconTextField();
+        search.setIcon(IconTextField.Icon.SEARCH);
+        search.setBackground(DARKER_GRAY_COLOR);
+        search.setHoverBackgroundColor(DARK_GRAY_HOVER_COLOR);
+        search.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { update.run(); }
+            public void removeUpdate(DocumentEvent e) { update.run(); }
+            public void changedUpdate(DocumentEvent e) { update.run(); }
+        });
+        return search;
+    }
 
     /**
      * Wraps a component so that, in a BorderLayout WEST/EAST cell (stretched to the row's full
@@ -59,8 +150,7 @@ final class PanelWidgets {
      * staying left-aligned horizontally.
      */
     static JPanel verticallyCentered(Component content) {
-        var wrap = new JPanel(new GridBagLayout());
-        wrap.setOpaque(false);
+        var wrap = transparentPanel(new GridBagLayout());
         var gbc = new GridBagConstraints();
         gbc.anchor = GridBagConstraints.WEST;
         wrap.add(content, gbc);
@@ -74,25 +164,61 @@ final class PanelWidgets {
         return label;
     }
 
+    static JCheckBox check(String label, boolean selected, Consumer<Boolean> change) {
+        var box = new JCheckBox(label, selected);
+        box.setBackground(DARKER_GRAY_COLOR);
+        box.setForeground(LIGHT_GRAY_COLOR);
+        box.setAlignmentX(Component.LEFT_ALIGNMENT);
+        box.setFocusPainted(false);
+        // The look-and-feel's box is nearly invisible on the dark background: use the catalog's
+        // toggle glyphs instead (green check = on, grey cross = off, red on hover), dimmed while
+        // disabled.
+        box.setIcon(CROSS.icon);
+        box.setRolloverIcon(CROSS_HOVER.icon);
+        box.setSelectedIcon(CHECK.icon);
+        box.setRolloverSelectedIcon(CHECK_HOVER.icon);
+        box.setDisabledIcon(CROSS_DIM.icon);
+        box.setDisabledSelectedIcon(UIManager.getLookAndFeel().getDisabledIcon(box, CHECK.icon));
+        box.addActionListener(e -> change.accept(box.isSelected()));
+        return box;
+    }
+
     /** Shared subtle-button chrome: small font, outline, tight padding, hand cursor, hover lift. */
-    static JButton subtleButton(JButton button) {
-        button.setFont(FontManager.getRunescapeSmallFont());
+    static JButton subtleButton(JButton button) { return subtleButton(button, 8); }
+
+    static JButton actionButton(String label, Runnable action) {
+        var button = subtleButton(new JButton(label));
+        button.addActionListener(e -> action.run());
+        return fullWidth(button);
+    }
+
+    static JButton subtleButton(JButton button, int horizontalPadding) {
+        button.setFont(getRunescapeSmallFont());
         button.setForeground(Color.WHITE);
-        button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
+        button.setBackground(DARKER_GRAY_HOVER_COLOR);
         button.setFocusPainted(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR),
-            new EmptyBorder(3, 8, 3, 8)));
+        button.setCursor(HAND);
+        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(MEDIUM_GRAY_COLOR),
+            new EmptyBorder(3, horizontalPadding, 3, horizontalPadding)));
         button.addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) {
-                button.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
+                if (button.isEnabled()) button.setBackground(MEDIUM_GRAY_COLOR);
             }
 
             @Override public void mouseExited(MouseEvent e) {
-                button.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
+                button.setBackground(DARKER_GRAY_HOVER_COLOR);
             }
         });
         return button;
+    }
+
+    /** A fresh settings tree already has each child's own state. An off parent can only disable it. */
+    static void disableBranch(Component component) {
+        component.setEnabled(false);
+        component.setForeground(MEDIUM_GRAY_COLOR);
+        component.setCursor(Cursor.getDefaultCursor());
+        if (component instanceof Container)
+            for (var child : ((Container) component).getComponents()) disableBranch(child);
     }
 
     /** The first JTextField inside a composite component (IconTextField hides its own). */
@@ -109,25 +235,36 @@ final class PanelWidgets {
 
     /** A small white section title with the sections' vertical rhythm. */
     static JLabel sectionLabel(String text) {
-        var label = new JLabel(text);
-        label.setFont(FontManager.getRunescapeSmallFont());
-        label.setForeground(Color.WHITE);
-        label.setBorder(new EmptyBorder(6, 0, 4, 0));
+        var label = smallLabel(text, Color.WHITE);
+        pad(label, 6, 0, 4, 0);
         return label;
     }
 
-    /** Left-aligns a component and lets it stretch to the full width at its preferred height. */
-    static JComponent fullWidth(JComponent component) {
+    static void pad(JComponent component, int top, int left, int bottom, int right) {
+        component.setBorder(new EmptyBorder(top, left, bottom, right));
+    }
+
+    /** An inset row in a vertical BoxLayout lines up with the controls above it. */
+    static <T extends JComponent> T insetRow(T component, int top, int left, int bottom, int right) {
         component.setAlignmentX(Component.LEFT_ALIGNMENT);
-        component.setMaximumSize(new Dimension(Integer.MAX_VALUE, component.getPreferredSize().height));
+        pad(component, top, left, bottom, right);
+        return component;
+    }
+
+    /** Left-aligns a component and lets it stretch to the full width at its preferred height. */
+    static <T extends JComponent> T fullWidth(T component) {
+        return fullWidth(component, component.getPreferredSize().height);
+    }
+
+    static <T extends JComponent> T fullWidth(T component, int height) {
+        component.setAlignmentX(Component.LEFT_ALIGNMENT);
+        component.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
         return component;
     }
 
     /** A small grey label wrapped at the method text width, top-aligned for two-line rows. */
     static JLabel wrappedLabel(String innerHtml) {
-        var label = new JLabel("<html><body style='width:" + METHOD_TEXT_WIDTH + "px'>" + innerHtml + "</body></html>");
-        label.setFont(FontManager.getRunescapeSmallFont());
-        label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+        var label = smallLabel(wrapHtml(innerHtml, METHOD_TEXT_WIDTH), LIGHT_GRAY_COLOR);
         label.setVerticalAlignment(SwingConstants.TOP);
         return label;
     }
@@ -138,12 +275,15 @@ final class PanelWidgets {
      * them into odd positions and clips them at the card edge.
      */
     static JPanel noteRow(String innerHtml, String tooltip) {
-        var row = new JPanel(new BorderLayout());
-        row.setOpaque(false);
+        var row = transparentPanel(new BorderLayout());
         JLabel text = wrappedLabel(innerHtml);
         if (tooltip != null) text.setToolTipText(tooltip);
         row.add(text, BorderLayout.WEST);
         return row;
+    }
+
+    static String wrapHtml(String html, int width) {
+        return "<html><body style='width:" + width + "px'>" + html + "</body></html>";
     }
 
     static String escapeHtml(String text) {
@@ -153,10 +293,8 @@ final class PanelWidgets {
 
     /** A fixed-height spacer in the panel's background colour. */
     static Component verticalGap(int height) {
-        var gap = new JPanel();
-        gap.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        gap.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
-        gap.setPreferredSize(new Dimension(1, height));
+        var gap = (JComponent) Box.createVerticalStrut(height);
+        gap.setAlignmentX(Component.LEFT_ALIGNMENT);
         return gap;
     }
 
@@ -188,61 +326,28 @@ final class PanelWidgets {
      * palette remains only as a fallback for categories added later.
      */
     static Color categoryColour(String category) {
-        switch (category) {
-            case "Spells": return new Color(0x5B9BD5);          // blue
-            case "Items": return PERMANENT_ITEM_DOT;                     // teal (charged = amber)
-            case "Jewellery box": return new Color(0xB46FD4);   // purple
-            case "Levers": return new Color(0xD15B5B);          // red
-            case "Minigame teleports": return new Color(0xE57399); // pink
-            case "Portals": return new Color(0x9C7BE8);         // violet
-            case "Fairy rings": return new Color(0x4CAF50);     // green
-            case "Spirit trees": return new Color(0x8BC34A);    // lime
-            case "Gnome gliders": return new Color(0xC969C9);   // magenta
-            case "Hot air balloons": return new Color(0xE97D3B); // orange
-            case "Magic carpets": return new Color(0xB03A5B);   // wine
-            case "Mushtrees": return new Color(0xE06060);       // light red
-            case "Minecarts": return new Color(0x607D8B);       // slate
-            case "Mountain guides": return new Color(0x8D6E63); // mountain brown
-            case "Quetzals": return new Color(0x4AC6E0);        // cyan
-            case "Obelisks": return new Color(0x9AA5B1);        // steel
-            case "Boats & ships": return new Color(0x5C6BC0);   // indigo, NOT the item teal
-            case "Canoes": return new Color(0xB5793B);          // wood brown
-            case "Seasonal": return new Color(0x94B44A);        // olive
-            default: return CATEGORY_PALETTE[Math.floorMod(category.hashCode(), CATEGORY_PALETTE.length)];
-        }
+        Color colour = CATEGORY_COLOURS.get(category);
+        return colour != null ? colour : CATEGORY_PALETTE[Math.floorMod(category.hashCode(), CATEGORY_PALETTE.length)];
     }
 
     /**
      * A message banner: a coloured left accent bar, an icon, and wrapped text; used for status
      * and warnings instead of loose labels.
      */
-    static JPanel banner(Icon icon, String innerHtml, Color accent) {
-        var banner = new JPanel(new BorderLayout(7, 0));
-        banner.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+    static JPanel banner(Icon icon, String innerHtml, Color accent, JComponent sideControl) {
+        var banner = row(7, DARKER_GRAY_COLOR);
         banner.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, accent),
             new EmptyBorder(5, 7, 5, 6)));
-        banner.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         // The icon sits vertically centred against the (possibly multi-line) text.
         banner.add(verticallyCentered(new JLabel(icon)), BorderLayout.WEST);
 
-        var text = new JLabel("<html><body style='width:" + BANNER_TEXT_WIDTH + "px'>" + innerHtml + "</body></html>");
-        text.setFont(FontManager.getRunescapeSmallFont());
-        text.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-        banner.add(text, BorderLayout.CENTER);
+        int width = BANNER_TEXT_WIDTH - (sideControl == null ? 0 : CONTROL_SIZE);
+        var text = smallLabel(wrapHtml(innerHtml, width), LIGHT_GRAY_COLOR);
+        banner.add(text);
+        if (sideControl != null) banner.add(verticallyCentered(sideControl), BorderLayout.EAST);
 
-        banner.setMaximumSize(new Dimension(Integer.MAX_VALUE, banner.getPreferredSize().height));
-        return banner;
-    }
-
-    /**
-     * A titled banner: a bold white title on the first line, the description beneath it. For
-     * warnings and notices that read better as heading plus body than one run.
-     */
-    static JPanel banner(Icon icon, String title, String body, Color accent) {
-        String html = "<font color='#FFFFFF'><b>" + escapeHtml(title) + "</b></font>";
-        if (body != null && !body.isEmpty()) html += "<br>" + body;
-        return banner(icon, html, accent);
+        return fullWidth(banner);
     }
 
     /**
@@ -252,33 +357,28 @@ final class PanelWidgets {
      * {@code headline} styles the title like the panel's top-level section headers (bold, brand
      * orange), used by the "Travel options" section that groups the others.
      */
-    static JPanel sectionShell(String title, String tooltip, boolean expanded, Runnable toggle,
+    static JPanel sectionShell(JLabel titleLabel, String tooltip, boolean expanded, Runnable toggle,
         String stateText, Color stateColor, boolean headline, Runnable afterToggle) {
-        var section = new JPanel();
-        section.setLayout(new BoxLayout(section, BoxLayout.Y_AXIS));
-        section.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        var section = column(DARK_GRAY_COLOR);
         section.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        var titleRow = new JPanel(new BorderLayout(5, 0));
-        titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        titleRow.setBorder(new EmptyBorder(0, 0, 4, 0));
-        titleRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        titleRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-        titleRow.add(control(new JLabel(expanded ? RouteIcons.CHEVRON_DOWN : RouteIcons.CHEVRON_RIGHT)), BorderLayout.WEST);
-        var titleLabel = new JLabel(title);
+        var titleRow = panel(new BorderLayout(titleLabel.getIcon() == null ? 5 : 2, 0), DARK_GRAY_COLOR);
+        pad(titleRow, 0, 0, 4, 0);
+        fullWidth(titleRow, Integer.MAX_VALUE);
+        titleRow.add(control(new JLabel(expanded ? CHEVRON_DOWN.icon : CHEVRON_RIGHT.icon)), BorderLayout.WEST);
         if (headline) {
-            titleLabel.setFont(FontManager.getRunescapeBoldFont());
-            titleLabel.setForeground(ColorScheme.BRAND_ORANGE);
+            titleLabel.setFont(getRunescapeBoldFont());
+            titleLabel.setForeground(BRAND_ORANGE);
         }
         else titleLabel.setForeground(Color.WHITE);
-        titleRow.add(titleLabel, BorderLayout.CENTER);
-        var state = new JLabel(stateText);
-        state.setForeground(stateColor);
+        titleRow.add(titleLabel);
+        var state = titleLabel.getIcon() == null ? label(stateText, stateColor) : smallLabel(stateText, stateColor);
         titleRow.add(state, BorderLayout.EAST);
         titleRow.setToolTipText(tooltip);
-        titleRow.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        titleRow.setCursor(HAND);
         titleRow.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) {
+                if (!titleRow.isEnabled()) return;
                 toggle.run();
                 afterToggle.run();
             }
@@ -287,79 +387,35 @@ final class PanelWidgets {
         return section;
     }
 
-    /** The rest icon of a priority tier: stacked arrows for prefer/avoid, a cross when excluded. */
-    static ImageIcon priorityRestIcon(MethodPriority tier) {
-        switch (tier) {
-            case PREFER_1:
-                return RouteIcons.PRIORITY_UP_ICONS[0];
-            case PREFER_2:
-                return RouteIcons.PRIORITY_UP_ICONS[1];
-            case PREFER_3:
-                return RouteIcons.PRIORITY_UP_ICONS[2];
-            case AVOID_1:
-                return RouteIcons.PRIORITY_DOWN_ICONS[0];
-            case AVOID_2:
-                return RouteIcons.PRIORITY_DOWN_ICONS[1];
-            case AVOID_3:
-                return RouteIcons.PRIORITY_DOWN_ICONS[2];
-            case EXCLUDED:
-                return RouteIcons.CROSS;
-            default:
-                return RouteIcons.PRIORITY_NEUTRAL;
-        }
-    }
-
-    static ImageIcon priorityHoverIcon(MethodPriority tier) {
-        switch (tier) {
-            case PREFER_1:
-                return RouteIcons.PRIORITY_UP_HOVER_ICONS[0];
-            case PREFER_2:
-                return RouteIcons.PRIORITY_UP_HOVER_ICONS[1];
-            case PREFER_3:
-                return RouteIcons.PRIORITY_UP_HOVER_ICONS[2];
-            case AVOID_1:
-                return RouteIcons.PRIORITY_DOWN_HOVER_ICONS[0];
-            case AVOID_2:
-                return RouteIcons.PRIORITY_DOWN_HOVER_ICONS[1];
-            case AVOID_3:
-                return RouteIcons.PRIORITY_DOWN_HOVER_ICONS[2];
-            case EXCLUDED:
-                return RouteIcons.CROSS_HOVER;
-            default:
-                return RouteIcons.PRIORITY_NEUTRAL_HOVER;
-        }
+    /** Rest and hover use the same arrow count for each priority. */
+    static ImageIcon priorityIcon(MethodPriority tier, boolean hover) {
+        if (tier == MethodPriority.EXCLUDED) return hover ? CROSS_HOVER.icon : CROSS.icon;
+        if (tier == MethodPriority.NORMAL) return hover ? PRIORITY_NEUTRAL_HOVER.icon : PRIORITY_NEUTRAL.icon;
+        // The menu orders three preferred and three avoided tiers on either side of Normal.
+        int level = tier.ordinal() - MethodPriority.NORMAL.ordinal();
+        if (level < 0) return (hover ? PRIORITY_UP_HOVER_ICONS : PRIORITY_UP_ICONS)[-level - 1];
+        return (hover ? PRIORITY_DOWN_HOVER_ICONS : PRIORITY_DOWN_ICONS)[level - 1];
     }
 
     static String priorityTooltip(String label, MethodPriority tier) {
         String state = tier == MethodPriority.NORMAL ? "Normal priority"
             : tier.label + (tier.chipText().isEmpty() ? "" : " (" + tier.chipText() + " on ranking)");
-        return "<html><b>" + escapeHtml(label) + "</b>: " + state
-            + "<br>Click for priority options: prefer/avoid shift the ranking, exclude removes it.</html>";
+        return sidebarText("priorityHelp", escapeHtml(label), state);
+    }
+
+    /** The same method menu is available from a ranked route and the travel catalog. */
+    static IconActionLabel priorityControl(TeleportMethod method, MethodPriority tier, boolean quiet, Consumer<IconActionLabel> open) {
+        ImageIcon icon = quiet && tier == MethodPriority.NORMAL ? PRIORITY_NEUTRAL_DIM.icon : priorityIcon(tier, false);
+        return new IconActionLabel(icon, priorityIcon(tier, true), priorityTooltip(method.label(), tier), open);
     }
 
     /** The hover text of a method: its category, label and arrival tile. */
-    static String methodTooltip(TeleportMethod method) { return "<html>" + methodTooltipBody(method) + "</html>"; }
-
-    /** The tooltip's inner HTML, for callers that prepend their own line (the route cards). */
-    static String methodTooltipBody(TeleportMethod method) {
+    static String methodTooltip(TeleportMethod method, int approachTiles) {
         int destination = method.getDestination();
-        int x = WorldPointUtil.unpackWorldX(destination);
-        int y = WorldPointUtil.unpackWorldY(destination);
         int plane = WorldPointUtil.unpackWorldPlane(destination);
-        return "<b>" + escapeHtml(method.category()) + "</b><br>" + escapeHtml(method.label()) + "<br>"
-            + "Arrives at " + x + ", " + y + (plane > 0 ? " (plane " + plane + ")" : "");
-    }
-
-    /** Human list of method labels: "Fairy ring", or "Fairy ring and Cowbell amulet". */
-    static String joinLabels(Set<TeleportMethod> methods) {
-        var joined = new StringBuilder();
-        int i = 0;
-        for (var method : methods) {
-            if (i > 0) joined.append(i == methods.size() - 1 ? " and " : ", ");
-            joined.append(method.label());
-            i++;
-        }
-        return joined.toString();
+        return sidebarText("methodTip", approachTiles > 0 ? sidebarText("walkToMethod", approachTiles) : "",
+            escapeHtml(method.category()), escapeHtml(method.label()), WorldPointUtil.unpackWorldX(destination),
+            WorldPointUtil.unpackWorldY(destination), plane > 0 ? " (plane " + plane + ")" : "");
     }
 
     /**
@@ -367,11 +423,17 @@ final class PanelWidgets {
      * so the icon controls keep their own action. Swing only delivers a click to the deepest component
      * under the cursor, hence the recursion.
      */
-    static void addClickRecursively(Component component, MouseListener listener) {
-        if (component instanceof IconActionLabel) return;
+    static void onRowClick(Component component, Runnable action) {
+        listenToRow(component, new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent event) { if (SwingUtilities.isLeftMouseButton(event)) action.run(); }
+        }, false);
+    }
+
+    static void listenToRow(Component component, MouseListener listener, boolean includeControls) {
+        if (!includeControls && (component instanceof IconActionLabel || component instanceof AbstractButton)) return;
         component.addMouseListener(listener);
         if (component instanceof Container) {
-            for (var child : ((Container) component).getComponents()) addClickRecursively(child, listener);
+            for (var child : ((Container) component).getComponents()) listenToRow(child, listener, includeControls);
         }
     }
 
@@ -382,28 +444,18 @@ final class PanelWidgets {
      * exactly what is missing when it recorded one; the per-status wording is the fallback.
      */
     static JLabel statusMarker(ShortestPathPlugin plugin, MethodAvailability status, TeleportMethod method) {
-        var label = new JLabel(status == MethodAvailability.IN_BANK ? RouteIcons.IN_BANK : RouteIcons.LOCKED);
+        boolean banked = status == MethodAvailability.IN_BANK;
         String detail = plugin.methodUnavailabilityDetail(method);
-        if (detail == null) label.setToolTipText(statusReason(status));
-        else
-            label.setToolTipText(status == MethodAvailability.IN_BANK ? detail + ": switch to + Bank or withdraw it" : detail);
+        return iconLabel(banked ? IN_BANK.icon : LOCKED.icon, detail == null ? statusReason(status)
+            : banked ? detail + ": switch to + Bank or withdraw it" : detail);
+    }
+
+    static JLabel iconLabel(Icon icon, String tooltip) {
+        var label = new JLabel(icon);
+        label.setToolTipText(tooltip);
         return label;
     }
 
     /** The generic reason wording per unavailability kind. */
-    static String statusReason(MethodAvailability status) {
-        switch (status) {
-            case IN_BANK:
-                return "In your bank: switch to + Bank or withdraw it";
-            case MISSING_ITEM:
-                return "You don't have the required item";
-            case MISSING_LEVEL:
-                return "Your skill level is too low";
-            case MISSING_QUEST:
-                return "Requires an unfinished quest";
-            case LOCKED:
-            default:
-                return "Not unlocked yet (diary, minigame, purchase or setting)";
-        }
-    }
+    static String statusReason(MethodAvailability status) { return TravelText.get("status." + status.name()); }
 }

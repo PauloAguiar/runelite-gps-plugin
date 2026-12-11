@@ -1,6 +1,8 @@
 package gps;
 
+import gps.Destinations.Entry;
 import java.util.*;
+import static gps.ChoiceStore.*;
 import lombok.RequiredArgsConstructor;
 
 /**
@@ -10,47 +12,46 @@ import lombok.RequiredArgsConstructor;
  */
 @RequiredArgsConstructor final class SearchMemory {
     private final ChoiceStore store;
-    private volatile List<Destinations.Entry> history = new ArrayList<>();
-    private volatile List<Destinations.Entry> favorites = new ArrayList<>();
+    private volatile List<Entry> history = new ArrayList<>();
+    private volatile List<Entry> favorites = new ArrayList<>();
 
-    void load() {
-        history = store.loadSearchHistory();
-        favorites = store.loadFavorites();
+    synchronized void load() {
+        history = store.loadDestinations(CONFIG_KEY_SEARCH_HISTORY, SearchHistory.LIMIT);
+        favorites = store.loadDestinations(CONFIG_KEY_FAVORITES, FAVORITES_LIMIT);
     }
 
     /** The search box's recent selections, most recent first. */
-    List<Destinations.Entry> history() { return history; }
+    List<Entry> history() { return history; }
 
     /** Records a search selection at the front of the history (deduplicated, capped). */
-    void recordSelection(Destinations.Entry entry) {
-        List<Destinations.Entry> updated = SearchHistory.push(history, entry);
+    synchronized void recordSelection(Entry entry) {
+        List<Entry> updated = SearchHistory.push(history, entry);
+        store.saveDestinations(CONFIG_KEY_SEARCH_HISTORY, updated);
         history = updated;
-        store.saveSearchHistory(updated);
     }
 
     /** The saved favourite positions, in saved order. */
-    List<Destinations.Entry> favorites() { return favorites; }
+    List<Entry> favorites() { return favorites; }
 
     /** Saves a favourite position; a favourite with the same label is replaced; the list is capped. */
-    void addFavorite(String label, int packedPosition) {
-        List<Destinations.Entry> updated = new ArrayList<>();
-        for (var entry : favorites) {
-            if (!entry.name.equals(label)) updated.add(entry);
-        }
-        if (updated.size() < ChoiceStore.FAVORITES_LIMIT)
-            updated.add(new Destinations.Entry("favorite", label, packedPosition));
-        favorites = updated;
-        store.saveFavorites(updated);
+    synchronized boolean addFavorite(String label, int packedPosition) {
+        var updated = new ArrayList<>(favorites);
+        updated.removeIf(entry -> entry.name.equals(label));
+        if (updated.size() >= FAVORITES_LIMIT) return false;
+        updated.add(new Entry("favorite", label, packedPosition));
+        saveFavorites(updated);
+        return true;
     }
 
     /** Removes the favourite with that label and position. */
-    void removeFavorite(Destinations.Entry favorite) {
-        List<Destinations.Entry> updated = new ArrayList<>();
-        for (var entry : favorites) {
-            if (!entry.name.equals(favorite.name) || entry.packedPosition != favorite.packedPosition)
-                updated.add(entry);
-        }
+    synchronized void removeFavorite(Entry favorite) {
+        var updated = new ArrayList<>(favorites);
+        updated.removeIf(entry -> entry.name.equals(favorite.name) && entry.packedPosition == favorite.packedPosition);
+        saveFavorites(updated);
+    }
+
+    private void saveFavorites(List<Entry> updated) {
+        store.saveDestinations(CONFIG_KEY_FAVORITES, updated);
         favorites = updated;
-        store.saveFavorites(updated);
     }
 }

@@ -1,7 +1,7 @@
 package gps.transport.requirement;
 
 import java.util.*;
-import java.util.*;
+import java.util.function.Function;
 
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -15,17 +15,12 @@ import lombok.Getter;
 
     public TransportItems(List<ItemRequirement> requirements) { this.requirements = List.copyOf(requirements); }
 
-    /**
-     * Creates TransportItems from legacy array format for backwards compatibility.
-     */
-    public TransportItems(int[][] items, int[][] staves, int[][] offhands, int[] quantities) {
-        List<ItemRequirement> reqs = new ArrayList<>();
-        for (int i = 0; i < items.length; i++) {
-            reqs.add(new ItemRequirement(items[i], staves != null && i < staves.length ? staves[i] : new int[0],
-                offhands != null && i < offhands.length ? offhands[i] : new int[0],
-                quantities[i]));
-        }
-        this.requirements = Collections.unmodifiableList(reqs);
+    /** A single real item must be absent from the character. Slot groups and rune substitutes use other rules. */
+    public boolean requiresAbsentItem() {
+        if (requirements.size() != 1) return false;
+        ItemRequirement req = requirements.get(0);
+        return req.getQuantity() == 0 && req.getItemIds() != null && req.getItemIds().length == 1
+            && req.getStaffIds() == null && req.getOffhandIds() == null;
     }
 
     /**
@@ -46,39 +41,12 @@ import lombok.Getter;
      */
     public int size() { return requirements.size(); }
 
-    // Array views of the requirements, as the transport gating and the item index read them.
-    public int[][] getItems() {
-        var items = new int[requirements.size()][];
-        for (int i = 0; i < requirements.size(); i++) items[i] = requirements.get(i).getItemIds();
-        return items;
-    }
-
-    public int[][] getStaves() {
-        var staves = new int[requirements.size()][];
-        for (int i = 0; i < requirements.size(); i++) staves[i] = requirements.get(i).getStaffIds();
-        return staves;
-    }
-
-    public int[][] getOffhands() {
-        var offhands = new int[requirements.size()][];
-        for (int i = 0; i < requirements.size(); i++) offhands[i] = requirements.get(i).getOffhandIds();
-        return offhands;
-    }
-
-    public int[] getQuantities() {
-        var quantities = new int[requirements.size()];
-        for (int i = 0; i < requirements.size(); i++) quantities[i] = requirements.get(i).getQuantity();
-        return quantities;
-    }
-
-    private String toString(int[][] array) {
-        var text = new StringBuilder();
-        for (var inner : array) text.append((text.length() == 0) ? "" : ", ").append(Arrays.toString(inner));
-        return "[" + text + "]";
+    private Object[] column(Function<ItemRequirement, ?> value) {
+        return requirements.stream().map(value).toArray();
     }
 
     @Override public String toString() {
-        return "[" + toString(getItems()) + ", " + toString(getStaves()) + ", " + toString(getOffhands()) + ", " +
-            Arrays.toString(getQuantities()) + "]";
+        return Arrays.deepToString(new Object[]{column(ItemRequirement::getItemIds), column(ItemRequirement::getStaffIds),
+            column(ItemRequirement::getOffhandIds), column(ItemRequirement::getQuantity)});
     }
 }

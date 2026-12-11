@@ -1,14 +1,15 @@
 package gps;
 
+import gps.pathfinder.OrdinalDirection;
 import java.io.*;
-import java.nio.charset.*;
-import java.util.*;
 import java.util.*;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 
+import static gps.transport.parser.TsvParser.forEachResourceRow;
+import static gps.WorldPointUtil.dxdy;
 import static gps.WorldPointUtil.packWorldPoint;
 import static gps.WorldPointUtil.unpackWorldPlane;
 import static gps.WorldPointUtil.unpackWorldX;
@@ -47,13 +48,6 @@ import static gps.WorldPointUtil.unpackWorldY;
      */
     public static final int COST_TICKS = 3;
 
-    // Edge-mask bits, matching OrdinalDirection's ordinal order (the search tests
-    // masks by direction index): W, E, S, N, SW, SE, NW, NE.
-    private static final int BIT_WEST = 1;
-    private static final int BIT_EAST = 1 << 1;
-    private static final int BIT_SOUTH = 1 << 2;
-    private static final int BIT_NORTH = 1 << 3;
-
     @RequiredArgsConstructor(access = AccessLevel.PACKAGE) public static final class Door {
         public final int id;
         public final String name;
@@ -84,9 +78,10 @@ import static gps.WorldPointUtil.unpackWorldY;
         return door.placedOpen == present ? State.OPEN : State.CLOSED;
     }
 
-    private static volatile Map<Integer, List<Door>> doorsByTile;
-    private static volatile Map<Integer, Integer> edgeMasks;
-    private static volatile PrimitiveIntHashMap<Integer> edgeMaskIndex;
+    private static final class Registry {
+        static final Map<Integer, List<Door>> DOORS = loadFromResource();
+        static final PrimitiveIntHashMap<Integer> MASKS = buildEdgeMasks();
+    }
 
     /**
      * Packed tile -> bitmask of walk directions (bit i = {@code OrdinalDirection} ordinal i) that
@@ -96,8 +91,9 @@ import static gps.WorldPointUtil.unpackWorldY;
      * Doors placed open in the map data are skipped here exactly as in {@link #doorAt}.
      */
     public static Map<Integer, Integer> edgeMasks() {
-        get();
-        return edgeMasks;
+        var copy = new HashMap<Integer, Integer>();
+        Registry.MASKS.forEach(copy::put);
+        return copy;
     }
 
     /**
@@ -105,106 +101,27 @@ import static gps.WorldPointUtil.unpackWorldY;
      * boxed map allocated an Integer per lookup (plan step N2). Mask values are small, so the
      * stored Integers are the cached ones and a hit allocates nothing.
      */
-    public static PrimitiveIntHashMap<Integer> edgeMaskIndex() {
-        PrimitiveIntHashMap<Integer> index = edgeMaskIndex;
-        if (index == null) {
-            Map<Integer, Integer> masks = edgeMasks();
-            index = new PrimitiveIntHashMap<>(Math.max(16, masks.size() * 2));
-            for (var entry : masks.entrySet()) index.put(entry.getKey(), entry.getValue());
-            edgeMaskIndex = index;
-        }
-        return index;
-    }
+    public static PrimitiveIntHashMap<Integer> edgeMaskIndex() { return Registry.MASKS; }
 
-    private static Map<Integer, Integer> buildEdgeMasks(Map<Integer, List<Door>> byTile) {
-        // Pass 1: cardinal bits, projected onto both tiles of each gated boundary.
-        Map<Integer, Integer> cardinal = new HashMap<>();
-        for (var doors : byTile.values()) {
-            for (var door : doors) {
-                if (door.placedOpen) continue;
-                if (door.type == TYPE_WALL_STRAIGHT) setEdgeBits(cardinal, door.packedPosition, door.orientation);
-                else {
-                    // Diagonal walls and corner pieces gate the whole tile: every boundary.
-                    for (int orientation = 0; orientation < 4; orientation++)
-                        setEdgeBits(cardinal, door.packedPosition, orientation);
-                }
+    private static PrimitiveIntHashMap<Integer> buildEdgeMasks() {
+        // Both ends of every crossing, including diagonal corner crossings, are at most one
+        // tile from the door. Reuse the directions lookup so search and guidance always agree.
+        var candidates = new HashSet<Integer>();
+        for (int door : Registry.DOORS.keySet()) {
+            for (int x = -1; x <= 1; x++) {
+                for (int y = -1; y <= 1; y++) candidates.add(dxdy(door, x, y));
             }
         }
-
-        // Pass 2: diagonal bits, derived from the cardinal bits of the tile and its neighbours —
-        // candidates are every masked tile plus its 8 neighbours (a tile with no cardinal bits of
-        // its own can still have a gated diagonal past a neighbouring door corner).
-        Map<Integer, Integer> masks = new HashMap<>(cardinal);
-        for (var entry : cardinal.entrySet()) {
-            int tile = entry.getKey();
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    int candidate = packWorldPoint(unpackWorldX(tile) + dx, unpackWorldY(tile) + dy, unpackWorldPlane(tile));
-                    int diagonals = diagonalBits(cardinal, candidate);
-                    if (diagonals != 0) masks.merge(candidate, diagonals, (a, b) -> a | b);
-                }
+        var directions = OrdinalDirection.values();
+        var masks = new PrimitiveIntHashMap<Integer>(candidates.size());
+        for (int tile : candidates) {
+            int mask = 0;
+            for (var direction : directions) {
+                if (doorBetween(tile, direction.stepFrom(tile)) != null) mask |= 1 << direction.ordinal();
             }
+            if (mask != 0) masks.put(tile, mask);
         }
         return masks;
-    }
-
-    /** Marks the boundary on the door's edge: one bit on its own tile, the opposite on the neighbour. */
-    private static void setEdgeBits(Map<Integer, Integer> masks, int tile, int orientation) {
-        int x = unpackWorldX(tile);
-        int y = unpackWorldY(tile);
-        int plane = unpackWorldPlane(tile);
-        int bit;
-        int neighborBit;
-        int nx = x;
-        int ny = y;
-        switch (orientation) {
-            case ORIENTATION_WEST:
-                bit = BIT_WEST;
-                neighborBit = BIT_EAST;
-                nx--;
-                break;
-            case ORIENTATION_NORTH:
-                bit = BIT_NORTH;
-                neighborBit = BIT_SOUTH;
-                ny++;
-                break;
-            case ORIENTATION_EAST:
-                bit = BIT_EAST;
-                neighborBit = BIT_WEST;
-                nx++;
-                break;
-            default:
-                bit = BIT_SOUTH;
-                neighborBit = BIT_NORTH;
-                ny--;
-                break;
-        }
-        masks.merge(tile, bit, (a, b) -> a | b);
-        masks.merge(packWorldPoint(nx, ny, plane), neighborBit, (a, b) -> a | b);
-    }
-
-    /**
-     * The four diagonal-direction bits for a tile: a diagonal crossing is gated when either of its
-     * component cardinal boundaries is — from this tile, or around the corner via a neighbour
-     * (mirroring {@link #doorBetween}'s four component checks).
-     */
-    private static int diagonalBits(Map<Integer, Integer> cardinal, int tile) {
-        int x = unpackWorldX(tile);
-        int y = unpackWorldY(tile);
-        int plane = unpackWorldPlane(tile);
-        int own = cardinal.getOrDefault(tile, 0);
-        int west = cardinal.getOrDefault(packWorldPoint(x - 1, y, plane), 0);
-        int east = cardinal.getOrDefault(packWorldPoint(x + 1, y, plane), 0);
-        int south = cardinal.getOrDefault(packWorldPoint(x, y - 1, plane), 0);
-        int north = cardinal.getOrDefault(packWorldPoint(x, y + 1, plane), 0);
-
-        int bits = 0;
-        // Bit order: SW=4, SE=5, NW=6, NE=7 (OrdinalDirection ordinals).
-        if (((own | south) & BIT_WEST) != 0 || ((own | west) & BIT_SOUTH) != 0) bits |= 1 << 4;
-        if (((own | south) & BIT_EAST) != 0 || ((own | east) & BIT_SOUTH) != 0) bits |= 1 << 5;
-        if (((own | north) & BIT_WEST) != 0 || ((own | west) & BIT_NORTH) != 0) bits |= 1 << 6;
-        if (((own | north) & BIT_EAST) != 0 || ((own | east) & BIT_NORTH) != 0) bits |= 1 << 7;
-        return bits;
     }
 
     /**
@@ -240,7 +157,7 @@ import static gps.WorldPointUtil.unpackWorldY;
     }
 
     private static Door doorAt(int packedPosition, int facing) {
-        List<Door> doors = get().get(packedPosition);
+        List<Door> doors = Registry.DOORS.get(packedPosition);
         if (doors == null) return null;
         for (var door : doors) {
             // Doors placed OPEN in the map data are open by default. Their rare closed state can't
@@ -258,64 +175,29 @@ import static gps.WorldPointUtil.unpackWorldY;
 
     private static int opposite(int orientation) { return (orientation + 2) % 4; }
 
-    private static Map<Integer, List<Door>> get() {
-        Map<Integer, List<Door>> snapshot = doorsByTile;
-        if (snapshot == null) {
-            synchronized (ClosedDoors.class) {
-                snapshot = doorsByTile;
-                if (snapshot == null) {
-                    snapshot = loadFromResource();
-                    // Masks are published before doorsByTile so edgeMasks() (which calls get()
-                    // first) can never observe the registry without them.
-                    edgeMasks = buildEdgeMasks(snapshot);
-                    doorsByTile = snapshot;
-                }
-            }
-        }
-        return snapshot;
-    }
-
     private static Map<Integer, List<Door>> loadFromResource() {
-        try (InputStream in = ShortestPathPlugin.class.getResourceAsStream(RESOURCE_PATH)) {
-            if (in == null) {
-                log.warn("Door registry resource not found at {}; closed-door hints disabled", RESOURCE_PATH);
-                return new HashMap<>();
-            }
-            return parse(new String(Util.readAllBytes(in), StandardCharsets.UTF_8));
+        Map<Integer, List<Door>> result = new HashMap<>();
+        try {
+            forEachResourceRow(RESOURCE_PATH, fields -> {
+                if (fields.length < 7) {
+                    log.warn("Skipping malformed door row: {}", Arrays.toString(fields));
+                    return;
+                }
+                try {
+                    int id = Integer.parseInt(fields[0]);
+                    int tile = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
+                    int type = Integer.parseInt(fields[5]);
+                    int orientation = Integer.parseInt(fields[6]);
+                    boolean open = fields.length > 9 && "open".equals(fields[9]);
+                    result.computeIfAbsent(tile, k -> new ArrayList<>(1)).add(new Door(id, fields[1], tile, type, orientation, open));
+                }
+                catch (NumberFormatException e) {
+                    log.warn("Skipping non-numeric door row: {}", Arrays.toString(fields));
+                }
+            });
         }
         catch (IOException e) {
             log.error("Failed to load door registry from {}", RESOURCE_PATH, e);
-            return new HashMap<>();
-        }
-    }
-
-    private static Map<Integer, List<Door>> parse(String tsv) {
-        Map<Integer, List<Door>> result = new HashMap<>();
-        boolean header = true;
-        for (var line : tsv.split("\\R")) {
-            if (header) {
-                header = false;
-                continue;
-            }
-            if (line.isEmpty()) continue;
-            // id, name, x, y, plane, type, orientation, sizeX, sizeY, state
-            String[] fields = line.split("\t");
-            if (fields.length < 7) {
-                log.warn("Skipping malformed door row: '{}'", line);
-                continue;
-            }
-            try {
-                int id = Integer.parseInt(fields[0]);
-                String name = fields[1];
-                int packed = packWorldPoint(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), Integer.parseInt(fields[4]));
-                int type = Integer.parseInt(fields[5]);
-                int orientation = Integer.parseInt(fields[6]);
-                boolean placedOpen = fields.length > 9 && "open".equals(fields[9]);
-                result.computeIfAbsent(packed, k -> new ArrayList<>(1)).add(new Door(id, name, packed, type, orientation, placedOpen));
-            }
-            catch (NumberFormatException e) {
-                log.warn("Skipping door row with non-numeric field: '{}'", line);
-            }
         }
         return result;
     }

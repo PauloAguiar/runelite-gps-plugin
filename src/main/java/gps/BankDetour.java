@@ -6,7 +6,7 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * The destination a nearest-bank trip replaced, resumed once the trip completes (a player
- * suggestion: bank mid-route, then carry on). Only the nearest-bank action starts a trip and only
+ * suggestion: bank mid-route, then carry on). Bank and setup-warning actions can start a trip. Only
  * an active destination is remembered; any other change of destination (a new pin, a clear,
  * another plugin's target) forgets it, so a resume never surprises. A second bank click during a
  * trip keeps the original destination: what that click replaces is the bank trip itself.
@@ -15,13 +15,15 @@ final class BankDetour {
     /** A replaced destination: its targets, label, round-trip flag and world-map pin. */
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE) static final class Route {
         final Set<Integer> targets;
-        final String source;
-        final boolean roundTrip;
+        final String source, placeName;
+        Route next;
+        final int returnTile;
+        final boolean returning;
         final int marker;
 
         /** The route for a destination, or null when none is set. */
-        static Route of(Set<Integer> targets, String source, boolean roundTrip, int marker) {
-            return targets == null || targets.isEmpty() ? null : new Route(Set.copyOf(targets), source, roundTrip, marker);
+        static Route of(Set<Integer> targets, String source, String placeName, int returnTile, boolean returning, int marker) {
+            return targets == null || targets.isEmpty() ? null : new Route(Set.copyOf(targets), source, placeName, returnTile, returning, marker);
         }
     }
 
@@ -44,24 +46,24 @@ final class BankDetour {
     synchronized boolean wouldResume(boolean destinationSet) { return active ? saved != null : destinationSet; }
 
     /**
-     * The Bank quick button's tooltip: "Nearest bank", or while a click would add a stop, what that
-     * does. Bank (and back) keeps its plain tooltip: it returns to where you are anyway.
-     */
-    static String bankButtonTooltip(boolean addsStop) {
-        return addsStop ? "<html><b>Add a stop</b> at the nearest bank<br>Your current route resumes after the bank</html>"
-            : "Nearest bank";
-    }
-
-    /**
      * The directions header's destination line: "Destination set by <source>", or while a bank
      * trip will resume a replaced destination, what happens after the bank ("Bank stop, then the
      * route set by map pin"). Null with nothing to say.
      */
-    static String headerLine(String source, Route pending, boolean roundTrip) {
+    static boolean isBankSource(String source) {
+        return "nearest bank".equals(source) || "nearest bank (and back)".equals(source);
+    }
+
+    static String headerLine(String source, String placeName, Route pending, boolean roundTrip) {
         if (pending != null) {
-            String then = pending.source != null ? "the route set by " + pending.source : "your route";
+            String then = pending.placeName;
+            if (then == null) then = pending.source == null ? "your route" : "the route set by " + pending.source;
+            if ("return to start".equals(source)) return "Back to your starting spot, then " + then;
+            if (!isBankSource(source)) return "Stop at " + source + ", then " + then;
+            if (placeName != null) return placeName + (roundTrip ? " and back, then " : ", then ") + then;
             return (roundTrip ? "Bank and back, then " : "Bank stop, then ") + then;
         }
+        if (placeName != null) return "To " + placeName + (roundTrip ? " and back" : "");
         return source == null ? null : "Destination set by " + source;
     }
 

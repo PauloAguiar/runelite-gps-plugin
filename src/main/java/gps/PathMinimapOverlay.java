@@ -3,27 +3,17 @@ package gps;
 import com.google.inject.*;
 
 import java.awt.*;
-import java.awt.*;
 
 import java.util.List;
-import net.runelite.api.*;
 import net.runelite.api.*;
 import net.runelite.api.Point;
 import net.runelite.api.coords.*;
 import net.runelite.client.ui.overlay.*;
-import net.runelite.client.ui.overlay.*;
 import gps.pathfinder.*;
 
-public class PathMinimapOverlay extends Overlay {
-    private final Client client;
-    private final ShortestPathPlugin plugin;
-
+public class PathMinimapOverlay extends GpsOverlay {
     @Inject private PathMinimapOverlay(Client client, ShortestPathPlugin plugin) {
-        this.client = client;
-        this.plugin = plugin;
-        setPosition(OverlayPosition.DYNAMIC);
-        setPriority(Overlay.PRIORITY_LOW);
-        setLayer(OverlayLayer.ABOVE_WIDGETS);
+        super(client, plugin, OverlayLayer.ABOVE_WIDGETS, PRIORITY_LOW);
     }
 
     public static void renderMinimapRect(Client client, Graphics2D graphics, Point center, Color color) {
@@ -31,11 +21,10 @@ public class PathMinimapOverlay extends Overlay {
         double tileSize = client.getMinimapZoom();
         int x = (int) Math.round(center.getX() - tileSize / 2);
         int y = (int) Math.round(center.getY() - tileSize / 2);
-        int width = (int) Math.round(tileSize);
-        int height = (int) Math.round(tileSize);
+        int size = (int) Math.round(tileSize);
         graphics.setColor(color);
         graphics.rotate(angle, center.getX(), center.getY());
-        graphics.fillRect(x, y, width, height);
+        graphics.fillRect(x, y, size, size);
         graphics.rotate(-angle, center.getX(), center.getY());
     }
 
@@ -49,20 +38,19 @@ public class PathMinimapOverlay extends Overlay {
 
         List<PathStep> pathPoints = plugin.getDisplayPath();
         Color pathColor = plugin.getPathColor();
-        var doneColor = new Color(0x808080);
         // Same tri-state colouring as the scene: grey for the covered stretch, blocked colour past
         // the first un-crossed obstacle, normal in between.
         int progress = plugin.displayedRouteProgress();
         int blockedFrom = plugin.blockedFromIndex(pathPoints);
         for (int i = 0; i < pathPoints.size(); i++) {
             int pathPoint = pathPoints.get(i).getPackedPosition();
-            if (WorldPointUtil.unpackWorldPlane(pathPoint) != client.getTopLevelWorldView().getPlane()) continue;
+            if (pathPoint == HostedHouse.LANDING || WorldPointUtil.unpackWorldPlane(pathPoint) != client.getTopLevelWorldView().getPlane()) continue;
 
-            Color color = i <= progress ? doneColor : (i >= blockedFrom ? plugin.display().colourPathBlocked : pathColor);
+            Color color = i <= progress ? Color.GRAY : (i >= blockedFrom ? plugin.display().colourPathBlocked : pathColor);
             drawOnMinimap(graphics, pathPoint, color);
         }
         for (int target : plugin.getPathTargets()) {
-            if (!pathPoints.isEmpty() && target != pathPoints.get(pathPoints.size() - 1).getPackedPosition())
+            if (unusedTarget(pathPoints, target))
                 drawOnMinimap(graphics, target, plugin.display().colourPathCalculating);
         }
 

@@ -3,11 +3,12 @@ package gps;
 import com.google.gson.*;
 import gps.transport.*;
 import java.util.*;
-import java.util.*;
 import java.util.function.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.config.*;
+
+import static gps.AlternativeRoutesMode.*;
 
 /**
  * The persisted user choices (plan step L15, out of the plugin class): the excluded methods, the
@@ -17,6 +18,7 @@ import net.runelite.client.config.*;
 @Slf4j @RequiredArgsConstructor final class ChoiceStore {
     static final String CONFIG_KEY_EXCLUSIONS = "alternativeRoutesExclusions";
     static final String CONFIG_KEY_MODE = "alternativeRoutesMode";
+    static final String CONFIG_KEY_BANK_MODE = "previousBankRoutesMode";
     // The search box's recent selections (most recent first).
     static final String CONFIG_KEY_SEARCH_HISTORY = "searchHistory";
     static final String CONFIG_KEY_FAVORITES = "favoriteDestinations";
@@ -27,14 +29,37 @@ import net.runelite.client.config.*;
     private final Supplier<Gson> gson;
     private final String configGroup;
 
-    void saveExclusions(Set<TeleportMethod> exclusions) {
+    private String get(String key) { return configManager.get().getConfiguration(configGroup, key); }
+
+    private void put(String key, String value) { configManager.get().setConfiguration(configGroup, key, value); }
+
+    void saveSeconds(String key, int value) { configManager.get().setConfiguration(configGroup, key, value); }
+
+    int seconds(String key) {
+        return Objects.requireNonNullElse(configManager.get().getConfiguration(configGroup, key, Integer.class), 0);
+    }
+
+    void saveJson(String key, Object value) {
         try {
-            configManager.get().setConfiguration(configGroup, CONFIG_KEY_EXCLUSIONS, gson.get().toJson(new ArrayList<>(exclusions)));
+            put(key, gson.get().toJson(value));
         }
         catch (Exception e) {
-            log.warn("Failed to save alternative-route exclusions", e);
+            log.warn("Failed to save {}", key, e);
         }
     }
+
+    <T> List<T> loadList(String key, Class<T[]> type) {
+        try {
+            T[] saved = gson.get().fromJson(get(key), type);
+            if (saved != null) return Arrays.asList(saved);
+        }
+        catch (Exception e) {
+            log.warn("Failed to load {}", key, e);
+        }
+        return List.of();
+    }
+
+    void saveExclusions(Set<TeleportMethod> exclusions) { saveJson(CONFIG_KEY_EXCLUSIONS, exclusions); }
 
     /**
      * The persisted exclusion set. Entries without a type are dropped, and so are seasonal
@@ -44,35 +69,27 @@ import net.runelite.client.config.*;
      */
     Set<TeleportMethod> loadExclusions() {
         Set<TeleportMethod> exclusions = new HashSet<>();
-        try {
-            String json = configManager.get().getConfiguration(configGroup, CONFIG_KEY_EXCLUSIONS);
-            if (json == null || json.isEmpty()) return exclusions;
-            TeleportMethod[] saved = gson.get().fromJson(json, TeleportMethod[].class);
-            if (saved == null) return exclusions;
-            boolean dropped = false;
-            for (var method : saved) {
-                if (method == null || method.getType() == null || method.getType() == TransportType.SEASONAL_TRANSPORTS) {
-                    dropped = true;
-                    continue;
-                }
-                exclusions.add(method);
+        boolean changed = false;
+        for (var method : loadList(CONFIG_KEY_EXCLUSIONS, TeleportMethod[].class)) {
+            if (method == null || method.getType() == null || method.getType() == TransportType.SEASONAL_TRANSPORTS)
+                changed = true;
+            else {
+                var current = method.currentSavedIdentity();
+                exclusions.add(current);
+                changed |= current != method;
             }
-            if (dropped) saveExclusions(exclusions);
         }
-        catch (Exception e) {
-            log.warn("Failed to load alternative-route exclusions", e);
-        }
+        if (changed) saveExclusions(exclusions);
         return exclusions;
     }
 
-    void saveRoutesMode(AlternativeRoutesMode mode) {
-        configManager.get().setConfiguration(configGroup, CONFIG_KEY_MODE, mode.name());
-    }
+    void saveMode(String key, AlternativeRoutesMode mode) { put(key, mode.name()); }
 
-    /** The persisted routes mode, or null when none was saved (the plugin keeps its default). */
-    AlternativeRoutesMode loadRoutesMode() {
-        return decodeRoutesMode(configManager.get().getConfiguration(configGroup, CONFIG_KEY_MODE));
-    }
+    boolean rememberedMissingGear() { return Boolean.parseBoolean(get("includeMissingGear")); }
+
+    void rememberMissingGear(boolean include) { put("includeMissingGear", String.valueOf(include)); }
+
+    AlternativeRoutesMode loadMode(String key) { return decodeRoutesMode(get(key)); }
 
     /** A mode by name, the legacy 3-mode names mapped onto the Owned/All split, else null. */
     static AlternativeRoutesMode decodeRoutesMode(String value) {
@@ -83,13 +100,13 @@ import net.runelite.client.config.*;
         catch (IllegalArgumentException e) {
             switch (value) {
                 case "AVAILABLE":
-                    return AlternativeRoutesMode.OWNED_INVENTORY;
+                    return OWNED_INVENTORY;
                 case "AVAILABLE_WITH_BANK":
-                    return AlternativeRoutesMode.OWNED_WITH_BANK;
+                    return OWNED_WITH_BANK;
                 case "ALL_TELEPORTS":
                 case "ALL_UNLOCKED":
                     // The unlocked-only middle mode was folded into All.
-                    return AlternativeRoutesMode.ALL_EVERYTHING;
+                    return ALL_EVERYTHING;
                 default:
                     log.warn("Unknown alternative-routes mode '{}'", value);
                     return null;
@@ -97,19 +114,11 @@ import net.runelite.client.config.*;
         }
     }
 
-    void saveSearchHistory(List<Destinations.Entry> history) {
-        configManager.get().setConfiguration(configGroup, CONFIG_KEY_SEARCH_HISTORY, SearchHistory.serialize(history));
+    void saveDestinations(String key, List<Destinations.Entry> entries) {
+        put(key, SearchHistory.serialize(entries));
     }
 
-    List<Destinations.Entry> loadSearchHistory() {
-        return SearchHistory.deserialize(configManager.get().getConfiguration(configGroup, CONFIG_KEY_SEARCH_HISTORY));
-    }
-
-    void saveFavorites(List<Destinations.Entry> favorites) {
-        configManager.get().setConfiguration(configGroup, CONFIG_KEY_FAVORITES, SearchHistory.serialize(favorites));
-    }
-
-    List<Destinations.Entry> loadFavorites() {
-        return SearchHistory.deserialize(configManager.get().getConfiguration(configGroup, CONFIG_KEY_FAVORITES), FAVORITES_LIMIT);
+    List<Destinations.Entry> loadDestinations(String key, int limit) {
+        return SearchHistory.deserialize(get(key), limit);
     }
 }

@@ -1,10 +1,13 @@
 package gps;
 
+import com.google.common.collect.*;
+import com.google.common.primitives.Ints;
 import gps.pathfinder.*;
 import gps.transport.*;
 import gps.transport.requirement.*;
 import java.util.*;
 import net.runelite.api.*;
+import net.runelite.api.gameval.ItemID;
 
 /**
  * Precomputed item-dependency index: which item IDs, at which quantity thresholds, can change
@@ -20,7 +23,7 @@ public final class RoutingItemDependencies {
     private RoutingItemDependencies(Map<Integer, int[]> thresholds) { this.thresholds = thresholds; }
 
     public static RoutingItemDependencies build(Transport[] transports) {
-        Map<Integer, TreeSet<Integer>> collected = new HashMap<>();
+        SortedSetMultimap<Integer, Integer> collected = MultimapBuilder.hashKeys().treeSetValues().build();
         for (var transport : transports) {
             TransportItems items = transport.getItemRequirements();
             if (items == null) continue;
@@ -39,26 +42,18 @@ public final class RoutingItemDependencies {
         collect(collected, ItemVariations.DRAMEN_STAFF.getIds(), 1);
         collect(collected, ItemVariations.staves(ItemVariations.DRAMEN_STAFF), 1);
         collect(collected, ItemVariations.offhands(ItemVariations.DRAMEN_STAFF), 1);
-        for (int pouch : PathfinderConfig.RUNE_POUCHES) {
-            collect(collected, new int[]{pouch}, 1);
-        }
+        for (int pouch : PathfinderConfig.RUNE_POUCHES) collected.put(pouch, 1);
 
-        Map<Integer, int[]> thresholds = new HashMap<>(collected.size() * 2);
-        for (var entry : collected.entrySet()) {
-            var sorted = new int[entry.getValue().size()];
-            int i = 0;
-            for (int quantity : entry.getValue()) sorted[i++] = quantity;
-            thresholds.put(entry.getKey(), sorted);
-        }
+        Map<Integer, int[]> thresholds = new HashMap<>();
+        collected.asMap().forEach((id, quantities) -> thresholds.put(id, Ints.toArray(quantities)));
         return new RoutingItemDependencies(thresholds);
     }
 
-    private static void collect(Map<Integer, TreeSet<Integer>> collected, int[] ids, int quantity) {
+    private static void collect(SortedSetMultimap<Integer, Integer> collected, int[] ids, int quantity) {
         if (ids == null) return;
         for (int id : ids) {
-            TreeSet<Integer> set = collected.computeIfAbsent(id, k -> new TreeSet<>());
-            set.add(1);
-            if (quantity > 1) set.add(quantity);
+            collected.put(id, 1);
+            if (quantity > 1) collected.put(id, quantity);
         }
     }
 
@@ -75,10 +70,13 @@ public final class RoutingItemDependencies {
      * wielded staff counts differently from a carried one), so each is folded in separately.
      */
     public long fingerprint(ItemContainer inventory, ItemContainer equipment) {
-        long acc = 0;
-        acc += containerDigest(inventory, 1);
-        acc += containerDigest(equipment, 2);
-        return acc;
+        long digest = containerDigest(inventory, 1) + containerDigest(equipment, 2);
+        return lassarRingNeedsSpace(inventory, equipment) ? ~digest : digest;
+    }
+
+    public static boolean lassarRingNeedsSpace(ItemContainer inventory, ItemContainer equipment) {
+        return inventory != null && inventory.count() == 28 && equipment != null
+            && (equipment.contains(ItemID.RING_OF_SHADOWS) || equipment.contains(ItemID.RING_OF_SHADOWS_UNCHARGED));
     }
 
     private long containerDigest(ItemContainer container, int tag) {

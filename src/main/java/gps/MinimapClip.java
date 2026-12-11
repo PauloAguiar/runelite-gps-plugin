@@ -1,12 +1,9 @@
 package gps;
 
 import java.awt.*;
-import java.awt.*;
-import java.awt.Point;
 import java.awt.geom.*;
 import java.awt.image.*;
 import java.util.*;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import net.runelite.api.Client;
 import net.runelite.api.gameval.*;
@@ -23,41 +20,30 @@ import net.runelite.client.game.*;
     private final Client client;
     private final SpriteManager spriteManager;
 
-    private Shape clipFixed;
-    private Shape clipResizeable;
-    private BufferedImage spriteFixed;
-    private BufferedImage spriteResizeable;
-    private Rectangle rectangle = new Rectangle();
+    private Shape mask;
+    private int spriteId;
+    private Rectangle bounds;
 
     /** The clip shape, or null while the minimap is hidden. */
     Shape area() {
-        Widget minimapWidget = drawWidget();
-
-        if (minimapWidget == null || minimapWidget.isHidden() || !rectangle.equals(rectangle = minimapWidget.getBounds())) {
-            clipFixed = null;
-            clipResizeable = null;
-            spriteFixed = null;
-            spriteResizeable = null;
+        Widget widget = drawWidget();
+        if (widget == null || widget.isHidden()) {
+            mask = null;
+            return null;
         }
-
-        if (minimapWidget == null || minimapWidget.isHidden()) return null;
-
-        if (client.isResized()) {
-            if (clipResizeable != null) return clipResizeable;
-            if (spriteResizeable == null) spriteResizeable = spriteManager.getSprite(SpriteID.RESIZE_MAP_MASK, 0);
-            if (spriteResizeable != null) {
-                clipResizeable = polygonOf(spriteResizeable, rectangle.x, rectangle.y);
-                return clipResizeable;
-            }
-            return simpleArea();
+        Rectangle current = widget.getBounds();
+        int sprite = client.isResized() ? SpriteID.RESIZE_MAP_MASK : SpriteID.FIXED_MAP_MASK;
+        if (sprite != spriteId || !current.equals(bounds)) {
+            spriteId = sprite;
+            bounds = current;
+            mask = null;
         }
-        if (clipFixed != null) return clipFixed;
-        if (spriteFixed == null) spriteFixed = spriteManager.getSprite(SpriteID.FIXED_MAP_MASK, 0);
-        if (spriteFixed != null) {
-            clipFixed = polygonOf(spriteFixed, rectangle.x, rectangle.y);
-            return clipFixed;
+        if (mask == null) {
+            BufferedImage image = spriteManager.getSprite(sprite, 0);
+            if (image == null) return new Ellipse2D.Double(current.x, current.y, current.width, current.height);
+            mask = polygonOf(image, current.x, current.y);
         }
-        return simpleArea();
+        return mask;
     }
 
     private Widget drawWidget() {
@@ -69,44 +55,21 @@ import net.runelite.client.game.*;
         return client.getWidget(InterfaceID.Toplevel.MINIMAP);
     }
 
-    private Shape simpleArea() {
-        Widget minimapDrawArea = drawWidget();
-
-        if (minimapDrawArea == null || minimapDrawArea.isHidden()) return null;
-
-        Rectangle bounds = minimapDrawArea.getBounds();
-
-        return new Ellipse2D.Double(bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight());
-    }
-
     /**
      * The outline of a mask sprite's non-background region: the corner pixel is the background;
      * each row contributes its left edge (appended) and right edge (prepended), so the points run
      * down one side and back up the other. Offset to the widget's screen position.
      */
     static Polygon polygonOf(BufferedImage image, int offsetX, int offsetY) {
-        Color outsideColour = null;
-        Color previousColour;
-        int width = image.getWidth();
-        int height = image.getHeight();
-        List<Point> points = new ArrayList<>();
-        for (int y = 0; y < height; y++) {
-            previousColour = outsideColour;
-            for (int x = 0; x < width; x++) {
-                int rgb = image.getRGB(x, y);
-                int a = (rgb & 0xff000000) >>> 24;
-                int r = (rgb & 0x00ff0000) >> 16;
-                int g = (rgb & 0x0000ff00) >> 8;
-                int b = (rgb & 0x000000ff);
-                var colour = new Color(r, g, b, a);
-                if (x == 0 && y == 0) {
-                    outsideColour = colour;
-                    previousColour = colour;
-                }
-                if (!colour.equals(outsideColour) && previousColour.equals(outsideColour)) points.add(new Point(x, y));
-                if ((colour.equals(outsideColour) || x == (width - 1)) && !previousColour.equals(outsideColour))
-                    points.add(0, new Point(x, y));
-                previousColour = colour;
+        int background = image.getRGB(0, 0);
+        Deque<Point> points = new ArrayDeque<>();
+        for (int y = 0; y < image.getHeight(); y++) {
+            boolean wasInside = false;
+            for (int x = 0; x < image.getWidth(); x++) {
+                boolean inside = image.getRGB(x, y) != background;
+                if (inside && !wasInside) points.addLast(new Point(x, y));
+                if ((!inside || x == image.getWidth() - 1) && wasInside) points.addFirst(new Point(x, y));
+                wasInside = inside;
             }
         }
         var polygon = new Polygon();

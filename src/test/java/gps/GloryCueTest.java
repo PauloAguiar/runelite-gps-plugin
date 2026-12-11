@@ -66,7 +66,7 @@ public class GloryCueTest
 		assertTrue("the route's own method resolves anyway", resolved.stream().anyMatch(t -> glory.method().equals(t.method())));
 		RouteItemCue cue = RouteItemCue.next(route, 0, (a, b) -> EdgeTransports.forRouteEdge(main, route, a, b),
 			ItemVariations.DRAMEN_STAFF.getIds(),
-			Map.of(ItemID.AMULET_OF_GLORY_4, 1));
+			Map.of(ItemID.AMULET_OF_GLORY_4, 1), Set.of());
 		assertNotNull("the glory step has a cue", cue);
 		assertTrue("the held glory is in it: " + cue.itemIds, cue.itemIds.contains(ItemID.AMULET_OF_GLORY_4));
 

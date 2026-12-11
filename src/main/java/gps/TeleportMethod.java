@@ -1,10 +1,11 @@
 package gps;
 
 import gps.transport.*;
+import static gps.transport.parser.FieldParser.POINT;
+import static gps.transport.parser.TsvParser.resourceRows;
 import java.util.*;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
-import gps.transport.*;
 import static gps.transport.TransportType.*;
 
 /**
@@ -47,6 +48,21 @@ import static gps.transport.TransportType.*;
         this.mount = TELEPORTATION_BOX.equals(type) ? mountOf(objectInfo) : null;
     }
 
+    // Saved preferences identify a method by type, label and landing, including its old values.
+    private static final Map<TeleportMethod, TeleportMethod> RENAMED = new HashMap<>();
+    static {
+        for (String[] row : resourceRows("/method-migrations.tsv")) {
+            TransportType type = TransportType.valueOf(row[0]);
+            RENAMED.put(new TeleportMethod(type, row[1], POINT.parse(row[2])),
+                new TeleportMethod(type, row[3], POINT.parse(row[4])));
+        }
+    }
+
+    TeleportMethod currentSavedIdentity() {
+        TeleportMethod current = RENAMED.get(this);
+        return current == null ? this : new TeleportMethod(type, current.displayInfo, current.destination, consumable);
+    }
+
     public static TeleportMethod fromTransport(Transport transport) {
         return new TeleportMethod(transport.getType(), transport.getDisplayInfo(),
             transport.getDestination(), transport.isConsumable(), transport.getObjectInfo());
@@ -76,10 +92,11 @@ import static gps.transport.TransportType.*;
         if (displayInfo != null) {
             // A mounted item under the jewellery-box type names its furniture, or the catalog
             // shows "2: Glade" under a "Jewellery box" heading it never belonged to.
-            if (mount != null) return mount + ": " + displayInfo;
+            if (mount != null) return displayInfo.startsWith(HostedHouse.PREFIX) ? routeLabel() : mount + ": " + displayInfo;
             // Charters share the "Boats & ships" bucket with ships to the same towns — two bare
             // "Port Sarim" rows were indistinguishable, and searching "charter" found nothing.
             if (CHARTER_SHIP.equals(type)) return "Charter: " + displayInfo;
+            if (type == SAILING) return displayInfo.replace(" → ", " to ");
             return displayInfo;
         }
         int x = WorldPointUtil.unpackWorldX(destination);
@@ -94,6 +111,8 @@ import static gps.transport.TransportType.*;
      * which sit under their category header, keep the bare {@link #label()}.
      */
     public String routeLabel() {
+        if (type == TELEPORTATION_BOX && displayInfo != null && displayInfo.startsWith(HostedHouse.PREFIX))
+            return HostedHouse.PREFIX + (mount == null ? "jewellery box" : mount) + " to " + displayInfo.substring(HostedHouse.PREFIX.length());
         String vehicle = displayInfo == null ? null : (mount != null ? mount : vehiclePhrase(type));
         return vehicle == null ? label() : vehicle + " to " + displayInfo;
     }
@@ -113,6 +132,18 @@ import static gps.transport.TransportType.*;
     }
 
     public static String categoryOf(TransportType type) { return TransportTypePresentation.categoryOf(type); }
+
+    /** Human list of method labels: "Fairy ring", or "Fairy ring and Cowbell amulet". */
+    static String joinLabels(Set<TeleportMethod> methods) {
+        var joined = new StringBuilder();
+        int i = 0;
+        for (var method : methods) {
+            if (i > 0) joined.append(i == methods.size() - 1 ? " and " : ", ");
+            joined.append(method.label());
+            i++;
+        }
+        return joined.toString();
+    }
 
     @Override public String toString() {
         return category() + ": " + label();

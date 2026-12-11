@@ -15,28 +15,21 @@ import net.runelite.api.*;
  * </p>
  */
 public class QuestParser implements FieldParser<Set<Quest>> {
-    private static final String DELIM_MULTI = ";";
+    private static final Map<String, Quest> BY_NAME = new HashMap<>();
+    static {
+        for (Quest quest : Quest.values()) BY_NAME.putIfAbsent(quest.getName(), quest);
+    }
 
     @Override public Set<Quest> parse(String value) {
         Set<Quest> quests = new HashSet<>();
         if (value == null || value.isEmpty()) return quests;
 
-        String[] questNames = value.split(DELIM_MULTI);
-        for (var questName : questNames) {
+        for (var questName : value.split(";")) {
             String name = questName.trim();
             if (name.isEmpty()) continue;
-            boolean found = false;
-            for (var quest : Quest.values()) {
-                if (quest.getName().equals(name)) {
-                    quests.add(quest);
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
-                // An unmatched name used to vanish silently, shipping the transport UNGATED
-                // ("Shadows of the Storm" gated nothing for months). The data lint drains these.
-                ParseErrors.record("quest", name);
+            Quest quest = BY_NAME.get(name);
+            if (quest == null) ParseErrors.record("quest", name);
+            else quests.add(quest);
         }
         return quests;
     }

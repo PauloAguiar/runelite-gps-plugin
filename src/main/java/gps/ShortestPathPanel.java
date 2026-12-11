@@ -4,15 +4,13 @@ import java.awt.*;
 import java.util.*;
 import java.util.List;
 import javax.swing.*;
-import javax.swing.border.*;
 import net.runelite.client.ui.*;
 
 /**
  * The GPS side panel: the composition of its views and the render that keeps them current.
- * Top to bottom: the header (title, actions, mode picker; see PanelHeaderView), the Travel
- * options slot (configuration sections and the method catalog; see TravelOptionsView), the
+ * Top to bottom: the header (title, actions, mode picker; see PanelHeaderView), the
  * "Go to" destination search (see DestinationSearchView), the notices strip (see NoticesView),
- * and the scrolling route list (see RouteListView). The route cards and the catalog share one
+ * the scrolling route list and Travel options at the bottom. The route cards and the catalog share one
  * exclusion set: a route's method menu and the catalog row flip the same state. Built on the
  * tile-packs style: small icon controls with hover states and tooltips (see PanelWidgets).
  */
@@ -26,9 +24,7 @@ public class ShortestPathPanel extends PluginPanel {
 
     // Cached last render input so expand/collapse can re-render without a round-trip to the plugin.
     private List<RouteOption> cachedRoutes = List.of();
-    private List<TeleportMethod> cachedCatalog = List.of();
     private Map<TeleportMethod, MethodAvailability> cachedUnavailable = Map.of();
-    private Set<TeleportMethod> cachedExclusions = Set.of();
     private boolean cachedCalculating = false;
     private boolean cachedHasTarget = false;
 
@@ -36,31 +32,52 @@ public class ShortestPathPanel extends PluginPanel {
         super(false);
         this.plugin = plugin;
         setLayout(new BorderLayout());
-        setBorder(new EmptyBorder(8, 8, 8, 8));
+        PanelWidgets.pad(this, 8, 8, 8, 8);
         setBackground(ColorScheme.DARK_GRAY_COLOR);
 
         header = new PanelHeaderView(plugin);
         travelOptions = new TravelOptionsView(plugin, this::refreshConfigSections);
         destinationSearch = new DestinationSearchView(plugin);
-        notices = new NoticesView(plugin, this::render, travelOptions::balloonLowBanner);
-        routeList = new RouteListView(plugin, travelOptions::showPriorityMenu);
+        notices = new NoticesView(plugin, this::render);
+        routeList = new RouteListView(plugin, travelOptions.catalog::showPriorityMenu);
 
-        // Fixed top area: the header, the Travel options slot (the catalog scrolls inside its own
-        // bounded box instead of pushing the route list down), the destination search, the
-        // notices. Only the routes scroll in the main area below.
-        var top = new JPanel(new BorderLayout());
+        var top = new ScrollableBox(new BorderLayout());
         top.setBackground(ColorScheme.DARK_GRAY_COLOR);
         top.add(header, BorderLayout.NORTH);
-        var belowHeader = new JPanel(new BorderLayout());
-        belowHeader.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        belowHeader.add(travelOptions, BorderLayout.NORTH);
-        belowHeader.add(destinationSearch, BorderLayout.CENTER);
-        top.add(belowHeader, BorderLayout.CENTER);
+        top.add(destinationSearch);
         top.add(notices, BorderLayout.SOUTH);
-        add(top, BorderLayout.NORTH);
-        add(routeList, BorderLayout.CENTER);
+        var bottom = new ScrollableBox(new BorderLayout());
+        bottom.add(travelOptions, BorderLayout.NORTH);
+        add(sidebarScroll(top, false), BorderLayout.NORTH);
+        add(routeList);
+        add(sidebarScroll(bottom, true), BorderLayout.SOUTH);
 
         render();
+    }
+
+    private JScrollPane sidebarScroll(ScrollableBox content, boolean footer) {
+        return PanelWidgets.configureScroll(new JScrollPane(content) {
+            @Override public boolean isValidateRoot() { return false; }
+
+            @Override public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                Insets padding = ShortestPathPanel.this.getInsets();
+                int available = ShortestPathPanel.this.getHeight() - padding.top - padding.bottom;
+                if (available > 0) {
+                    // Reserve only what the route list and settings can use. The warnings get
+                    // the remaining height before their scrollbar appears.
+                    int room = available - (routeList.isVisible() ? Math.min(available / 3, routeList.getPreferredSize().height) : 0);
+                    int limit = room - Math.min(available / 3, travelOptions.getPreferredSize().height);
+                    if (footer) {
+                        int top = header.getPreferredSize().height + destinationSearch.getPreferredSize().height
+                            + notices.getPreferredSize().height;
+                        limit = room - Math.min(top, limit);
+                    }
+                    size.height = Math.min(size.height, limit);
+                }
+                return size;
+            }
+        });
     }
 
     /**
@@ -69,6 +86,7 @@ public class ShortestPathPanel extends PluginPanel {
      * Opening it re-checks the auto-compute decision (a budget that grew meanwhile is widened).
      */
     @Override public void onActivate() {
+        travelOptions.openPanel();
         plugin.setAltPanelVisible(true);
     }
 
@@ -78,12 +96,8 @@ public class ShortestPathPanel extends PluginPanel {
     }
 
     /**
-     * Unwrapped panels (super(false)) ARE the component the client UI mounts, so the height this
-     * returns flows into the frame's layout minimum: BorderLayout sums the fixed top block plus
-     * every expanded section, and once that passes the window height the client grows to obey it
-     * (issue #13: "Sidebar modifies client height"). Wrapped panels never have this problem
-     * because RuneLite mounts their scroll pane, whose minimum is tiny. Report the same: a small
-     * fixed height, and let the internal scroll areas absorb any shortage.
+     * RuneLite mounts this unwrapped panel directly. Keep its minimum height independent of
+     * expanded controls and route cards so opening GPS never enlarges the client (issue #13).
      */
     @Override public Dimension getMinimumSize() {
         return new Dimension(super.getMinimumSize().width, 100);
@@ -94,9 +108,8 @@ public class ShortestPathPanel extends PluginPanel {
         Map<TeleportMethod, MethodAvailability> unavailable, Set<TeleportMethod> exclusions,
         boolean calculating, boolean hasTarget) {
         cachedRoutes = routes != null ? routes : List.of();
-        cachedCatalog = catalog != null ? catalog : List.of();
         cachedUnavailable = unavailable != null ? unavailable : Map.of();
-        cachedExclusions = exclusions != null ? exclusions : Set.of();
+        travelOptions.catalog.update(catalog != null ? catalog : List.of(), exclusions != null ? exclusions : Set.of(), cachedUnavailable);
         cachedCalculating = calculating;
         cachedHasTarget = hasTarget;
         render();
@@ -114,10 +127,16 @@ public class ShortestPathPanel extends PluginPanel {
     /**
      * Rebuilds the configuration sections after one of their mirrored config keys changed outside
      * the panel (the RuneLite config UI, or the balloon chat parser updating stored log counts).
-     * A full render follows so the notices strip (the Log storage low banner) tracks the change too.
+     * A full render follows so the notices strip (the first-visit hint) tracks the change too.
      */
     public void refreshConfigSections() {
-        refreshCatalog();
+        travelOptions.rebuild();
+        render();
+    }
+
+    void profileChanged() {
+        destinationSearch.hidePopup();
+        travelOptions.openPanel();
         render();
     }
 
@@ -125,18 +144,13 @@ public class ShortestPathPanel extends PluginPanel {
     public void focusSearch() { destinationSearch.focusSearch(); }
 
     private void render() {
+        routeList.setVisible(cachedHasTarget || cachedCalculating || !cachedRoutes.isEmpty());
         header.refresh();
         // The Bank quick button badges itself while a click would add a stop to a route.
         destinationSearch.showBankStop(plugin.bankClickAddsStop());
         notices.show(cachedRoutes, cachedCalculating, cachedHasTarget);
-        // The Travel options slot is rebuilt only when its inputs changed: streamed route updates
-        // leave it untouched so its toggles stay responsive while a generation is running.
-        if (travelOptions.needsRebuild(cachedCatalog, cachedExclusions, cachedUnavailable)) refreshCatalog();
         // The highlighted card is the route drawn on the map: the explicitly selected one, or
         // route 1 by default.
         routeList.show(cachedRoutes, plugin.getDisplayedRoute(), cachedCalculating, cachedHasTarget, cachedUnavailable);
     }
-
-    /** Rebuilds the Travel options slot for the current inputs (see TravelOptionsView). */
-    private void refreshCatalog() { travelOptions.rebuild(cachedCatalog, cachedExclusions, cachedUnavailable); }
 }

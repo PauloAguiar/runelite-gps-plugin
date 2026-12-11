@@ -3,19 +3,8 @@ package gps;
 import gps.pathfinder.*;
 import gps.transport.*;
 import java.util.*;
-import java.util.*;
 
-/**
- * The candidate transports for a rendered path edge (plan step L23, out of the plugin class),
- * re-derived from the current path state for display code. Path display is edge-based, not
- * node-based: the origin comes from the current step, the destination from the next, and the
- * applicable set may depend on whether the edge transitions into the banked state. Banking is
- * not its own path edge: the "becomes banked" change is conflated into the edge that reaches
- * the banked step, so neither step alone resolves the transports; the edge does. This is a
- * fallback for display and stays ambiguous when several valid transports share an origin and
- * destination under the same edge state; the structural fix would be explicit edges on
- * reconstructed paths.
- */
+/** Resolves the chosen transport for a displayed path, with a coordinate fallback for older paths. */
 final class EdgeTransports {
     /**
      * The transports that ride the edge from {@code current} to {@code next}: the local ones
@@ -29,35 +18,30 @@ final class EdgeTransports {
     static Set<Transport> forEdge(PathfinderConfig config, PathStep current, PathStep next) {
         if (current == null || next == null) return Set.of();
         boolean bankVisited = current.isBankVisited() || next.isBankVisited();
+        int origin = current.getPackedPosition();
         int landing = next.getPackedPosition();
         Set<Transport> stepTransports = new HashSet<>();
-        for (var transport : config.getTransportsPacked(bankVisited)
-            .getOrDefault(current.getPackedPosition(), TransportAvailability.EMPTY_TRANSPORTS)) {
-            if (transport.getDestination() == landing) stepTransports.add(transport);
-        }
-        for (var transport : config.getUsableTeleports(bankVisited)) {
-            if (transport.getDestination() == landing) stepTransports.add(transport);
-        }
+        collectLandings(config.getTransportsPacked(bankVisited).getOrDefault(origin, TransportAvailability.EMPTY_TRANSPORTS), landing, stepTransports);
+        collectLandings(config.getUsableTeleports(bankVisited), landing, stepTransports);
         Set<TransportType> localTypes = EnumSet.noneOf(TransportType.class);
         for (var t : stepTransports) {
             if (t.getOrigin() != Transport.UNDEFINED_ORIGIN && t.getType() != null) localTypes.add(t.getType());
         }
-        int edgeDistance = WorldPointUtil.distanceBetween2D(current.getPackedPosition(), next.getPackedPosition());
-        boolean samePlane = WorldPointUtil.unpackWorldPlane(current.getPackedPosition())
-            == WorldPointUtil.unpackWorldPlane(next.getPackedPosition());
+        int edgeDistance = WorldPointUtil.distanceBetween2D(origin, landing);
+        boolean adjacent = WorldPointUtil.distanceBetween(origin, landing) <= 1;
         stepTransports.removeIf(t -> {
-            if (t.getOrigin() != Transport.UNDEFINED_ORIGIN || t.getType() == null) {
-                return false; // local transports stay
-            }
-            if (samePlane && edgeDistance <= 1) {
-                return true; // a walking step across a teleport's landing tile
-            }
+            if (t.getOrigin() != Transport.UNDEFINED_ORIGIN || t.getType() == null) return false;
+            if (adjacent) return true;
             TransportType sharedType = t.getType().sharesDestinationsWith();
             if (sharedType == null) return false;
             return localTypes.contains(sharedType)
                 || (sharedType.getRadiusThreshold() != null && edgeDistance <= sharedType.getRadiusThreshold());
         });
         return stepTransports;
+    }
+
+    private static void collectLandings(Transport[] rows, int landing, Set<Transport> matches) {
+        for (var row : rows) if (row.getDestination() == landing) matches.add(row);
     }
 
     /**
@@ -72,10 +56,14 @@ final class EdgeTransports {
      * missing from it and the step would resolve to nothing.
      */
     static Set<Transport> forRouteEdge(PathfinderConfig config, RouteOption route, PathStep current, PathStep next) {
+        if (current == null || next == null) return Set.of();
+        if (route == null) return forEdge(config, current, next);
+        if (next.getTransport() != null) return Set.of(next.getTransport());
+        if (next.isWalking()) return Set.of();
         Set<Transport> usable = forEdge(config, current, next);
         TeleportMethod method = methodOf(route, current, next);
         if (method == null) {
-            if (route != null && usable.isEmpty())
+            if (usable.isEmpty())
                 for (var connector : route.getBankTransports())
                     if (connector.getOrigin() == current.getPackedPosition() && connector.getDestination() == next.getPackedPosition())
                         return Set.of(connector);
@@ -102,12 +90,10 @@ final class EdgeTransports {
 
     /** The route's method riding the edge between the two steps, or null when the edge is walking. */
     private static TeleportMethod methodOf(RouteOption route, PathStep current, PathStep next) {
-        if (route == null || current == null || next == null) return null;
         List<PathStep> path = route.getPath();
-        List<Integer> edges = route.getMethodEdgeIndexes();
-        for (int m = 0; m < edges.size() && m < route.getMethods().size(); m++) {
-            int edge = edges.get(m);
-            if (edge > 0 && edge < path.size() && path.get(edge).getPackedPosition() == next.getPackedPosition()
+        for (int m = 0; m < route.getMethods().size(); m++) {
+            int edge = route.methodEdgeAt(m);
+            if (edge >= 0 && path.get(edge).getPackedPosition() == next.getPackedPosition()
                 && path.get(edge - 1).getPackedPosition() == current.getPackedPosition())
                 return route.getMethods().get(m);
         }

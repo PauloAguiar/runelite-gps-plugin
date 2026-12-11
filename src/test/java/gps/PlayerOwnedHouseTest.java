@@ -50,8 +50,10 @@ public class PlayerOwnedHouseTest
 			exitEdge(transport(TransportType.TELEPORTATION_BOX, "Edgeville", "Rub Amulet of Glory 12345"))));
 		assertEquals("Jewelry Box: Duel Arena", PlayerOwnedHouse.exitInfo(destination, PATH, 0,
 			exitEdge(transport(TransportType.TELEPORTATION_BOX, "Duel Arena", "Teleport Jewellery Box 1"))));
-		assertEquals("Nexus: Varrock", PlayerOwnedHouse.exitInfo(destination, PATH, 0,
-			exitEdge(transport(TransportType.TELEPORTATION_PORTAL_POH, "Varrock", null))));
+		assertEquals("Kharyrll Portal", PlayerOwnedHouse.exitInfo(destination, PATH, 0,
+			exitEdge(transport(TransportType.TELEPORTATION_PORTAL_POH, "Kharyrll Portal", "Enter Kharyrll Portal 29338"))));
+		assertEquals("Portal Nexus: Varrock", PlayerOwnedHouse.exitInfo(destination, PATH, 0,
+			exitEdge(transport(TransportType.TELEPORTATION_PORTAL_POH, "Portal Nexus: Varrock", "Teleport Portal Nexus 33408"))));
 		assertEquals("Spirit Tree: Tree Gnome Village", PlayerOwnedHouse.exitInfo(destination, PATH, 0,
 			exitEdge(transport(TransportType.SPIRIT_TREE, "Tree Gnome Village", null))));
 		assertEquals("Obelisk: Level 13", PlayerOwnedHouse.exitInfo(destination, PATH, 0,
