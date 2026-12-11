@@ -4822,12 +4822,12 @@
 # Lunar Isle									
 # Lunar Isle return: Sirsal Banker (3843), not Birds-Eye Jack. Player-observed ejection landing.
 # About 9 seconds per OSRS Wiki, Return Orb. 2448>124 is the first visit to Lunar Isle.
-2097 3919 0	2630 3678 0	Talk-to Sirsal Banker 3843		9083=0		2448>124;4494=0;4534=0		15	Sirsal Banker to Rellekka	Without a Seal of Passage, the banker sends you to Rellekka.
-2098 3919 0	2630 3678 0	Talk-to Sirsal Banker 3843		9083=0		2448>124;4494=0;4534=0		15	Sirsal Banker to Rellekka	Without a Seal of Passage, the banker sends you to Rellekka.
+2097 3919 0	2630 3678 0	Talk-to Sirsal Banker 3843		9083=0		2448>124;4494=0;4534=0		15	Sirsal Banker to Rellekka	Without a Seal of Passage, the banker sends you to Rellekka.	~duration
+2098 3919 0	2630 3678 0	Talk-to Sirsal Banker 3843		9083=0		2448>124;4494=0;4534=0		15	Sirsal Banker to Rellekka	Without a Seal of Passage, the banker sends you to Rellekka.	~duration
 # The orb restores the banker's return route. Same area in the side-by-side footage; tile estimated from banker arrival.
 # 29712 transforms into 30160 after the elite tasks; use requires the claimed reward. About 7 seconds (OSRS Wiki).
-2101 3918 0	2630 3678 0	Teleport Return Orb 30160				2448>124;4534=1		12	Lunar Return Orb to Rellekka	Western Rellekka docks. Landing tile approximate.
-2100 3917 0	2630 3678 0	Teleport Return Orb 30160				2448>124;4534=1		12	Lunar Return Orb to Rellekka	Western Rellekka docks. Landing tile approximate.
+2101 3918 0	2630 3678 0	Teleport Return Orb 30160				2448>124;4534=1		12	Lunar Return Orb to Rellekka	Western Rellekka docks. Landing tile approximate.	~geometry ~duration
+2100 3917 0	2630 3678 0	Teleport Return Orb 30160				2448>124;4534=1		12	Lunar Return Orb to Rellekka	Western Rellekka docks. Landing tile approximate.	~geometry ~duration
 2128 3893 2	2126 3893 1	Climb Ladder 16961						2	
 2126 3893 1	2128 3893 2	Climb Ladder 16959						2	
 2118 3893 1	2118 3895 0	Climb Ladder 16962						2	
