@@ -25,12 +25,6 @@ import static gps.WorldPointUtil.unpackWorldY;
 
 public class PathTileOverlay extends Overlay {
     private static final int TRANSPORT_LABEL_GAP = 3;
-    // The flowing highlight on the drawn line: a train of small ripples travelling towards the
-    // destination — one every WAVE_SPACING steps, each fading over WAVE_HALF_WIDTH steps to either
-    // side, moving at WAVE_TILES_PER_SECOND.
-    private static final double WAVE_TILES_PER_SECOND = 20;
-    private static final double WAVE_SPACING = 60;
-    private static final double WAVE_HALF_WIDTH = 4;
     // Half-size of the window the debug off-route bands are computed over, in tiles. Bounds the cost and
     // keeps the render on-screen even when the configured recalculate distance is very large.
     private static final int BAND_WINDOW = 32;
@@ -78,10 +72,9 @@ public class PathTileOverlay extends Overlay {
             int blockedFrom = plugin.blockedFromIndex(path);
             // Progress along the displayed route: edges up to here are done (greyed).
             int progress = plugin.displayedRouteProgress();
-            // Repeating ripples flow along the line towards the destination: each edge's glow is
-            // its proximity to the nearest ripple centre in a train spaced WAVE_SPACING apart.
-            double waveOffset = ((System.currentTimeMillis() % 600_000L) / 1000.0 * WAVE_TILES_PER_SECOND)
-                % WAVE_SPACING;
+            var line = new RouteLine(graphics, System.currentTimeMillis());
+            // Labels go on after the whole line, which is drawn a stretch at a time and would cover them.
+            var labelledEdges = new ArrayList<Integer>();
             Set<Integer> sailingEdges = plugin.getDisplaySailingEdges();
             // Per-frame context hoisted out of the per-edge loop: this used to rebuild the
             // player's item map and a teleport set for EVERY edge of the route, every frame
@@ -133,29 +126,28 @@ public class PathTileOverlay extends Overlay {
                         var sailColor = new Color(sail.getRed(), sail.getGreen(), sail.getBlue(), sail.getAlpha() / 2);
                         for (int s = 1; s < track.length; s++) {
                             Color segment = done || s <= sailedUpTo ? doneColor : (i >= blockedFrom ? blockedColor : sailColor);
-                            drawLine(graphics, track[s - 1], track[s], segment, s == track.length - 1, 0, false);
+                            drawLine(graphics, line, s, track[s - 1], track[s], segment, s == track.length - 1, false, false);
                         }
-                        drawTransportInfo(graphics, currentStep, nextStep, path, i - 1, playerHas);
+                        labelledEdges.add(i);
                         continue;
                     }
                 }
                 // Arrowheads only where they carry information: at direction changes and the end.
                 boolean head = i == path.size() - 1 || directionChanges(currentStep.getPackedPosition(), nextStep.getPackedPosition(),
                         path.get(i + 1).getPackedPosition());
-                double phase = (i - waveOffset) % WAVE_SPACING;
-                if (phase < 0) phase += WAVE_SPACING;
-                double waveDistance = Math.min(phase, WAVE_SPACING - phase);
                 if (cullByScene && !nearScene(currentStep.getPackedPosition(), sceneMinX, sceneMinY, sceneMaxX, sceneMaxY)
                     && !nearScene(nextStep.getPackedPosition(), sceneMinX, sceneMinY, sceneMaxX, sceneMaxY)) {
                     continue;
                 }
                 // Edge i covers path[i-1]->path[i]; it's done once progress has reached path[i].
                 boolean done = i <= progress;
-                double glow = jump || done || !plugin.display().showPathPulse ? 0 : Math.max(0, 1 - waveDistance / WAVE_HALF_WIDTH);
+                boolean glow = !done && plugin.display().showPathPulse;
                 Color edgeColor = done ? doneColor : (i >= blockedFrom ? blockedColor : color);
-                drawLine(graphics, currentStep.getPackedPosition(), nextStep.getPackedPosition(), edgeColor, head, glow, jump);
-                drawTransportInfo(graphics, currentStep, nextStep, path, i - 1, playerHas);
+                drawLine(graphics, line, i, currentStep.getPackedPosition(), nextStep.getPackedPosition(), edgeColor, head, glow, jump);
+                labelledEdges.add(i);
             }
+            line.flush();
+            for (int i : labelledEdges) drawTransportInfo(graphics, path.get(i - 1), path.get(i), path, i - 1, playerHas);
 
             // GPS decorations for the displayed route: a small waypoint dot where each section ends
             // (walk up to here, then do the next step) and a growing green pulse on the destination.
@@ -389,14 +381,11 @@ public class PathTileOverlay extends Overlay {
         return dx1 != dx2 || dy1 != dy2;
     }
 
-    // Immutable strokes shared by every edge (BasicStroke is immutable; allocating three per edge
-    // per frame was pure garbage).
     private static final BasicStroke JUMP_STROKE = new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND,
         10f, new float[]{8, 8}, 0);
-    private static final BasicStroke LINE_STROKE = new BasicStroke(5, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
-    private static final BasicStroke GLOW_STROKE = new BasicStroke(3, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
-    private void drawLine(Graphics2D graphics, int startLoc, int endLoc, Color color, boolean arrowHead, double glow, boolean jump) {
+    private void drawLine(Graphics2D graphics, RouteLine line, int step, int startLoc, int endLoc, Color color, boolean arrowHead,
+        boolean glow, boolean jump) {
         PrimitiveIntList starts = toLocalInstance(client, startLoc);
         PrimitiveIntList ends = toLocalInstance(client, endLoc);
 
@@ -421,27 +410,17 @@ public class PathTileOverlay extends Overlay {
 
         if (p1 == null || p2 == null) return;
 
-        var line = new Line2D.Double(p1.getX(), p1.getY(), p2.getX(), p2.getY());
-
-        graphics.setColor(color);
-        if (jump)
-            // Teleport/transport jumps: a thin dashed hint, like the world map draws them —
-            // a full solid beam across the scene reads as a walkable line, which it isn't.
-            graphics.setStroke(JUMP_STROKE);
-        else graphics.setStroke(LINE_STROKE);
-        graphics.draw(line);
-        if (arrowHead && plugin.display().showPathArrows)
-            ArrowHead.draw(graphics, p1.getX(), p1.getY(), p2.getX(), p2.getY(), 12);
-        if (glow > 0) {
-            // The flowing ripple: a subtly brighter core stroke — only a mild step towards white,
-            // at the path colour's own opacity, so it reads as a sheen rather than a flash.
-            graphics.setColor(new Color(color.getRed() + (int) ((255 - color.getRed()) * glow * 0.18),
-                color.getGreen() + (int) ((255 - color.getGreen()) * glow * 0.18),
-                color.getBlue() + (int) ((255 - color.getBlue()) * glow * 0.18),
-                color.getAlpha()));
-            graphics.setStroke(GLOW_STROKE);
-            graphics.draw(line);
+        boolean arrow = arrowHead && plugin.display().showPathArrows;
+        if (!jump) {
+            line.add(step, new Point2D.Double(p1.getX(), p1.getY()), new Point2D.Double(p2.getX(), p2.getY()), color, arrow, glow);
+            return;
         }
+        // Teleport/transport jumps: a thin dashed hint, like the world map draws them —
+        // a full solid beam across the scene reads as a walkable line, which it isn't.
+        graphics.setColor(color);
+        graphics.setStroke(JUMP_STROKE);
+        graphics.drawLine(p1.getX(), p1.getY(), p2.getX(), p2.getY());
+        if (arrow) ArrowHead.draw(graphics, p1.getX(), p1.getY(), p2.getX(), p2.getY(), RouteLine.ARROW_SIZE);
     }
 
     private int drawLabelAtCanvasPoint(Graphics2D graphics, Point point, String text, int verticalOffset) {
